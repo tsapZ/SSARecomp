@@ -32,6 +32,8 @@
 #include "hooks/extras.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
+#include "portal_rex/portal_menu.h"
+#include "portal_rex/run_rules.h"
 #include "portal_rex/soul_gems.h"
 
 namespace {
@@ -115,9 +117,21 @@ std::vector<std::filesystem::path> SlotFiles() {
 // The Skylanders whose Soul Gem the newer save has and the older hasn't (portal/save_medals.h): a level's
 // "champion upgrade medal" going up. A level with two gems and one new medal: the first of its two that
 // wasn't found yet in this session (the save doesn't say which; the run counts one unlock either way).
+// The story levels (all Level_NNN of the game's level table), for the run's first-finish rewards.
+std::vector<std::string> g_story_levels;  // set before the game runs
+
 std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<const uint8_t> after) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
+  // A first finish: the level's group gets "levelcleared01" = 1 (the save right after the level ends).
+  static const uint32_t kCleared = NameCrc32("levelcleared01");
+  for (const std::string& level : g_story_levels) {
+    const uint32_t key = NameCrc32(level);
+    if (GroupItem(after, key, kCleared) > GroupItem(before, key, kCleared)) {
+      REXLOG_INFO("Level finished (the save): {}", level);
+      skylanders::LevelFinished(level);
+    }
+  }
   const std::vector<std::string> seen = skylanders::SoulGemsSeen();
   for (const GemLevel& l : kGemLevels) {
     const uint32_t key = NameCrc32(l.level);
@@ -152,6 +166,11 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   REXLOG_INFO("Level names for the Where lines: {}", g_names.size());
   skylanders::WatchSoulGems(&SoulGemOf);
   g_user_data = user_data_root;
+  for (const auto& [hash, level] : g_names) {
+    if (level.size() == 9 && level.rfind("Level_", 0) == 0) g_story_levels.push_back(level);
+  }
+  std::sort(g_story_levels.begin(), g_story_levels.end());
+  skylanders::run::SetStoryLevels(g_story_levels);
   skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds);
 }
 
