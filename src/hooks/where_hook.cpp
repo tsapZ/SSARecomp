@@ -33,6 +33,8 @@
 #include "hooks/free_camera_hook.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
+#include "portal_rex/portal_menu.h"
+#include "portal_rex/run_rules.h"
 #include "portal_rex/soul_gems.h"
 
 namespace {
@@ -113,12 +115,31 @@ std::vector<std::filesystem::path> SlotFiles() {
   return out;
 }
 
+// The story levels (the Level_NNN of the game's level table but the hub and the adventure packs), for
+// the run's first-finish rewards: the run spreads the locked Skylanders over these.
+std::vector<std::string> g_story_levels;  // set before the game runs
+// The adventure packs (game_text.cpp's level ids 300-303: Dragon's Peak, Empire of Ice, Pirate Seas,
+// Darklight Crypt) count when finished, but aren't story levels: a player without the pack would
+// never finish them, and the last story level would free only part of the rest.
+const std::vector<std::string> kAdventurePacks = {"Level_046", "Level_003", "Level_008", "Level_036"};
+
 // The Skylanders whose Soul Gem the newer save has and the older hasn't (portal/save_medals.h): a level's
 // "champion upgrade medal" going up. A level with two gems and one new medal: the first of its two that
 // wasn't found yet in this session (the save doesn't say which; the run counts one unlock either way).
 std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<const uint8_t> after) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
+  // A first finish: the level's group gets "levelcleared01" = 1 (the save right after the level ends).
+  static const uint32_t kCleared = NameCrc32("levelcleared01");
+  std::vector<std::string> finishable = g_story_levels;
+  finishable.insert(finishable.end(), kAdventurePacks.begin(), kAdventurePacks.end());
+  for (const std::string& level : finishable) {
+    const uint32_t key = NameCrc32(level);
+    if (GroupItem(after, key, kCleared) > GroupItem(before, key, kCleared)) {
+      REXLOG_INFO("Level finished (the save): {}", level);
+      skylanders::LevelFinished(level);
+    }
+  }
   const std::vector<std::string> seen = skylanders::SoulGemsSeen();
   for (const GemLevel& l : kGemLevels) {
     const uint32_t key = NameCrc32(l.level);
@@ -158,6 +179,13 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   REXLOG_INFO("Level names for the Where lines: {}", g_names.size());
   skylanders::WatchSoulGems(&SoulGemOf);
   g_user_data = user_data_root;
+  for (const auto& [hash, level] : g_names) {
+    if (level.size() != 9 || level.rfind("Level_", 0) != 0 || level == "Level_Hub") continue;
+    if (std::find(kAdventurePacks.begin(), kAdventurePacks.end(), level) != kAdventurePacks.end()) continue;
+    g_story_levels.push_back(level);
+  }
+  std::sort(g_story_levels.begin(), g_story_levels.end());
+  skylanders::run::SetStoryLevels(g_story_levels);
   skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds);
 }
 
