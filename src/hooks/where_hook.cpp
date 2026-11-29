@@ -100,16 +100,18 @@ constexpr GemLevel kGemLevels[] = {
 
 std::filesystem::path g_user_data;  // set before the game runs
 
-// The slot saves: <user data>\<profile>\415608AB\00000001\<slot>\SLOT.DAT.
+// The slot saves: <user data>\<profile>\415608AB\00000001\<slot>\SLOT.DAT. Runs on the lib's watcher thread:
+// nothing here may throw (a range-for's ++ on a directory_iterator does when the walk fails), so increment(ec).
 std::vector<std::filesystem::path> SlotFiles() {
   std::vector<std::filesystem::path> out;
   std::error_code ec;
-  for (const auto& profile : std::filesystem::directory_iterator(g_user_data, ec)) {
-    const auto slots = profile.path() / "415608AB" / "00000001";
+  for (std::filesystem::directory_iterator p(g_user_data, ec), end; !ec && p != end; p.increment(ec)) {
+    const auto slots = p->path() / "415608AB" / "00000001";
     std::error_code ec2;
-    for (const auto& slot : std::filesystem::directory_iterator(slots, ec2)) {
-      const auto file = slot.path() / "SLOT.DAT";
-      if (std::filesystem::is_regular_file(file, ec2)) out.push_back(file);
+    for (std::filesystem::directory_iterator s(slots, ec2), send; !ec2 && s != send; s.increment(ec2)) {
+      std::error_code ec3;
+      const auto file = s->path() / "SLOT.DAT";
+      if (std::filesystem::is_regular_file(file, ec3)) out.push_back(file);
     }
   }
   return out;
