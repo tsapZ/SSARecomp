@@ -861,3 +861,7 @@ above and docs/roadmap.md.
 ## 2026-11-29: shared libraries
 
 - All six: SDK fixes from upstream (fewer hitches while shaders build on D3D12, a crash with protected memory pages, XMA music loops, textures the game changed before they were watched) and controllers: the game hears when one comes or goes, and 'press A to join' takes any controller's A.
+
+## 2026-11-30: shared libraries
+
+- Subspace mode (Core of Light #71): start with the game's starters, a Soul Gem frees its Skylander, the others come with first level finishes; one run across all six games.
