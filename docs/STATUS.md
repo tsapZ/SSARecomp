@@ -865,3 +865,7 @@ above and docs/roadmap.md.
 ## 2026-11-30: shared libraries
 
 - Subspace mode (Core of Light #71): start with the game's starters, a Soul Gem frees its Skylander, the others come with first level finishes; one run across all six games.
+
+## 2026-11-30: shared libraries
+
+- Soul Gem run: earlier games' starters stay free; Cheats pause achievements (option, on by default); the FPS display shows only the frame rate; a plain dcbz clears the whole 128-byte cache line, as on the console; the co-op network pad (harmless without the co-op add-on).
