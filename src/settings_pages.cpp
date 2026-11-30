@@ -593,6 +593,8 @@ SettingsPage ExtrasPage() {
   SettingsPage page{"Extras", "Extras", {}};
   // The owner's wish (2026-11-03): every cheat below can be hidden (and is switched off then).
   page.settings.push_back(skylanders::ShowCheatsSetting());
+  // Off: achievements unlock with cheats on too (on by default; Core of Light Discussion #79).
+  page.settings.push_back(skylanders::CheatsPauseAchievementsSetting());
   page.settings.push_back(skylanders::CheatSetting(
       {"cheat_no_health_loss", "No health loss", "Keine Lebenspunkte verlieren",
        "Your Skylanders' health keeps refilling to full.",
