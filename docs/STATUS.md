@@ -869,3 +869,7 @@ above and docs/roadmap.md.
 ## 2026-11-30: shared libraries
 
 - Soul Gem run: earlier games' starters stay free; Cheats pause achievements (option, on by default); the FPS display shows only the frame rate; a plain dcbz clears the whole 128-byte cache line, as on the console; the co-op network pad (harmless without the co-op add-on).
+
+## 2026-12-01: shared libraries
+
+- Faster on the CPU: the recompiled code no longer takes a global lock for every atomic operation; the hybrid portal logs every light command (Core of Light #153).
