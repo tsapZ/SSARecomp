@@ -873,3 +873,7 @@ above and docs/roadmap.md.
 ## 2026-12-01: shared libraries
 
 - Faster on the CPU: the recompiled code no longer takes a global lock for every atomic operation; the hybrid portal logs every light command (Core of Light #153).
+
+## 2026-12-01: shared libraries
+
+- Frame rate details (min/avg/max) under the FPS display; data folders with non-English letters work from settings; fresh PGO profiles.
