@@ -248,19 +248,15 @@ SettingsPage GraphicsPage() {
         {"3840x2160", "3840x2160", "3840x2160"},
         {"5120x1440", "5120x1440 (32:9)", "5120x1440 (32:9)"}}});
   page.settings.push_back(
-      {"ultrawide_hud", "HUD on ultrawide (experimental)", "HUD bei Ultrawide (experimentell)",
+      {"ultrawide_hud", "HUD on ultrawide", "HUD bei Ultrawide",
        "For windows wider than 16:9 (ultrawide).\n"
-       "On: the HUD, the dialogue box and the menus in their own proportions instead of stretched.\n"
-       "Off: stretched to the window's width.\n"
-       "\n"
-       "With it on, two notices the game keeps off-screen show at the left edge, and the pause "
-       "menu's dimming leaves the sides light.",
+       "On: in the levels the HUD, the dialogue box and the pause menu sit in the middle 16:9 of "
+       "the window, in their own proportions (the title and the loading screens stay stretched).\n"
+       "Off: stretched to the window's width.",
        "F\xC3\xBCr Fenster breiter als 16:9 (Ultrawide).\n"
-       "An: HUD, Dialogfenster und Men\xC3\xBCs in ihren eigenen Proportionen statt gestreckt.\n"
-       "Aus: auf die Fensterbreite gestreckt.\n"
-       "\n"
-       "Wenn das an ist, erscheinen am linken Rand zwei Hinweise, die das Spiel sonst au\xC3\x9F" "erhalb "
-       "des Bildes h\xC3\xA4lt, und die Abdunklung im Pausenmen\xC3\xBC l\xC3\xA4sst die Seiten hell."});
+       "An: in den Levels sitzen HUD, Dialogfenster und Pausenmen\xC3\xBC in der Mitte des Fensters in "
+       "16:9, in ihren eigenen Proportionen (Titel und Ladebildschirme bleiben gestreckt).\n"
+       "Aus: auf die Fensterbreite gestreckt."});
   return page;
 }
 
@@ -597,6 +593,8 @@ SettingsPage ExtrasPage() {
   SettingsPage page{"Extras", "Extras", {}};
   // The owner's wish (2026-11-03): every cheat below can be hidden (and is switched off then).
   page.settings.push_back(skylanders::ShowCheatsSetting());
+  // Off: achievements unlock with cheats on too (on by default; Core of Light Discussion #79).
+  page.settings.push_back(skylanders::CheatsPauseAchievementsSetting());
   page.settings.push_back(skylanders::CheatSetting(
       {"cheat_no_health_loss", "No health loss", "Keine Lebenspunkte verlieren",
        "Your Skylanders' health keeps refilling to full.",
@@ -615,6 +613,13 @@ SettingsPage ExtrasPage() {
   // CoL #48: src/hooks/multiplier_cheats_hook.cpp, the gold and XP gain functions.
   page.settings.push_back(skylanders::GoldMultiplierCheatSetting());
   page.settings.push_back(skylanders::XpMultiplierCheatSetting());
+  // CoL #138: src/hooks/unused_lines_hook.cpp, Gill Grunt's hose start states. Not a cheat (achievements stay on).
+  page.settings.push_back({"unused_voice_lines", "Unused voice lines", "Ungenutzte Sprachzeilen",
+                           "Gill Grunt's hose starts with the animation, valve sound and voice line his files have "
+                           "for it, which the game never plays. From the next level on.",
+                           "Gill Grunts Wasserschlauch startet mit der Animation, dem Ventil und der Sprachzeile, "
+                           "die seine Dateien daf\xC3\xBCr haben, die das Spiel aber nie abspielt. Ab dem "
+                           "n\xC3\xA4" "chsten Level."});
   return page;
 }
 
