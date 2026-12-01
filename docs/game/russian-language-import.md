@@ -56,20 +56,35 @@ the 0.0.0.4 build because its renderer knows the extra glyphs.
   folder and `--restore`, and exits non-zero.
 - `--restore <copy>` puts the saved originals back, deletes the files the import added, removes
   the directories the import created when they are empty, removes the marker and the backup, and
-  leaves the copy as it was before `--apply`; pre-existing folders are never removed. It first
-  validates the whole manifest (every path, its state, each saved file's SHA-256 and the written
-  digests) and refuses a backup reached through a symlink, so an invalid or linked manifest
-  changes nothing. An interrupted `--apply` (a backup without the marker) is restored
-  automatically the next time `--apply` runs.
+  leaves the copy as it was before `--apply`; pre-existing folders are never removed. It also
+  unlinks leftover `atomic_copy` temporaries named
+  `<dest>.russian-import.<random>.tmp` beside each destination before removing the created
+  directories, so a half-written temporary cannot keep an import-created folder alive; other
+  `.tmp` files are never touched. It first validates the whole manifest (every path, its state,
+  each saved file's SHA-256 and the written digests) and refuses a backup reached through a
+  symlink, so an invalid or linked manifest changes nothing. An interrupted `--apply` (a backup
+  without the marker) is restored automatically the next time `--apply` runs.
+- `--restore` does not check `default.xex`: it must undo the import even when the XEX was swapped
+  or removed, as long as `.russian-import-backup` is intact. The backup is moved aside atomically
+  to `.russian-import-backup.tmp` before it is deleted, so a delete interrupted half-way cannot
+  leave a half-deleted backup that `find_backup` would reject; a later `--apply` wipes that `.tmp`
+  folder and starts a fresh backup.
 - `--restore` refuses to overwrite or delete a file whose current SHA-256 differs from the one
   `--apply` wrote (the player changed it after the import) and prints the changed files;
-  `--force` restores over them. A backup left half deleted by an interrupted `--restore` (no
-  manifest, a missing saved file, or a `restore-in-progress` marker) produces a recovery hint
-  naming the backup and the `--restore`/`--apply` command to run instead of silently blocking
-  both.
-- The lock file `.russian-import-lock` is created only after the target folder and its
-  `default.xex` are checked, so a wrong path leaves no stray lock, and it is removed on exit
-  (unlinked while still held on Linux; on Windows after closing).
+  `--force` restores over them. A backup from an older revision whose manifest has no
+  `written_sha256` cannot be checked that way and restores without `--force`. A backup left half
+  deleted by an interrupted `--restore` (no manifest or a missing saved file) produces a safe
+  recovery hint instead of silently blocking both commands: while `.russian-import` is still
+  present it warns that the import is active and not to delete the backup, which may still hold
+  originals, and directs the user to put the originals back from a fresh copy of the supported
+  0.0.0.2 data folder; without the marker it asks the user to verify the originals (or re-extract
+  the data folder) before removing the backup. It never suggests re-running `--restore` for a
+  missing manifest or saved file, because that would hit the same check again.
+- The lock file `.russian-import-lock` is created only after `--apply` has checked the target
+  folder and its `default.xex`, and after `--restore` has checked the folder and found a backup,
+  so a wrong path or a folder without a backup leaves no stray lock. It is never unlinked:
+  closing the handle releases the lock, and unlinking a held `flock` file would let a second run
+  lock a new inode (on Windows it would also raise `PermissionError` while another run holds it).
 - `--force` restores the old import and applies the overlay again. A marker without a backup is
   from an earlier, non-transactional run: `--force` is refused when it would overwrite a file
   that cannot then be restored, and allowed only when it adds files without replacing any.
@@ -161,7 +176,7 @@ portal, supported 0.0.0.2 `default.xex`:
 
 - The tool's unit tests pass. The run above covered the original 7 (shift, merge, font layout,
   remap, other-font layout). The transactional apply/restore and case-aware lookup added since
-  are covered by synthetic fixtures only (40 tests in all: apply/restore including absent
+  are covered by synthetic fixtures only (47 tests in all: apply/restore including absent
   originals, a failed copy restoring the originals and keeping the backup, a failed rollback
   reporting the mixed state and exit code, the marker in an existing differently-cased parent,
   reserved bookkeeping left out of an overlay and refused in a manifest, a linked backup refused,
@@ -169,9 +184,14 @@ portal, supported 0.0.0.2 `default.xex`:
   overwrite and allowed when it only adds, reusing an existing folder whose name differs in case,
   refusing a symlinked folder, building the overlay from a case-variant disc, `--out` refused
   when equal to a source or apply folder, inside one, non-empty or a file, no lock file left on
-  an invalid target or after apply/restore, only import-created directories removed, written
-  digests recorded, changed files refused on restore without `--force`, and an interrupted
-  restore reported).
+  an invalid target or a folder without a backup, the lock file kept after apply/restore with a
+  second run refused while it is held, only import-created directories removed, leftover
+  `atomic_copy` temporaries cleaned while unrelated `.tmp` files survive, written digests
+  recorded, changed files refused on restore without `--force`, an older manifest without
+  `written_sha256` restored without `--force`, `--restore` succeeding after `default.xex` was
+  swapped or removed, the backup moved aside to `.russian-import-backup.tmp` before deletion with
+  a later `--apply` recovering from a half-deleted one, and the incomplete-backup hint warning
+  against deleting an active import's backup without suggesting a re-run that cannot succeed).
 - The tool generated the overlay from the extracted discs. The tool farm's `level_027.lxb` is
   byte-identical to the earlier manual farm's; the shifted `global.lxb` differs from the manual
   one only in punctuation handling (the tool folds dashes, ellipses, `№` and no-break spaces).

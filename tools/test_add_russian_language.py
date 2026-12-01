@@ -169,6 +169,8 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), b"original")
         self.assertFalse((self.target / "text" / "eng" / "extra.lxb").exists())
         self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
+        # The rollback keeps the backup but clears the marker so it does not look interrupted.
+        self.assertFalse((self.target / tool.BACKUP_DIR / tool.RESTORE_MARKER).exists())
 
         tool.restore_overlay(self.target)
         self.assertEqual(original.read_bytes(), b"original")
@@ -258,25 +260,53 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue((self.target / "text" / "eng" / "extra.lxb").is_file())
         self.assertTrue((self.target / tool.BACKUP_DIR / tool.BACKUP_FILES).is_dir())
 
-    def test_apply_and_restore_leave_no_lock(self):
+    def test_apply_and_restore_keep_the_lock_file(self):
+        # The lock is never unlinked: closing the handle releases it, and the file stays so a
+        # second run cannot lock a fresh inode while a first still holds the old one.
         tool.apply_overlay(self.overlay, self.target, force=False)
-        self.assertFalse((self.target / tool.LOCK_FILE).exists())
+        self.assertTrue((self.target / tool.LOCK_FILE).is_file())
         tool.restore_overlay(self.target)
-        self.assertFalse((self.target / tool.LOCK_FILE).exists())
+        self.assertTrue((self.target / tool.LOCK_FILE).is_file())
+
+    def test_apply_is_blocked_by_an_existing_lock(self):
+        with tool.import_lock(self.target):
+            with self.assertRaises(SystemExit) as caught:
+                tool.apply_overlay(self.overlay, self.target, force=False)
+        self.assertIn("could not lock", str(caught.exception))
+        self.assertFalse((self.target / "text" / "eng" / "global.lxb").exists())
+
+    def test_restore_is_blocked_by_an_existing_lock(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        with tool.import_lock(self.target):
+            with self.assertRaises(SystemExit) as caught:
+                tool.restore_overlay(self.target)
+        self.assertIn("could not lock", str(caught.exception))
+        self.assertEqual(original.read_bytes(), b"new")
+        self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
 
     def test_invalid_target_leaves_no_lock(self):
         missing = self.root / "missing"
         with self.assertRaises(SystemExit):
             tool.apply_overlay(self.overlay, missing, force=False)
         self.assertFalse((missing / tool.LOCK_FILE).exists())
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as caught:
             tool.restore_overlay(missing)
+        self.assertIn("no data folder", str(caught.exception))
         self.assertFalse((missing / tool.LOCK_FILE).exists())
         no_xex = self.root / "no-xex"
         no_xex.mkdir()
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as caught:
             tool.restore_overlay(no_xex)
+        self.assertIn("nothing to restore", str(caught.exception))
         self.assertFalse((no_xex / tool.LOCK_FILE).exists())
+        backed_up = self.root / "backed-up"
+        (backed_up / "text" / "eng").mkdir(parents=True)
+        with self.assertRaises(SystemExit) as caught:
+            tool.restore_overlay(backed_up)
+        self.assertIn("nothing to restore", str(caught.exception))
+        self.assertFalse((backed_up / tool.LOCK_FILE).exists())
 
     def test_wrong_xex_leaves_no_lock(self):
         target = self.root / "other"
@@ -299,7 +329,7 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), b"original")
         self.assertFalse((target / "Text" / "Eng" / ".russian-import").exists())
         self.assertFalse((target / "text").exists())
-        self.assertFalse((target / tool.LOCK_FILE).exists())
+        self.assertTrue((target / tool.LOCK_FILE).is_file())
 
     def test_restore_removes_only_created_directories(self):
         (self.overlay / "ui" / "eng").mkdir(parents=True)
@@ -374,20 +404,44 @@ class ApplyTests(unittest.TestCase):
         self.assertIn("rollback copy failed", message)
         self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
 
-    def test_incomplete_backup_reports_interrupted_restore(self):
+    def test_incomplete_backup_without_marker_gives_a_safe_hint(self):
         backup = self.target / tool.BACKUP_DIR
         (backup / tool.BACKUP_FILES).mkdir(parents=True)
         with self.assertRaises(SystemExit) as caught:
             tool.restore_overlay(self.target)
         message = str(caught.exception)
-        self.assertIn("interrupted", message)
+        self.assertIn("incomplete", message)
         self.assertIn(str(backup), message)
-        self.assertIn("--restore", message)
-        self.assertIn("--apply", message)
-        self.assertFalse((self.target / tool.LOCK_FILE).exists())
+        self.assertIn("intact", message)
+        self.assertNotIn("re-run", message.lower())
+        self.assertNotIn("--restore", message)
+        self.assertNotIn("--apply", message)
+        # A missing manifest cannot be fixed by running --apply again either: it reports the
+        # same incomplete backup and leaves the folder alone.
         with self.assertRaises(SystemExit) as caught:
             tool.apply_overlay(self.overlay, self.target, force=False)
-        self.assertIn("interrupted", str(caught.exception))
+        self.assertIn("incomplete", str(caught.exception))
+
+    def test_incomplete_backup_with_active_marker_warns_not_to_delete_the_backup(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        backup = self.target / tool.BACKUP_DIR
+        saved = backup / tool.BACKUP_FILES / "text" / "eng" / "global.lxb"
+        saved.unlink()
+        self.assertTrue((self.target / tool.MARKER).is_file())
+        with self.assertRaises(SystemExit) as caught:
+            tool.restore_overlay(self.target)
+        message = str(caught.exception)
+        self.assertIn("incomplete", message)
+        self.assertIn("still active", message)
+        self.assertIn("Do NOT delete", message)
+        self.assertIn("fresh copy", message)
+        self.assertNotIn("re-run", message.lower())
+        self.assertNotIn("--restore", message)
+        self.assertNotIn("--apply", message)
+        self.assertEqual(original.read_bytes(), b"new")
+        self.assertTrue(backup.is_dir())
 
     def test_restore_marker_from_interrupted_restore_is_finished(self):
         tool.apply_overlay(self.overlay, self.target, force=False)
@@ -397,19 +451,93 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse(backup.exists())
         self.assertFalse((self.target / tool.MARKER).exists())
 
-    def test_missing_saved_backup_file_reports_incomplete_restore(self):
+    def test_restore_accepts_an_older_manifest_without_written_digests(self):
         original = self.target / "text" / "eng" / "global.lxb"
         original.write_bytes(b"original")
         tool.apply_overlay(self.overlay, self.target, force=False)
-        saved = self.target / tool.BACKUP_DIR / tool.BACKUP_FILES / "text" / "eng" / "global.lxb"
-        saved.unlink()
-        with self.assertRaises(SystemExit) as caught:
-            tool.restore_overlay(self.target)
-        message = str(caught.exception)
-        self.assertIn("interrupted", message)
-        self.assertIn("global.lxb", message)
+        manifest_path = self.target / tool.BACKUP_DIR / tool.BACKUP_MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for entry in manifest["files"]:
+            entry.pop("written_sha256", None)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        # The imported content matches no recorded digest, but a manifest that predates
+        # written_sha256 cannot be checked and must restore without --force.
+        tool.restore_overlay(self.target)
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertFalse((self.target / "text" / "eng" / "extra.lxb").exists())
+        self.assertFalse((self.target / tool.BACKUP_DIR).exists())
+
+    def test_restore_moves_the_backup_aside_before_deleting_it(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        backup = self.target / tool.BACKUP_DIR
+        trash = self.target / (tool.BACKUP_DIR + ".tmp")
+        real_rmtree = tool.shutil.rmtree
+        removed = []
+
+        def failing_rmtree(path, *args, **kwargs):
+            if Path(path) == trash:
+                removed.append(Path(path))
+                raise OSError("delete interrupted")
+            real_rmtree(path, *args, **kwargs)
+
+        tool.shutil.rmtree = failing_rmtree
+        try:
+            with self.assertRaises(OSError):
+                tool.restore_overlay(self.target)
+        finally:
+            tool.shutil.rmtree = real_rmtree
+        self.assertIn(trash, removed)
+        self.assertFalse(backup.exists())
+        self.assertTrue(trash.is_dir())
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertFalse((self.target / tool.MARKER).exists())
+        # A later --apply wipes the half-deleted .tmp instead of tripping over it.
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        self.assertFalse(trash.exists())
         self.assertEqual(original.read_bytes(), b"new")
-        self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
+        self.assertTrue((self.target / tool.MARKER).is_file())
+
+    def test_restore_does_not_require_the_supported_xex(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        (self.target / "default.xex").write_bytes(b"a different build")
+        tool.restore_overlay(self.target)
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertFalse((self.target / tool.BACKUP_DIR).exists())
+        self.assertTrue((self.target / tool.LOCK_FILE).is_file())
+
+    def test_restore_succeeds_when_default_xex_is_missing(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        (self.target / "default.xex").unlink()
+        tool.restore_overlay(self.target)
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertFalse((self.target / tool.BACKUP_DIR).exists())
+
+    def test_restore_cleans_leftover_atomic_temporaries(self):
+        (self.overlay / "audio" / "eng").mkdir(parents=True)
+        (self.overlay / "audio" / "eng" / "voice.bnk").write_bytes(b"voice")
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        audio = self.target / "audio" / "eng"
+        leftover = audio / ("voice.bnk" + tool.ATOMIC_TMP_TAG + "abc123.tmp")
+        leftover.write_bytes(b"partial")
+        unrelated = self.target / "text" / "eng" / "global.lxb.keep.tmp"
+        unrelated.write_bytes(b"keep")
+        old_leftover = self.target / "text" / "eng" / "global.lxb.abc12345.tmp"
+        old_leftover.write_bytes(b"old")
+        tool.restore_overlay(self.target)
+        self.assertFalse(leftover.exists())
+        self.assertFalse(audio.exists())
+        self.assertFalse((self.target / "audio").exists())
+        self.assertTrue(unrelated.is_file())
+        self.assertTrue(old_leftover.is_file())
+        self.assertEqual(original.read_bytes(), b"original")
 
     def test_legacy_marker_without_backup_is_refused_when_it_would_overwrite(self):
         original = self.target / "text" / "eng" / "global.lxb"

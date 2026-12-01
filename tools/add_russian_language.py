@@ -47,6 +47,7 @@ BACKUP_FILES = "files"
 BACKUP_MANIFEST = "manifest.json"
 RESTORE_MARKER = "restore-in-progress"
 LOCK_FILE = ".russian-import-lock"
+ATOMIC_TMP_TAG = ".russian-import."
 
 
 def sha256(path: Path) -> str:
@@ -405,7 +406,9 @@ def relative_destination(root: Path, relative: Path) -> Path:
 def atomic_copy(source: Path, dest: Path) -> None:
     """Copy to a sibling temporary file and rename it over dest, so dest is never partial."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=dest.name + ".", suffix=".tmp", dir=dest.parent)
+    fd, name = tempfile.mkstemp(
+        prefix=dest.name + ATOMIC_TMP_TAG, suffix=".tmp", dir=dest.parent
+    )
     os.close(fd)
     try:
         shutil.copy2(source, name)
@@ -416,6 +419,26 @@ def atomic_copy(source: Path, dest: Path) -> None:
         except OSError:
             pass
         raise
+
+
+def _clean_atomic_temps(dest: Path) -> None:
+    """Remove this tool's leftover atomic_copy temporaries next to dest.
+
+    Only files named `<dest.name>.russian-import.<random>.tmp` match, the name atomic_copy
+    gives its own temporaries, so an unrelated `.tmp` file is never touched. Earlier revisions
+    used `<dest.name>.<random>.tmp`, which is not ours to remove, and is left alone too.
+    """
+    if not dest.parent.is_dir():
+        return
+    prefix = (dest.name + ATOMIC_TMP_TAG).lower()
+    for entry in dest.parent.iterdir():
+        if entry.is_symlink() or not entry.is_file():
+            continue
+        if entry.name.lower().startswith(prefix) and entry.name.lower().endswith(".tmp"):
+            try:
+                entry.unlink()
+            except OSError:
+                pass
 
 
 def reserved(relative: Path) -> bool:
@@ -479,17 +502,50 @@ def _no_links(root: Path, relative: Path, label: str) -> None:
             raise SystemExit(f"{label}: refusing to read through the symlink {current}")
 
 
+def _marker_present(target: Path) -> bool:
+    """Whether the import marker is still there, resolved case-awarely and without throwing."""
+    candidates = [target]
+    for part in MARKER.parts:
+        next_candidates = []
+        want = part.lower()
+        for parent in candidates:
+            if not parent.is_dir():
+                continue
+            try:
+                for entry in parent.iterdir():
+                    if entry.name.lower() == want:
+                        next_candidates.append(entry)
+            except OSError:
+                continue
+        candidates = next_candidates
+        if not candidates:
+            return False
+    return True
+
+
 def _incomplete_backup(target: Path, backup: Path, detail: str) -> str:
-    """A clear recovery hint for a backup that an interrupted --restore left half deleted."""
-    if (backup / RESTORE_MARKER).exists():
+    """A clear recovery hint for an incomplete backup."""
+    # A missing manifest or saved file cannot be fixed by running --restore again: it would hit
+    # this same check, so the hint never sends the user round that loop.
+    if _marker_present(target):
+        lead = (
+            f"{target}: an earlier restore was interrupted and the backup at {backup} is "
+            f"incomplete ({detail})."
+            if (backup / RESTORE_MARKER).exists()
+            else f"{target}: the import backup at {backup} is incomplete ({detail})."
+        )
         return (
-            f"{target}: an earlier --restore was interrupted ({detail}).\n"
-            f"Re-run --restore {target} to finish it, or remove {backup} and run --apply again."
+            f"{lead}\n"
+            f"The Russian import in {target} is still active and may still need files this "
+            f"backup holds.\n"
+            f"Do NOT delete {backup}; it may contain originals that were not put back yet.\n"
+            f"Put the original files back from a fresh copy of the supported 0.0.0.2 data folder."
         )
     return (
         f"{target}: the import backup at {backup} is incomplete ({detail}).\n"
-        f"An earlier --restore may have been interrupted; re-run --restore {target} to finish it,\n"
-        f"or remove {backup} after checking the data folder and run --apply again."
+        f"The import marker is gone, so this backup can no longer undo the import by itself.\n"
+        f"Check that the original files in {target} are intact (or re-extract the supported\n"
+        f"0.0.0.2 data folder) before removing {backup}."
     )
 
 
@@ -619,11 +675,14 @@ def _restore_actions(
             if actual != digest:
                 raise SystemExit(f"{backup}: the backup of {raw} is {actual}, expected {digest}")
             # The original, or the imported file, is expected. Anything else was changed after
-            # the import and is not overwritten unless --force is given.
-            expected = {digest}
-            if isinstance(written, str) and written:
-                expected.add(written)
-            if current is not None and current not in expected:
+            # the import and is not overwritten unless --force is given. An older manifest has
+            # no written_sha256, so its post-import state cannot be checked and is not flagged.
+            if (
+                isinstance(written, str)
+                and written
+                and current is not None
+                and current not in (digest, written)
+            ):
                 changed.append(raw)
             actions.append(("saved", dest, source))
         elif state == "absent":
@@ -690,25 +749,27 @@ def import_lock(target: Path):
         try:
             yield
         finally:
-            # Unlink while the lock is still held, so a later run cannot mistake a stale file
-            # for an active import. Windows cannot unlink an open file, so it removes it after
-            # closing; a concurrent run then simply keeps its own lock file.
-            if acquired and os.name != "nt":
+            # The lock file stays: unlinking a held flock on Linux would let a second run lock a
+            # new inode, and Windows raises PermissionError when another run still holds it.
+            # Closing the handle releases the lock on both.
+            if acquired and os.name == "nt":
+                import msvcrt
                 try:
-                    os.unlink(lock_path)
-                except FileNotFoundError:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
                     pass
     finally:
         lock.close()
-        if acquired and os.name == "nt":
-            try:
-                os.unlink(lock_path)
-            except FileNotFoundError:
-                pass
 
 
 def restore_overlay(target: Path, force: bool = False) -> None:
-    ensure_target(target)
+    # Validate before the lock so a wrong path or a folder without a backup leaves no lock file.
+    # The XEX is deliberately not checked: --restore must undo an import even when default.xex
+    # was swapped or removed, as long as the backup is intact.
+    if not target.is_dir():
+        raise SystemExit(f"target: no data folder at {target}")
+    if find_backup(target) is None:
+        raise SystemExit(f"{target}: no import backup at {target / BACKUP_DIR}; nothing to restore")
     with import_lock(target):
         _restore_overlay(target, force=force)
 
@@ -726,6 +787,9 @@ def _restore_overlay(
     except OSError:
         pass
     for state, dest, source in actions:
+        # Drop this tool's leftover temporaries first: one inside an import-created folder would
+        # otherwise survive the removed destination and keep the folder from being rmdir'd.
+        _clean_atomic_temps(dest)
         if state == "saved":
             atomic_copy(source, dest)
         elif dest.is_file():
@@ -738,10 +802,26 @@ def _restore_overlay(
             directory.rmdir()
         except OSError:
             pass
-    if restore_marker.exists():
-        restore_marker.unlink()
-    if not keep_backup:
-        shutil.rmtree(backup)
+    if keep_backup:
+        # A rollback during a failed --apply leaves the backup for a later --restore, and only
+        # drops the marker so the backup does not look like an interrupted restore.
+        if restore_marker.exists():
+            restore_marker.unlink()
+    else:
+        # Move the backup aside atomically before deleting it. A half-deleted
+        # .russian-import-backup would look to find_backup() like a real backup and block every
+        # later --apply; '.russian-import-backup.tmp' is ignored by find_backup() and wiped by
+        # write_backup(), so an interrupted delete here is recoverable.
+        trash = resolve_case(target, BACKUP_DIR + ".tmp")
+        if trash.is_symlink():
+            raise SystemExit(f"{target}: refusing to use the linked backup {trash.name}")
+        if trash.is_dir():
+            shutil.rmtree(trash)
+        elif trash.exists():
+            trash.unlink()
+        trash_path = target / (BACKUP_DIR + ".tmp")
+        os.replace(backup, trash_path)
+        shutil.rmtree(trash_path)
     if not quiet:
         print(f"restored the original files in {target}")
 
