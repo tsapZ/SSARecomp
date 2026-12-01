@@ -309,16 +309,21 @@ class SsarecompApp : public rex::ReXApp {
     const float font_size = 18.0f * float(REXCVAR_GET(ui_scale));
     // The import's unshifted table is UTF-8 Cyrillic, which the default Latin-only atlas drops.
     // These ranges cover it, plus the punctuation the Russian text uses (dashes, ellipses, №).
-    static const ImWchar kRanges[] = {
-        0x0020, 0x00FF,  // Basic Latin + Latin-1 Supplement
-        0x0400, 0x045F,  // Cyrillic
-        0x2010, 0x2027,  // General Punctuation (dashes, quotes, ellipsis)
-        0x2116, 0x2116,  // Numero sign
-        0xFFFD, 0xFFFD,  // ImGui's default replacement character, kept
-        0,
-    };
+    // menu_draw.cpp's own kWindowsRanges is internal to that file, so this is the port's set.
+    static ImVector<ImWchar> glyph_ranges;
+    if (glyph_ranges.empty()) {
+      ImFontGlyphRangesBuilder builder;
+      builder.AddRanges(atlas->GetGlyphRangesDefault());  // Basic Latin + Latin-1 Supplement
+      static const ImWchar kCyrillic[] = {0x0400, 0x045F, 0};  // Cyrillic
+      static const ImWchar kPunctuation[] = {0x2010, 0x2027, 0};  // dashes, quotes, ellipsis
+      builder.AddRanges(kCyrillic);
+      builder.AddRanges(kPunctuation);
+      builder.AddChar(0x2116);  // Numero sign
+      builder.AddChar(0xFFFD);  // ImGui's default replacement character, kept
+      builder.BuildRanges(&glyph_ranges);
+    }
     ImFontConfig config;
-    config.GlyphRanges = kRanges;
+    config.GlyphRanges = glyph_ranges.Data;
     ImFont* font = nullptr;
 #ifdef _WIN32
     font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", font_size, &config);

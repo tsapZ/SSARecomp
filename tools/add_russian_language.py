@@ -8,12 +8,14 @@ each Russian character to the Latin-1 codepoint with the same cp1251 byte.  The
 game still runs its own 0.0.0.2 XEX; only the data changes.
 
 It writes an overlay folder (text/eng, textures, audio/eng, ui/eng, movies/eng) and,
-with --apply, copies that overlay into a copy of the supported data folder.  --apply is
-transactional: it keeps a recoverable copy of every file it replaces (and records the
-files that did not exist yet) under .russian-import-backup, restores the originals if a
-copy fails while keeping the backup for a later --restore, and --restore undoes the
-import.  It never writes the XEX, and it refuses to run on a data folder whose default.xex
-is not the supported one.
+with --apply, copies that overlay into a copy of the supported data folder.  --out must be
+outside the source and --apply folders and empty or missing, so the overlay never
+overwrites the supported data before its backup exists.  --apply is transactional: it
+keeps a recoverable copy of every file it replaces (and records the files that did not
+exist yet, the directories it creates and the digest of every file it writes) under
+.russian-import-backup, restores the originals if a copy fails while keeping the backup
+for a later --restore, and --restore undoes the import.  It never writes the XEX, and it
+refuses to run on a data folder whose default.xex is not the supported one.
 
 Only the Python standard library is used.  See docs/game/russian-language-import.md.
 """
@@ -26,6 +28,7 @@ import json
 import os
 import shutil
 import struct
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -42,6 +45,7 @@ MARKER = Path("text", "eng", ".russian-import")
 BACKUP_DIR = ".russian-import-backup"
 BACKUP_FILES = "files"
 BACKUP_MANIFEST = "manifest.json"
+RESTORE_MARKER = "restore-in-progress"
 LOCK_FILE = ".russian-import-lock"
 
 
@@ -256,7 +260,34 @@ def copy_file(source: Path, out_path: Path) -> None:
     shutil.copyfile(source, out_path)
 
 
-def build_overlay(supported: Path, russian: Path, out: Path) -> dict:
+def check_out(out: Path, *targets: Path | None) -> None:
+    """Refuse an overlay folder that would write into game data or over existing files."""
+    resolved_out = out.resolve()
+    for target in targets:
+        if target is None:
+            continue
+        resolved_target = target.resolve()
+        if resolved_out == resolved_target:
+            raise SystemExit(f"--out {out} is the same folder as {target}")
+        try:
+            resolved_out.relative_to(resolved_target)
+        except ValueError:
+            continue
+        raise SystemExit(f"--out {out} is inside {target}; choose a folder outside the game data")
+    if not out.exists():
+        return
+    if not out.is_dir():
+        raise SystemExit(f"--out {out} exists and is not a folder")
+    if any(out.iterdir()):
+        raise SystemExit(
+            f"--out {out} already exists and is not empty; remove it or choose an empty folder"
+        )
+
+
+def build_overlay(
+    supported: Path, russian: Path, out: Path, apply_target: Path | None = None
+) -> dict:
+    check_out(out, supported, russian, apply_target)
     check_xex(require(supported, "default.xex", "file", "supported"), SUPPORTED_XEX_SHA256, "supported")
     check_xex(require(russian, "default.xex", "file", "Russian"), RUSSIAN_XEX_SHA256, "Russian")
 
@@ -419,9 +450,16 @@ def preflight(target: Path, entries: list[Path]) -> None:
             raise SystemExit(f"{dest} is not a regular file")
 
 
+def ensure_target(target: Path, label: str = "target") -> None:
+    """Check the data folder before a lock is created, so a wrong path leaves no lock behind."""
+    if not target.is_dir():
+        raise SystemExit(f"{label}: no data folder at {target}")
+    check_xex(require(target, "default.xex", "file", label), SUPPORTED_XEX_SHA256, label)
+
+
 def find_backup(target: Path) -> Path | None:
     """The backup folder, or None; a linked backup is refused rather than read."""
-    backup = target / BACKUP_DIR
+    backup = resolve_case(target, BACKUP_DIR)
     if backup.is_symlink():
         raise SystemExit(f"{target}: refusing to use the linked backup {backup}")
     if not backup.exists():
@@ -441,7 +479,39 @@ def _no_links(root: Path, relative: Path, label: str) -> None:
             raise SystemExit(f"{label}: refusing to read through the symlink {current}")
 
 
-def write_backup(target: Path, entries: list[Path]) -> Path:
+def _incomplete_backup(target: Path, backup: Path, detail: str) -> str:
+    """A clear recovery hint for a backup that an interrupted --restore left half deleted."""
+    if (backup / RESTORE_MARKER).exists():
+        return (
+            f"{target}: an earlier --restore was interrupted ({detail}).\n"
+            f"Re-run --restore {target} to finish it, or remove {backup} and run --apply again."
+        )
+    return (
+        f"{target}: the import backup at {backup} is incomplete ({detail}).\n"
+        f"An earlier --restore may have been interrupted; re-run --restore {target} to finish it,\n"
+        f"or remove {backup} after checking the data folder and run --apply again."
+    )
+
+
+def created_directories(target: Path, destinations: list[Path]) -> list[str]:
+    """Directories the import will create, so --restore can remove only those again."""
+    root = target.resolve()
+    created = set()
+    for dest in destinations:
+        parent = dest.parent
+        while True:
+            try:
+                relative = parent.relative_to(root)
+            except ValueError:
+                break
+            if not relative.parts or parent.exists():
+                break
+            created.add(relative.as_posix())
+            parent = parent.parent
+    return sorted(created)
+
+
+def write_backup(target: Path, overlay: Path, entries: list[Path]) -> Path:
     backup = target / BACKUP_DIR
     staging = target / (BACKUP_DIR + ".tmp")
     if backup.is_symlink() or staging.is_symlink():
@@ -452,38 +522,69 @@ def write_backup(target: Path, entries: list[Path]) -> Path:
     files = []
     for relative in entries:
         dest = relative_destination(target, relative)
+        written_digest = sha256(overlay / relative)
         if dest.is_file():
             saved = staging / BACKUP_FILES / relative
             saved.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(dest, saved)
-            files.append({"path": relative.as_posix(), "state": "saved", "sha256": sha256(dest)})
+            files.append(
+                {
+                    "path": relative.as_posix(),
+                    "state": "saved",
+                    "sha256": sha256(dest),
+                    "written_sha256": written_digest,
+                }
+            )
         elif dest.exists():
             raise SystemExit(f"{dest} is not a regular file")
         else:
-            files.append({"path": relative.as_posix(), "state": "absent"})
+            files.append(
+                {
+                    "path": relative.as_posix(),
+                    "state": "absent",
+                    "written_sha256": written_digest,
+                }
+            )
+    destinations = [relative_destination(target, relative) for relative in entries]
+    destinations.append(relative_destination(target, MARKER))
     manifest = staging / (BACKUP_MANIFEST + ".tmp")
-    manifest.write_text(json.dumps({"version": 1, "files": files}, indent=2), encoding="utf-8")
+    manifest.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "files": files,
+                "created_dirs": created_directories(target, destinations),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     os.replace(manifest, staging / BACKUP_MANIFEST)
     os.replace(staging, backup)
     return backup
 
 
-def _restore_actions(target: Path, backup: Path) -> list[tuple[str, Path, Path | None]]:
-    """Validate the whole manifest, including every saved digest, before changing anything."""
+def _restore_actions(
+    target: Path, backup: Path, force: bool
+) -> tuple[list[tuple[str, Path, Path | None]], list[Path]]:
+    """Validate the whole manifest, including every digest, before changing anything."""
     manifest_path = backup / BACKUP_MANIFEST
     _no_links(backup, Path(BACKUP_MANIFEST), str(backup))
     if not manifest_path.is_file():
-        raise SystemExit(f"{target}: no import backup at {backup}; nothing to restore")
+        raise SystemExit(_incomplete_backup(target, backup, "no manifest.json"))
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise SystemExit(f"{manifest_path}: cannot read the restore manifest: {exc}") from None
+        raise SystemExit(
+            _incomplete_backup(target, backup, f"cannot read manifest.json: {exc}")
+        ) from None
     if not isinstance(manifest, dict) or manifest.get("version") != 1:
-        raise SystemExit(f"{manifest_path}: unsupported restore manifest")
+        raise SystemExit(_incomplete_backup(target, backup, "unsupported manifest"))
     entries = manifest.get("files")
     if not isinstance(entries, list):
-        raise SystemExit(f"{manifest_path}: the manifest has no files list")
+        raise SystemExit(_incomplete_backup(target, backup, "the manifest has no files list"))
     actions = []
+    changed = []
     seen = set()
     for entry in entries:
         if not isinstance(entry, dict):
@@ -500,6 +601,10 @@ def _restore_actions(target: Path, backup: Path) -> list[tuple[str, Path, Path |
             raise SystemExit(f"{manifest_path}: {raw!r} is reserved for the import's bookkeeping")
         dest = relative_destination(target, relative)
         state = entry.get("state")
+        written = entry.get("written_sha256")
+        if written is not None and (not isinstance(written, str) or not written):
+            raise SystemExit(f"{manifest_path}: {raw!r} has no written-file digest")
+        current = sha256(dest) if dest.is_file() else None
         if state == "saved":
             digest = entry.get("sha256")
             if not isinstance(digest, str) or not digest:
@@ -507,27 +612,71 @@ def _restore_actions(target: Path, backup: Path) -> list[tuple[str, Path, Path |
             _no_links(backup, Path(BACKUP_FILES) / relative, str(backup))
             source = backup / BACKUP_FILES / relative
             if not source.is_file():
-                raise SystemExit(f"{backup}: the backup of {raw} is missing")
+                raise SystemExit(
+                    _incomplete_backup(target, backup, f"the backup of {raw} is missing")
+                )
             actual = sha256(source)
             if actual != digest:
                 raise SystemExit(f"{backup}: the backup of {raw} is {actual}, expected {digest}")
+            # The original, or the imported file, is expected. Anything else was changed after
+            # the import and is not overwritten unless --force is given.
+            expected = {digest}
+            if isinstance(written, str) and written:
+                expected.add(written)
+            if current is not None and current not in expected:
+                changed.append(raw)
             actions.append(("saved", dest, source))
         elif state == "absent":
             if dest.exists() and not dest.is_file():
                 raise SystemExit(f"{dest} is not a regular file")
+            if current is not None and isinstance(written, str) and written and current != written:
+                changed.append(raw)
             actions.append(("absent", dest, None))
         else:
             raise SystemExit(f"{manifest_path}: unknown state {state!r} for {relative}")
-    return actions
+    if changed and not force:
+        listing = "\n".join(f"  {path}" for path in changed)
+        raise SystemExit(
+            f"{target}: these files changed after the import; refusing to restore over them:\n"
+            f"{listing}\npass --force to restore anyway"
+        )
+    raw_dirs = manifest.get("created_dirs", [])
+    if not isinstance(raw_dirs, list):
+        raise SystemExit(f"{manifest_path}: created_dirs is not a list")
+    created = []
+    seen_dirs = set()
+    for raw in raw_dirs:
+        if not isinstance(raw, str) or not raw:
+            raise SystemExit(f"{manifest_path}: a created-directory entry has no path")
+        relative = Path(raw)
+        if (
+            relative.is_absolute()
+            or not relative.parts
+            or any(part in ("", ".", "..") for part in relative.parts)
+        ):
+            raise SystemExit(
+                f"{manifest_path}: refusing a created directory outside the data folder: {raw}"
+            )
+        if reserved(relative):
+            raise SystemExit(f"{manifest_path}: {raw!r} is reserved for the import's bookkeeping")
+        dest = relative_destination(target, relative)
+        if dest.exists() and not dest.is_dir():
+            raise SystemExit(f"{dest} is not a directory")
+        if raw not in seen_dirs:
+            seen_dirs.add(raw)
+            created.append(dest)
+    return actions, created
 
 
 @contextmanager
 def import_lock(target: Path):
-    lock_path = target / LOCK_FILE
+    lock_path = resolve_case(target, LOCK_FILE)
     if lock_path.is_symlink():
         raise SystemExit(f"{target}: refusing a linked import lock")
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(lock_path, flags, 0o600), "r+b") as lock:
+    lock = os.fdopen(os.open(lock_path, flags, 0o600), "r+b")
+    acquired = False
+    try:
         try:
             if os.name == "nt":
                 import msvcrt
@@ -535,21 +684,47 @@ def import_lock(target: Path):
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            acquired = True
         except OSError as exc:
             raise SystemExit(f"{target}: could not lock the import folder: {exc}") from None
-        yield
+        try:
+            yield
+        finally:
+            # Unlink while the lock is still held, so a later run cannot mistake a stale file
+            # for an active import. Windows cannot unlink an open file, so it removes it after
+            # closing; a concurrent run then simply keeps its own lock file.
+            if acquired and os.name != "nt":
+                try:
+                    os.unlink(lock_path)
+                except FileNotFoundError:
+                    pass
+    finally:
+        lock.close()
+        if acquired and os.name == "nt":
+            try:
+                os.unlink(lock_path)
+            except FileNotFoundError:
+                pass
 
 
-def restore_overlay(target: Path) -> None:
+def restore_overlay(target: Path, force: bool = False) -> None:
+    ensure_target(target)
     with import_lock(target):
-        _restore_overlay(target)
+        _restore_overlay(target, force=force)
 
 
-def _restore_overlay(target: Path, quiet: bool = False, keep_backup: bool = False) -> None:
+def _restore_overlay(
+    target: Path, quiet: bool = False, keep_backup: bool = False, force: bool = False
+) -> None:
     backup = find_backup(target)
     if backup is None:
         raise SystemExit(f"{target}: no import backup at {target / BACKUP_DIR}; nothing to restore")
-    actions = _restore_actions(target, backup)
+    actions, created = _restore_actions(target, backup, force)
+    restore_marker = backup / RESTORE_MARKER
+    try:
+        restore_marker.write_text("restore started\n", encoding="utf-8")
+    except OSError:
+        pass
     for state, dest, source in actions:
         if state == "saved":
             atomic_copy(source, dest)
@@ -558,6 +733,13 @@ def _restore_overlay(target: Path, quiet: bool = False, keep_backup: bool = Fals
     marker = relative_destination(target, MARKER)
     if marker.is_file():
         marker.unlink()
+    for directory in sorted(created, key=lambda path: len(path.parts), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+    if restore_marker.exists():
+        restore_marker.unlink()
     if not keep_backup:
         shutil.rmtree(backup)
     if not quiet:
@@ -570,12 +752,12 @@ def preserves_recoverability(target: Path, entries: list[Path]) -> bool:
 
 
 def apply_overlay(overlay: Path, target: Path, force: bool) -> None:
+    ensure_target(target)
     with import_lock(target):
         _apply_overlay(overlay, target, force)
 
 
 def _apply_overlay(overlay: Path, target: Path, force: bool) -> None:
-    check_xex(require(target, "default.xex", "file", "target"), SUPPORTED_XEX_SHA256, "target")
     entries = overlay_entries(overlay)
     if not entries:
         raise SystemExit(f"{overlay} has no files to apply")
@@ -584,11 +766,16 @@ def _apply_overlay(overlay: Path, target: Path, force: bool) -> None:
     backup = find_backup(target)
     if backup is not None:
         if marker.exists() and not force:
+            if (backup / RESTORE_MARKER).exists():
+                raise SystemExit(
+                    f"{target}: an earlier --restore was interrupted; run --restore {target} "
+                    "to finish it before applying again"
+                )
             raise SystemExit(
                 f"{target} already has an import; pass --restore to undo it or --force to re-apply"
             )
         # A backup without the marker is an interrupted run: restore it before starting again.
-        _restore_overlay(target, quiet=True)
+        _restore_overlay(target, quiet=True, force=force)
     elif marker.exists():
         if not force:
             raise SystemExit(
@@ -600,7 +787,7 @@ def _apply_overlay(overlay: Path, target: Path, force: bool) -> None:
                 f"{target} has an import marker but no backup; --force would overwrite files "
                 "that cannot be restored, so it is refused"
             )
-    write_backup(target, entries)
+    write_backup(target, overlay, entries)
     try:
         for relative in entries:
             atomic_copy(overlay / relative, relative_destination(target, relative))
@@ -609,11 +796,21 @@ def _apply_overlay(overlay: Path, target: Path, force: bool) -> None:
         marker.write_text(
             "Russian language import; see docs/game/russian-language-import.md\n", encoding="utf-8"
         )
-    except BaseException:
+    except BaseException as apply_error:
         try:
-            _restore_overlay(target, quiet=True, keep_backup=True)
-        except BaseException:
-            pass
+            _restore_overlay(target, quiet=True, keep_backup=True, force=True)
+        except BaseException as rollback_error:
+            print(
+                f"error: the import failed and its rollback also failed; "
+                f"{target} is in a mixed state",
+                file=sys.stderr,
+            )
+            print(f"rollback error: {rollback_error}", file=sys.stderr)
+            print(
+                f"the backup is in {target / BACKUP_DIR}; run --restore {target} to recover",
+                file=sys.stderr,
+            )
+            raise SystemExit(1) from apply_error
         raise
     print(f"applied the overlay to {target}; --restore undoes it")
 
@@ -625,16 +822,20 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, help="overlay folder to write")
     parser.add_argument("--apply", type=Path, help="copy the overlay into this copy of the supported data")
     parser.add_argument("--restore", type=Path, help="undo an earlier --apply from its backup")
-    parser.add_argument("--force", action="store_true", help="re-apply over an existing import")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="re-apply over an existing import, or restore over files changed since the import",
+    )
     args = parser.parse_args(argv)
     if args.restore is not None:
         if args.apply is not None:
             parser.error("--restore and --apply cannot be used together")
-        restore_overlay(args.restore)
+        restore_overlay(args.restore, force=args.force)
         return 0
     if not (args.supported and args.russian and args.out):
         parser.error("--supported, --russian and --out are required unless --restore is used")
-    result = build_overlay(args.supported, args.russian, args.out)
+    result = build_overlay(args.supported, args.russian, args.out, args.apply)
     print(f"wrote {result['merged']} merged text files and the fonts/voice/UI to {args.out}")
     if args.apply:
         apply_overlay(args.out, args.apply, args.force)

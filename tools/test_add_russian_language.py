@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for tools/add_russian_language.py (no game data needed)."""
 
+import contextlib
+import io
 import json
 import struct
 import sys
@@ -256,6 +258,159 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue((self.target / "text" / "eng" / "extra.lxb").is_file())
         self.assertTrue((self.target / tool.BACKUP_DIR / tool.BACKUP_FILES).is_dir())
 
+    def test_apply_and_restore_leave_no_lock(self):
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        self.assertFalse((self.target / tool.LOCK_FILE).exists())
+        tool.restore_overlay(self.target)
+        self.assertFalse((self.target / tool.LOCK_FILE).exists())
+
+    def test_invalid_target_leaves_no_lock(self):
+        missing = self.root / "missing"
+        with self.assertRaises(SystemExit):
+            tool.apply_overlay(self.overlay, missing, force=False)
+        self.assertFalse((missing / tool.LOCK_FILE).exists())
+        with self.assertRaises(SystemExit):
+            tool.restore_overlay(missing)
+        self.assertFalse((missing / tool.LOCK_FILE).exists())
+        no_xex = self.root / "no-xex"
+        no_xex.mkdir()
+        with self.assertRaises(SystemExit):
+            tool.restore_overlay(no_xex)
+        self.assertFalse((no_xex / tool.LOCK_FILE).exists())
+
+    def test_wrong_xex_leaves_no_lock(self):
+        target = self.root / "other"
+        (target / "text" / "eng").mkdir(parents=True)
+        (target / "default.xex").write_bytes(b"unsupported")
+        with self.assertRaises(SystemExit):
+            tool.apply_overlay(self.overlay, target, force=False)
+        self.assertFalse((target / tool.LOCK_FILE).exists())
+
+    def test_restore_finds_marker_and_files_in_text_eng_case_variant(self):
+        target = self.root / "cased"
+        original = target / "Text" / "Eng" / "global.lxb"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"original")
+        (target / "default.xex").write_bytes(b"supported")
+        tool.apply_overlay(self.overlay, target, force=False)
+        self.assertEqual(original.read_bytes(), b"new")
+        self.assertTrue((target / "Text" / "Eng" / ".russian-import").is_file())
+        tool.restore_overlay(target)
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertFalse((target / "Text" / "Eng" / ".russian-import").exists())
+        self.assertFalse((target / "text").exists())
+        self.assertFalse((target / tool.LOCK_FILE).exists())
+
+    def test_restore_removes_only_created_directories(self):
+        (self.overlay / "ui" / "eng").mkdir(parents=True)
+        (self.overlay / "ui" / "eng" / "uituning.lxb").write_bytes(b"ui")
+        (self.target / "keepme").mkdir()
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        self.assertTrue((self.target / "ui" / "eng" / "uituning.lxb").is_file())
+        self.assertTrue((self.target / "keepme").is_dir())
+        manifest = json.loads(
+            (self.target / tool.BACKUP_DIR / tool.BACKUP_MANIFEST).read_text(encoding="utf-8")
+        )
+        self.assertIn("ui", manifest["created_dirs"])
+        self.assertIn("ui/eng", manifest["created_dirs"])
+        tool.restore_overlay(self.target)
+        self.assertFalse((self.target / "ui").exists())
+        self.assertTrue((self.target / "keepme").is_dir())
+        self.assertTrue(self.target.is_dir())
+
+    def test_manifest_records_written_digests(self):
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        manifest = json.loads(
+            (self.target / tool.BACKUP_DIR / tool.BACKUP_MANIFEST).read_text(encoding="utf-8")
+        )
+        entries = {entry["path"]: entry for entry in manifest["files"]}
+        for name in ("global.lxb", "extra.lxb"):
+            expected = tool.sha256(self.overlay / "text" / "eng" / name)
+            self.assertEqual(entries[f"text/eng/{name}"]["written_sha256"], expected)
+        self.assertEqual(manifest["created_dirs"], [])
+
+    def test_restore_refuses_files_changed_after_the_import(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        original.write_bytes(b"player changed")
+        extra = self.target / "text" / "eng" / "extra.lxb"
+        extra.write_bytes(b"also changed")
+        with self.assertRaises(SystemExit) as caught:
+            tool.restore_overlay(self.target)
+        message = str(caught.exception)
+        self.assertIn("text/eng/global.lxb", message)
+        self.assertIn("text/eng/extra.lxb", message)
+        self.assertIn("--force", message)
+        self.assertEqual(original.read_bytes(), b"player changed")
+        self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
+        tool.restore_overlay(self.target, force=True)
+        self.assertEqual(original.read_bytes(), b"original")
+        self.assertFalse(extra.exists())
+        self.assertFalse((self.target / tool.BACKUP_DIR).exists())
+
+    def test_rollback_failure_is_reported_loudly(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        real = tool.atomic_copy
+
+        def broken(source, dest):
+            if dest.name == "global.lxb":
+                raise OSError("rollback copy failed")
+            real(source, dest)
+
+        tool.atomic_copy = broken
+        try:
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as caught:
+                tool.apply_overlay(self.overlay, self.target, force=False)
+        finally:
+            tool.atomic_copy = real
+        self.assertEqual(caught.exception.code, 1)
+        message = errors.getvalue()
+        self.assertIn("mixed state", message)
+        self.assertIn(str(self.target / tool.BACKUP_DIR), message)
+        self.assertIn("--restore", message)
+        self.assertIn("rollback copy failed", message)
+        self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
+
+    def test_incomplete_backup_reports_interrupted_restore(self):
+        backup = self.target / tool.BACKUP_DIR
+        (backup / tool.BACKUP_FILES).mkdir(parents=True)
+        with self.assertRaises(SystemExit) as caught:
+            tool.restore_overlay(self.target)
+        message = str(caught.exception)
+        self.assertIn("interrupted", message)
+        self.assertIn(str(backup), message)
+        self.assertIn("--restore", message)
+        self.assertIn("--apply", message)
+        self.assertFalse((self.target / tool.LOCK_FILE).exists())
+        with self.assertRaises(SystemExit) as caught:
+            tool.apply_overlay(self.overlay, self.target, force=False)
+        self.assertIn("interrupted", str(caught.exception))
+
+    def test_restore_marker_from_interrupted_restore_is_finished(self):
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        backup = self.target / tool.BACKUP_DIR
+        (backup / tool.RESTORE_MARKER).write_text("restore started\n", encoding="utf-8")
+        tool.restore_overlay(self.target)
+        self.assertFalse(backup.exists())
+        self.assertFalse((self.target / tool.MARKER).exists())
+
+    def test_missing_saved_backup_file_reports_incomplete_restore(self):
+        original = self.target / "text" / "eng" / "global.lxb"
+        original.write_bytes(b"original")
+        tool.apply_overlay(self.overlay, self.target, force=False)
+        saved = self.target / tool.BACKUP_DIR / tool.BACKUP_FILES / "text" / "eng" / "global.lxb"
+        saved.unlink()
+        with self.assertRaises(SystemExit) as caught:
+            tool.restore_overlay(self.target)
+        message = str(caught.exception)
+        self.assertIn("interrupted", message)
+        self.assertIn("global.lxb", message)
+        self.assertEqual(original.read_bytes(), b"new")
+        self.assertTrue((self.target / tool.BACKUP_DIR).is_dir())
+
     def test_legacy_marker_without_backup_is_refused_when_it_would_overwrite(self):
         original = self.target / "text" / "eng" / "global.lxb"
         original.write_bytes(b"legacy")
@@ -277,6 +432,16 @@ class ApplyTests(unittest.TestCase):
 
 
 class BuildOverlayTests(unittest.TestCase):
+    @contextlib.contextmanager
+    def _hashes(self, supported, russian):
+        saved_supported, saved_russian = tool.SUPPORTED_XEX_SHA256, tool.RUSSIAN_XEX_SHA256
+        tool.SUPPORTED_XEX_SHA256 = tool.sha256(supported / "default.xex")
+        tool.RUSSIAN_XEX_SHA256 = tool.sha256(russian / "default.xex")
+        try:
+            yield
+        finally:
+            tool.SUPPORTED_XEX_SHA256, tool.RUSSIAN_XEX_SHA256 = saved_supported, saved_russian
+
     def _disc(self, root, hash_text):
         (root / "text" / "eng").mkdir(parents=True)
         (root / "text" / "rus").mkdir(parents=True)
@@ -328,6 +493,115 @@ class BuildOverlayTests(unittest.TestCase):
             self.assertTrue((out / "text" / "eng" / "global.port.lxb").is_file())
             self.assertTrue((out / "textures" / "arial.fnt").is_file())
             self.assertTrue((out / "audio" / "eng" / "voice.bnk").is_file())
+
+    def test_refuses_out_equal_to_a_source_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            with self._hashes(supported, russian):
+                for out in (supported, russian):
+                    with self.subTest(out=out):
+                        with self.assertRaises(SystemExit) as caught:
+                            tool.build_overlay(supported, russian, out)
+                        self.assertIn("same folder", str(caught.exception))
+            self.assertFalse((supported / "README.txt").exists())
+            self.assertFalse((russian / "README.txt").exists())
+
+    def test_refuses_out_inside_a_source_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            out = supported / "overlay"
+            with self._hashes(supported, russian):
+                with self.assertRaises(SystemExit) as caught:
+                    tool.build_overlay(supported, russian, out)
+                self.assertIn("inside", str(caught.exception))
+            self.assertFalse(out.exists())
+
+    def test_refuses_out_equal_to_the_apply_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            target = root / "target"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            target.mkdir()
+            (target / "default.xex").write_bytes(b"supported")
+            with self._hashes(supported, russian):
+                with self.assertRaises(SystemExit) as caught:
+                    tool.build_overlay(supported, russian, target, target)
+                self.assertIn("same folder", str(caught.exception))
+            self.assertFalse((target / "README.txt").exists())
+
+    def test_refuses_out_inside_the_apply_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            target = root / "target"
+            out = target / "overlay"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            target.mkdir()
+            (target / "default.xex").write_bytes(b"supported")
+            with self._hashes(supported, russian):
+                with self.assertRaises(SystemExit) as caught:
+                    tool.build_overlay(supported, russian, out, target)
+                self.assertIn("inside", str(caught.exception))
+            self.assertFalse(out.exists())
+
+    def test_refuses_a_non_empty_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            out = root / "out"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            out.mkdir()
+            (out / "keep.txt").write_text("keep", encoding="utf-8")
+            with self._hashes(supported, russian):
+                with self.assertRaises(SystemExit) as caught:
+                    tool.build_overlay(supported, russian, out)
+                self.assertIn("not empty", str(caught.exception))
+            self.assertEqual((out / "keep.txt").read_text(encoding="utf-8"), "keep")
+            self.assertFalse((out / "text").exists())
+
+    def test_refuses_an_out_that_is_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            out = root / "out"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            out.write_text("not a folder", encoding="utf-8")
+            with self._hashes(supported, russian):
+                with self.assertRaises(SystemExit) as caught:
+                    tool.build_overlay(supported, russian, out)
+                self.assertIn("not a folder", str(caught.exception))
+
+    def test_allows_an_empty_out_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supported = root / "supported"
+            russian = root / "russian"
+            out = root / "out"
+            self._disc(supported, b"supported")
+            self._disc(russian, b"russian")
+            out.mkdir()
+            with self._hashes(supported, russian):
+                result = tool.build_overlay(supported, russian, out)
+            self.assertEqual(result["out"], out)
+            self.assertTrue((out / "README.txt").is_file())
+            self.assertTrue((out / "text" / "eng" / "global.lxb").is_file())
 
 
 class FontTests(unittest.TestCase):

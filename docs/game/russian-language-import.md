@@ -18,7 +18,12 @@ the 0.0.0.4 build because its renderer knows the extra glyphs.
   `0598a9638d92ec0070f4fb701323c132427dd76af3cd5a0ebc1d61f211b84041`.
 - Input paths are looked up case-aware: the exact spelling first, then a single entry that
   differs only in case (`Textures`/`textures`, `Text`/`text`), as a Windows extraction names them.
-  A missing or ambiguous entry stops the tool with the folder and the name it looked for.
+  A missing or ambiguous entry stops the tool with the folder and the name it looked for. The
+  port resolves `text`/`eng`, `global.port.lxb` and `.russian-import` the same way
+  (`src/game/path_case.h`), so a `Text/Eng` extraction is found on Linux too.
+- `--out` must be outside the supported, Russian and `--apply` folders and must be missing or an
+  empty folder. The check runs before the overlay is written, so the tool cannot overwrite the
+  supported data's English files before its backup exists.
 - For every supported `text/eng/*.lxb` with a Russian counterpart, it keeps the supported
   table's keys and order and substitutes the Russian string. Each Cyrillic letter moves to the
   Latin-1 codepoint with the same cp1251 byte (`U+0410..U+044F` -> `U+00C0..U+00FF`; `Ё`/`ё` ->
@@ -42,15 +47,29 @@ the 0.0.0.4 build because its renderer knows the extra glyphs.
   cannot overwrite the backup it is about to create.
 - Before it writes, `--apply` saves every file it will replace under
   `.russian-import-backup/files/`, and records in `manifest.json` which destinations did not
-  exist yet, so both replaced and newly added files can be undone. Each file is copied to a
-  sibling temporary and renamed into place, so a destination is never left half-written. If any
-  copy fails or the run is interrupted, the original files are restored from the backup and the
-  newly added ones removed; the backup itself is kept for a later `--restore`.
+  exist yet, which directories it will create, and the SHA-256 of every file it writes, so both
+  replaced and newly added files can be undone. Each file is copied to a sibling temporary and
+  renamed into place, so a destination is never left half-written. If any copy fails or the run
+  is interrupted, the original files are restored from the backup and the newly added ones
+  removed; the backup itself is kept for a later `--restore`. If that rollback also fails, the
+  tool prints that the folder is in a mixed state, prints the rollback error, names the backup
+  folder and `--restore`, and exits non-zero.
 - `--restore <copy>` puts the saved originals back, deletes the files the import added, removes
-  the marker and the backup, and leaves the copy as it was before `--apply`. It first validates
-  the whole manifest (every path, its state, and each saved file's SHA-256) and refuses a backup
-  reached through a symlink, so an invalid or linked manifest changes nothing. An interrupted
-  `--apply` (a backup without the marker) is restored automatically the next time `--apply` runs.
+  the directories the import created when they are empty, removes the marker and the backup, and
+  leaves the copy as it was before `--apply`; pre-existing folders are never removed. It first
+  validates the whole manifest (every path, its state, each saved file's SHA-256 and the written
+  digests) and refuses a backup reached through a symlink, so an invalid or linked manifest
+  changes nothing. An interrupted `--apply` (a backup without the marker) is restored
+  automatically the next time `--apply` runs.
+- `--restore` refuses to overwrite or delete a file whose current SHA-256 differs from the one
+  `--apply` wrote (the player changed it after the import) and prints the changed files;
+  `--force` restores over them. A backup left half deleted by an interrupted `--restore` (no
+  manifest, a missing saved file, or a `restore-in-progress` marker) produces a recovery hint
+  naming the backup and the `--restore`/`--apply` command to run instead of silently blocking
+  both.
+- The lock file `.russian-import-lock` is created only after the target folder and its
+  `default.xex` are checked, so a wrong path leaves no stray lock, and it is removed on exit
+  (unlinked while still held on Linux; on Windows after closing).
 - `--force` restores the old import and applies the overlay again. A marker without a backup is
   from an earlier, non-transactional run: `--force` is refused when it would overwrite a file
   that cannot then be restored, and allowed only when it adds files without replacing any.
@@ -142,13 +161,17 @@ portal, supported 0.0.0.2 `default.xex`:
 
 - The tool's unit tests pass. The run above covered the original 7 (shift, merge, font layout,
   remap, other-font layout). The transactional apply/restore and case-aware lookup added since
-  are covered by synthetic fixtures only (22 tests in all: apply/restore including absent
-  originals, a failed copy restoring the originals and keeping the backup, the marker in an
-  existing differently-cased parent, reserved bookkeeping left out of an overlay and refused in a
-  manifest, a linked backup refused, a manifest validated before any change, a legacy marker
-  without a backup refused when it would overwrite and allowed when it only adds, reusing an
-  existing folder whose name differs in case, refusing a symlinked folder, and building the
-  overlay from a case-variant disc).
+  are covered by synthetic fixtures only (40 tests in all: apply/restore including absent
+  originals, a failed copy restoring the originals and keeping the backup, a failed rollback
+  reporting the mixed state and exit code, the marker in an existing differently-cased parent,
+  reserved bookkeeping left out of an overlay and refused in a manifest, a linked backup refused,
+  a manifest validated before any change, a legacy marker without a backup refused when it would
+  overwrite and allowed when it only adds, reusing an existing folder whose name differs in case,
+  refusing a symlinked folder, building the overlay from a case-variant disc, `--out` refused
+  when equal to a source or apply folder, inside one, non-empty or a file, no lock file left on
+  an invalid target or after apply/restore, only import-created directories removed, written
+  digests recorded, changed files refused on restore without `--force`, and an interrupted
+  restore reported).
 - The tool generated the overlay from the extracted discs. The tool farm's `level_027.lxb` is
   byte-identical to the earlier manual farm's; the shifted `global.lxb` differs from the manual
   one only in punctuation handling (the tool folds dashes, ellipses, `№` and no-break spaces).

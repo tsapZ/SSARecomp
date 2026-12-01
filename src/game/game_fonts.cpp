@@ -36,6 +36,8 @@
 
 #include <rex/logging.h>
 
+#include "path_case.h"
+
 namespace ssarecomp {
 namespace {
 
@@ -136,12 +138,16 @@ float Ascent(const GameFont& font) {
 
 // True when the Russian import is in place: the `--apply` marker or the unshifted table the
 // overlay writes (a hand-copied overlay has the latter). The font entries then hold the Cyrillic
-// block under the Latin-1 codepoints.
+// block under the Latin-1 codepoints. The lookup is case-insensitive because a Windows extraction
+// names the folders Text/Eng, and Linux would not find a hardcoded text/eng there.
 bool IsImported(const std::filesystem::path& font_dir) {
-  const auto text_dir = font_dir.parent_path() / "text" / "eng";
+  const auto text_dir = ResolveCaseInsensitive(
+      font_dir.parent_path(), std::filesystem::path("text") / "eng");
   std::error_code ec;
-  return std::filesystem::is_regular_file(text_dir / ".russian-import", ec) ||
-         std::filesystem::is_regular_file(text_dir / "global.port.lxb", ec);
+  return std::filesystem::is_regular_file(
+             ResolveCaseInsensitive(text_dir, ".russian-import"), ec) ||
+         std::filesystem::is_regular_file(
+             ResolveCaseInsensitive(text_dir, "global.port.lxb"), ec);
 }
 
 std::shared_ptr<const GameFont> ReadFont(const std::filesystem::path& dir, const char* name,
@@ -198,7 +204,7 @@ std::shared_ptr<const GameFont> ReadFont(const std::filesystem::path& dir, const
 skylanders::GameFonts LoadGameFonts(const std::filesystem::path& rom_dir) {
   const auto start = std::chrono::steady_clock::now();
   skylanders::GameFonts fonts;
-  const auto font_dir = rom_dir / kFontDir;
+  const auto font_dir = ResolveCaseInsensitive(rom_dir, kFontDir);
   const bool cyrillic = IsImported(font_dir);
   fonts.title = ReadFont(font_dir, kTitleFont, cyrillic);
   fonts.body = ReadFont(font_dir, kBodyFont, cyrillic);
