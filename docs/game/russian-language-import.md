@@ -178,7 +178,9 @@ portal, supported 0.0.0.2 `default.xex`:
 
 - The tool's unit tests pass. The run above covered the original 7 (shift, merge, font layout,
   remap, other-font layout). The transactional apply/restore and case-aware lookup added since
-  are covered by synthetic fixtures only (47 tests in all: apply/restore including absent
+  are covered by synthetic fixtures only (47 tests in all; the 4 that verify case-variant folder
+  separation skip when the temporary folder is case-insensitive, such as on Windows or macOS:
+  apply/restore including absent
   originals, a failed copy restoring the originals and keeping the backup, a failed rollback
   reporting the mixed state and exit code, the marker in an existing differently-cased parent,
   reserved bookkeeping left out of an overlay and refused in a manifest, a linked backup refused,

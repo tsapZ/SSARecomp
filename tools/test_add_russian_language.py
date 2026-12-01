@@ -14,6 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import add_russian_language as tool  # noqa: E402
 
 
+def filesystem_is_case_sensitive(directory: Path) -> bool:
+    """True when `directory` tells `a` and `A` apart (e.g. ext4, unlike NTFS/APFS)."""
+    with tempfile.TemporaryDirectory(dir=directory) as probe:
+        (Path(probe) / "a").write_bytes(b"")
+        return not (Path(probe) / "A").exists()
+
+
 def make_lxb(entries):
     """A minimal .lxb: header, count, (key, offset) pairs, strings; no name table."""
     count = len(entries)
@@ -110,6 +117,8 @@ class LookupTests(unittest.TestCase):
     def test_require_rejects_ambiguous_case(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            if not filesystem_is_case_sensitive(root):
+                self.skipTest("temporary folder is case-insensitive")
             (root / "TEXT").mkdir()
             (root / "TeXt").mkdir()
             with self.assertRaises(SystemExit) as caught:
@@ -135,6 +144,10 @@ class ApplyTests(unittest.TestCase):
     def tearDown(self):
         tool.SUPPORTED_XEX_SHA256 = self._hash
         self._tmp.cleanup()
+
+    def _require_case_sensitive(self):
+        if not filesystem_is_case_sensitive(self.root):
+            self.skipTest("temporary folder is case-insensitive")
 
     def test_apply_then_restore_keeps_original_and_absent(self):
         original = self.target / "text" / "eng" / "global.lxb"
@@ -177,6 +190,7 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse((self.target / tool.BACKUP_DIR).exists())
 
     def test_apply_reuses_an_existing_case(self):
+        self._require_case_sensitive()
         (self.target / "Textures").mkdir()
         (self.overlay / "textures").mkdir()
         (self.overlay / "textures" / "arial.fnt").write_bytes(b"font")
@@ -195,6 +209,7 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse((outside / "arial.fnt").exists())
 
     def test_marker_uses_the_existing_case_variant_parent(self):
+        self._require_case_sensitive()
         target = self.root / "cased"
         (target / "Text" / "Eng").mkdir(parents=True)
         (target / "default.xex").write_bytes(b"supported")
@@ -317,6 +332,7 @@ class ApplyTests(unittest.TestCase):
         self.assertFalse((target / tool.LOCK_FILE).exists())
 
     def test_restore_finds_marker_and_files_in_text_eng_case_variant(self):
+        self._require_case_sensitive()
         target = self.root / "cased"
         original = target / "Text" / "Eng" / "global.lxb"
         original.parent.mkdir(parents=True)
