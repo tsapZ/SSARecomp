@@ -435,7 +435,8 @@ class ApplyTests(unittest.TestCase):
         message = str(caught.exception)
         self.assertIn("incomplete", message)
         self.assertIn("still active", message)
-        self.assertIn("Do NOT delete", message)
+        self.assertIn("aside", message)
+        self.assertIn("whole data folder", message)
         self.assertIn("fresh copy", message)
         self.assertNotIn("re-run", message.lower())
         self.assertNotIn("--restore", message)
@@ -483,12 +484,16 @@ class ApplyTests(unittest.TestCase):
             real_rmtree(path, *args, **kwargs)
 
         tool.shutil.rmtree = failing_rmtree
+        stderr = io.StringIO()
+        stdout = io.StringIO()
         try:
-            with self.assertRaises(OSError):
+            with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(stdout):
                 tool.restore_overlay(self.target)
         finally:
             tool.shutil.rmtree = real_rmtree
         self.assertIn(trash, removed)
+        self.assertIn("warning:", stderr.getvalue())
+        self.assertIn("restored the original files", stdout.getvalue())
         self.assertFalse(backup.exists())
         self.assertTrue(trash.is_dir())
         self.assertEqual(original.read_bytes(), b"original")

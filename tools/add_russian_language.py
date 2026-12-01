@@ -536,10 +536,10 @@ def _incomplete_backup(target: Path, backup: Path, detail: str) -> str:
         )
         return (
             f"{lead}\n"
-            f"The Russian import in {target} is still active and may still need files this "
-            f"backup holds.\n"
-            f"Do NOT delete {backup}; it may contain originals that were not put back yet.\n"
-            f"Put the original files back from a fresh copy of the supported 0.0.0.2 data folder."
+            f"The Russian import in {target} is still active, so restoring piecemeal would leave "
+            f"imported files behind.\n"
+            f"Keep {backup} aside until you are done (it may still hold originals), and replace "
+            f"the whole data folder with a fresh copy of the supported 0.0.0.2 data."
         )
     return (
         f"{target}: the import backup at {backup} is incomplete ({detail}).\n"
@@ -821,7 +821,14 @@ def _restore_overlay(
             trash.unlink()
         trash_path = target / (BACKUP_DIR + ".tmp")
         os.replace(backup, trash_path)
-        shutil.rmtree(trash_path)
+        try:
+            shutil.rmtree(trash_path)
+        except OSError as exc:
+            print(
+                f"warning: could not delete {trash_path}: {exc} "
+                f"(the folder is restored; remove it later or the next --apply will clear it)",
+                file=sys.stderr,
+            )
     if not quiet:
         print(f"restored the original files in {target}")
 

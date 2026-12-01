@@ -56,7 +56,8 @@ the 0.0.0.4 build because its renderer knows the extra glyphs.
   folder and `--restore`, and exits non-zero.
 - `--restore <copy>` puts the saved originals back, deletes the files the import added, removes
   the directories the import created when they are empty, removes the marker and the backup, and
-  leaves the copy as it was before `--apply`; pre-existing folders are never removed. It also
+  leaves the copy as it was before `--apply` (apart from the 0-byte `.russian-import-lock` file);
+  pre-existing folders are never removed. It also
   unlinks leftover `atomic_copy` temporaries named
   `<dest>.russian-import.<random>.tmp` beside each destination before removing the created
   directories, so a half-written temporary cannot keep an import-created folder alive; other
@@ -67,19 +68,20 @@ the 0.0.0.4 build because its renderer knows the extra glyphs.
 - `--restore` does not check `default.xex`: it must undo the import even when the XEX was swapped
   or removed, as long as `.russian-import-backup` is intact. The backup is moved aside atomically
   to `.russian-import-backup.tmp` before it is deleted, so a delete interrupted half-way cannot
-  leave a half-deleted backup that `find_backup` would reject; a later `--apply` wipes that `.tmp`
-  folder and starts a fresh backup.
+  leave a half-deleted backup that `find_backup` would reject; if deleting that `.tmp` folder
+  fails (for example, antivirus holding a file), `--restore` warns and still finishes cleanly, and
+  a later `--apply` wipes that `.tmp` folder before starting a fresh backup.
 - `--restore` refuses to overwrite or delete a file whose current SHA-256 differs from the one
   `--apply` wrote (the player changed it after the import) and prints the changed files;
   `--force` restores over them. A backup from an older revision whose manifest has no
   `written_sha256` cannot be checked that way and restores without `--force`. A backup left half
   deleted by an interrupted `--restore` (no manifest or a missing saved file) produces a safe
   recovery hint instead of silently blocking both commands: while `.russian-import` is still
-  present it warns that the import is active and not to delete the backup, which may still hold
-  originals, and directs the user to put the originals back from a fresh copy of the supported
-  0.0.0.2 data folder; without the marker it asks the user to verify the originals (or re-extract
-  the data folder) before removing the backup. It never suggests re-running `--restore` for a
-  missing manifest or saved file, because that would hit the same check again.
+  present it tells the player to keep the backup aside and replace the whole data folder with a
+  fresh copy of the supported 0.0.0.2 data (so `.russian-import`, `global.port.lxb` and added
+  files are not left behind); without the marker it asks the user to verify the originals (or
+  re-extract the data folder) before removing the backup. It never suggests re-running `--restore`
+  for a missing manifest or saved file, because that would hit the same check again.
 - The lock file `.russian-import-lock` is created only after `--apply` has checked the target
   folder and its `default.xex`, and after `--restore` has checked the folder and found a backup,
   so a wrong path or a folder without a backup leaves no stray lock. It is never unlinked:
