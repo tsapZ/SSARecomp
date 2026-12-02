@@ -2,11 +2,13 @@
 // legendary treasure (Core of Light #178, a player's report of 2026-12-01: at the end of Challenge 6's
 // timed path the mask that ends the challenge isn't there).
 //
-// The mask is one of the game's collection objects (SpyroCollectionLegendaryTreasure, made by
-// sub_82768190 with the vtable at 0x820AF5B4). Each keeps the save flag it stands for at +448 and its
-// kind at +452 (zlib CRC-32 of the name; "legendary treasure" is 0x1E9C73DC). When the object becomes
-// active, sub_82768728 (the vtable's fifth function) asks sub_82763FC0 whether that flag is set in the
-// save and, if it is, removes the object at once: a treasure collected before isn't shown again.
+// The mask is one of the game's collection pickups (entity type SpyroCollectionLegendaryTreasure; the
+// class is lux::SpyroCollectionPickupItem by its RTTI, vtable 0x820AF5B4, made by sub_82768190 through
+// four factory thunks, sub_82768918..30, and the hat class runs the same function). Each keeps the save
+// flag it stands for at +448 and its category at +452 (zlib CRC-32 of the name; "legendary treasure" is
+// 0x1E9C73DC). When the object becomes active, sub_82768728 (the vtable's fifth function) asks
+// sub_82763FC0 whether that flag is set in the save and, if it is, removes the object at once: a
+// treasure collected before isn't shown again.
 //
 // The two challenges' masks carry the flag of a story level's legendary treasure: Challenge_Level_005
 // (Challenge 6) has LEGEND_Lv39, Quicksilver Vault's, and Challenge_Level_010 has LEGEND_Lv10 (the dev
