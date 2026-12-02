@@ -115,11 +115,11 @@ automated test runs all 28 story levels load without a crash. Nobody has played 
 yet, so if something breaks further in, please [tell
 me](https://github.com/tsapZ/SSARecomp/issues/new/choose).
 
-**What's tested** (as of 2026-11-12):
+**What's tested** (as of 2026-12-02):
 
 | | |
 |---|---|
-| Every story level loads | all 28, by script |
+| Every story level loads | all 28, by script, last on 2026-12-01 |
 | Played by hand | Chapter 1, all the way through |
 | Real USB portal | not confirmed yet ([#13](https://github.com/tsapZ/SSARecomp/issues/13)): tell me if yours works |
 | Two players | player 2 joins and leaves on a second controller, by script; a whole game with two controllers is still to do ([#14](https://github.com/tsapZ/SSARecomp/issues/14)) |
