@@ -888,3 +888,7 @@ above and docs/roadmap.md.
 ## 2026-12-01: shared libraries
 
 - Frame rate details (min/avg/max) under the FPS display; data folders with non-English letters work from settings; fresh PGO profiles.
+
+## 2026-12-02: shared libraries
+
+- Soul Gem run: the Minis and Imaginators' Kaos start locked, every Imaginators Soul Gem frees its own Sensei; the Kaos element in the portal menu; Spyro's Adventure: Russian text import.
