@@ -307,11 +307,28 @@ class SsarecompApp : public rex::ReXApp {
     // oversampling applies since we don't override it) and make it the default everywhere,
     // including the SDK's own F3/console/F4/F7 overlays.
     const float font_size = 18.0f * float(REXCVAR_GET(ui_scale));
+    // The import's unshifted table is UTF-8 Cyrillic, which the default Latin-only atlas drops.
+    // These ranges cover it, plus the punctuation the Russian text uses (dashes, ellipses, №).
+    // menu_draw.cpp's own kWindowsRanges is internal to that file, so this is the port's set.
+    static ImVector<ImWchar> glyph_ranges;
+    if (glyph_ranges.empty()) {
+      ImFontGlyphRangesBuilder builder;
+      builder.AddRanges(atlas->GetGlyphRangesDefault());  // Basic Latin + Latin-1 Supplement
+      static const ImWchar kCyrillic[] = {0x0400, 0x045F, 0};  // Cyrillic
+      static const ImWchar kPunctuation[] = {0x2010, 0x2027, 0};  // dashes, quotes, ellipsis
+      builder.AddRanges(kCyrillic);
+      builder.AddRanges(kPunctuation);
+      builder.AddChar(0x2116);  // Numero sign
+      builder.AddChar(0xFFFD);  // ImGui's default replacement character, kept
+      builder.BuildRanges(&glyph_ranges);
+    }
+    ImFontConfig config;
+    config.GlyphRanges = glyph_ranges.Data;
     ImFont* font = nullptr;
 #ifdef _WIN32
-    font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", font_size);
+    font = atlas->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", font_size, &config);
 #else
-    ImFontConfig retry;
+    ImFontConfig retry = config;
     retry.Flags |= ImFontFlags_NoLoadError;
     for (const std::string& path : skylanders::menu_draw::FindDefaultUiFontPaths()) {
       font = atlas->AddFontFromFileTTF(path.c_str(), font_size, &retry);

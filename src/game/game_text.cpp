@@ -19,6 +19,7 @@
 #include <rex/cvar.h>
 #include <rex/logging.h>
 
+#include "path_case.h"
 #include "portal_rex/discord_presence.h"
 #include "portal_rex/portal_menu.h"
 
@@ -126,7 +127,24 @@ std::optional<std::string> GameText(std::string_view key) {
 }
 
 void InstallGameText(const std::filesystem::path& text_root) {
-  const auto path = text_root / LanguageFolder(REXCVAR_GET(user_language)) / "global.lxb";
+  // A Windows extraction names the folders Text/Eng; resolve their spelling on disk before
+  // opening the table, since Linux is case-sensitive.
+  auto clean_root = text_root.lexically_normal();
+  if (clean_root.filename().empty() && clean_root.has_parent_path()) {
+    clean_root = clean_root.parent_path();
+  }
+  const auto root = clean_root.has_filename()
+                        ? ResolveCaseInsensitive(clean_root.parent_path(), clean_root.filename())
+                        : clean_root;
+  auto path = ResolveCaseInsensitive(
+      root, std::filesystem::path(LanguageFolder(REXCVAR_GET(user_language))) / "global.lxb");
+  // The Russian import writes an unshifted table next to the shifted one the guest reads; use it
+  // for our own menus and status lines so Cyrillic is not shown as Latin-1 mojibake.
+  const auto port_path = ResolveCaseInsensitive(path.parent_path(), "global.port.lxb");
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(port_path, ec)) {
+    path = port_path;
+  }
   std::ifstream in(path, std::ios::binary);
   std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   if (d.size() < 0x80) {
