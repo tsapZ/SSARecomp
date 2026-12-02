@@ -297,3 +297,18 @@ registers = ["r3"]
 address = 0x82854AEC
 name = "FreeCameraPadHook"
 registers = ["r1", "r3"]
+
+# Heroic Challenges 6 and 11 (Core of Light #178): 0x82768754 is in sub_82768728, the collection
+# objects' activation (the fifth function of the vtable at 0x820AF5B4), right after bl 0x82763FC0 asks
+# whether the object's save flag (its +448) is set; the clrlwi r11,r3,24 here reads that answer, and a
+# set flag removes the object. The masks that end Challenge_Level_005 and Challenge_Level_010 are
+# legendary treasures (+452 = CRC-32 of "legendary treasure") that carry the flags LEGEND_Lv39 and
+# LEGEND_Lv10 of two story levels' treasures, so on a save that has those the mask is removed as soon
+# as it appears. Found by bisecting a player's save and reading the flags out of the challenges' data
+# (dev kit strm_grep.py over all 32 challenges). src/hooks/challenge_treasure_hook.cpp answers "not
+# collected" only for a legendary treasure while a Challenge_Level_NNN plays; the save and every other
+# object are left as they are, and picking the mask up sets a flag that is already set.
+[[midasm_hook]]
+address = 0x82768754
+name = "ChallengeTreasureHook"
+registers = ["r3", "r31"]

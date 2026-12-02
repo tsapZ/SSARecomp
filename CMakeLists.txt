@@ -75,6 +75,7 @@ set(SSARECOMP_SOURCES
     src/hooks/free_camera_hook.cpp
     src/hooks/where_hook.cpp
     src/hooks/anim_race_guard_hook.cpp
+    src/hooks/challenge_treasure_hook.cpp
 )
 
 if(WIN32)
