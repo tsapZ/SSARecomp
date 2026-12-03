@@ -131,32 +131,49 @@ namespace {
 
 bool InImage(uint32_t value) { return value >= kImageStart && value < kImageEnd; }
 
-// Whether the guest word at `address` can be read (a committed, readable page). Asked only for a dead node: its
-// fields are freed memory and may point anywhere.
+// Whether the guest word at `address` can be read: a committed, readable page. QueryProtect alone said yes for a page
+// that was reserved but never committed (its protection is the one asked for; 2026-12-03 review). Asked only for a
+// dead node: its fields are freed memory and may point anywhere.
 bool Readable(uint32_t address) {
   if (address == 0 || (address & 3) != 0) return false;
   rex::memory::BaseHeap* heap = rex::system::kernel_state()->memory()->LookupHeap(address);
-  uint32_t protect = 0;
-  return heap && heap->QueryProtect(address, &protect) && (protect & rex::memory::kMemoryProtectRead) != 0;
+  rex::memory::HeapAllocationInfo info{};
+  return heap && heap->QueryRegionInfo(address, &info) && (info.state & rex::memory::kMemoryAllocationCommit) != 0 &&
+         (info.protect & rex::memory::kMemoryProtectRead) != 0;
 }
 
-// A dead node's next (+4) still leads somewhere the walk can go: the sentinel, or a node with its vtable in the image.
+// A node the walk can step onto: the sentinel, or a readable node with its vtable in the image.
+bool WalkableNode(uint8_t* base, uint32_t node) {
+  if (node == kListSentinel) return true;
+  return Readable(node) && Readable(node + 4) && InImage(rex::memory::load_and_swap<uint32_t>(base + node));
+}
+
+// A dead node's next (+4) still leads somewhere the walk can go. sub_82289530, which the skip jumps to, steps onto the
+// next node and then calls the fourth virtual function of the node after it (lwz r10,4(r11); ... lwz r7,12(r8); bctr),
+// so both have to be walkable (2026-12-03 review: one freed in the same unload would only move the crash there).
 bool NextUsable(uint8_t* base, uint32_t node) {
   if (!Readable(node + 4)) return false;
   const uint32_t next = rex::memory::load_and_swap<uint32_t>(base + node + 4);
-  if (next == kListSentinel) return true;
-  return Readable(next) && Readable(next + 4) && InImage(rex::memory::load_and_swap<uint32_t>(base + next));
+  if (!WalkableNode(base, next)) return false;
+  return next == kListSentinel || WalkableNode(base, rex::memory::load_and_swap<uint32_t>(base + next + 4));
 }
+
+// The node drawn just before (0x82BB4F58) is copied by sub_82289530 from 0x82BB4F54.
+constexpr uint32_t kResumeNode = 0x82BB4F54;
 
 }  // namespace
 
-// At loc_82631294 / loc_82631328 (jump_address_on_true: the loop's bl 0x82289530): true when the node in r3 is dead
-// (its vtable word isn't in the image) and its next still usable: the node's call is skipped and the walk steps on.
-// Live nodes cost one load and a compare.
+// At the start of each of sub_82631098's four loops (loc_82631294, loc_82631328, loc_826313EC, loc_826314B0;
+// jump_address_on_true: the loop's bl 0x82289530): true when the node in r3 is dead (its vtable word isn't in the
+// image) and its next still usable: the node's call is skipped and the walk steps on. 0x82BB4F54 goes to 0 first, so
+// the next node doesn't see the dead one as the node drawn before it: sub_82157540 compares that node's +12 (its
+// geometry, often still there in freed memory) and would skip its vertex setup (2026-12-03 review). Live nodes cost
+// one load and a compare.
 bool DanglingNodeSkipHook(PPCRegister& r3) {
   uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
   const uint32_t vtable = rex::memory::load_and_swap<uint32_t>(base + r3.u32);
   if (InImage(vtable) || !NextUsable(base, r3.u32)) return false;
+  rex::memory::store_and_swap<uint32_t>(base + kResumeNode, 0);
   static std::atomic<int> logged{0};
   if (logged.fetch_add(1) < 3) {
     REXLOG_WARN("Object tree: an update node {:08X} without a vtable ({:08X}); skipped it, the walk goes on "
