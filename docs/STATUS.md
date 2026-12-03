@@ -892,3 +892,7 @@ above and docs/roadmap.md.
 ## 2026-12-02: shared libraries
 
 - Soul Gem run: the Minis and Imaginators' Kaos start locked, every Imaginators Soul Gem frees its own Sensei; the Kaos element in the portal menu; Spyro's Adventure: Russian text import.
+
+## 2026-12-04: shared libraries
+
+- All six: less CPU use (a waiting game thread naps instead of spinning; PR #4's GPU thread changes).
