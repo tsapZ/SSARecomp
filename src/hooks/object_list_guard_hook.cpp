@@ -29,6 +29,19 @@
 // word, the vtable, was a heap address (45249480) and the slot read from it 0x18C, so the call went
 // to guest 0x18C ("Call to invalid or unregistered function"). DanglingMemberHook skips the call
 // when the member or its vtable isn't in the game's image.
+//
+// A fourth case (2026-12-03 01:32, the night test round's arena sweep, PvP_Level_001 unloading for
+// PvP_Level_002 with the portal prompt for player 2 still open; 1 of ~9300 logs): the node itself
+// was freed. sub_82631098's loops run every node from 0x82BB4F50 on (loc_82631294 for the list at
+// +840, loc_82631328 for +844: lwz r11,0(r3); lwz r10,8(r11); mtctr r10; bctrl; bl 0x82289530),
+// and the node in r3 (4677BFD0) had a heap address as its vtable (4677DCB0), whose third slot held
+// 0x84: "Call to invalid or unregistered function at guest address 0x00000084", r29 = the sentinel,
+// two DanglingMemberHook warnings right before it. DanglingNodeSkipHook (before the first lwz)
+// skips such a node's call when its next (+4) still leads somewhere a walk can go (the sentinel,
+// or a node with its vtable in the image): the loop's own bl 0x82289530 then steps on from it.
+// DanglingNodeEndHook (one instruction later, reached only when the skip hook let a dead node
+// through) ends the walk for this frame: the sentinel into 0x82BB4F50, and the jump to the loop's
+// check (lwz r3,20304(r28); cmplw r3,r29) leaves the loop, as after a full pass.
 
 #include <atomic>
 #include <cstdint>
@@ -109,6 +122,59 @@ bool DanglingMemberHook(PPCRegister& r3) {
   if (logged.fetch_add(1) < 3) {
     REXLOG_WARN("Object tree: an event handler's object {:08X} has a member {:08X} without a vtable ({:08X}); "
                 "skipped (Core of Light #76, SSARecomp #32's family)", r3.u32, member, vtable);
+  }
+  return true;
+}
+
+namespace {
+
+bool InImage(uint32_t value) { return value >= kImageStart && value < kImageEnd; }
+
+// Whether the guest word at `address` can be read (a committed, readable page). Asked only for a dead node: its
+// fields are freed memory and may point anywhere.
+bool Readable(uint32_t address) {
+  if (address == 0 || (address & 3) != 0) return false;
+  rex::memory::BaseHeap* heap = rex::system::kernel_state()->memory()->LookupHeap(address);
+  uint32_t protect = 0;
+  return heap && heap->QueryProtect(address, &protect) && (protect & rex::memory::kMemoryProtectRead) != 0;
+}
+
+// A dead node's next (+4) still leads somewhere the walk can go: the sentinel, or a node with its vtable in the image.
+bool NextUsable(uint8_t* base, uint32_t node) {
+  if (!Readable(node + 4)) return false;
+  const uint32_t next = rex::memory::load_and_swap<uint32_t>(base + node + 4);
+  if (next == kListSentinel) return true;
+  return Readable(next) && Readable(next + 4) && InImage(rex::memory::load_and_swap<uint32_t>(base + next));
+}
+
+}  // namespace
+
+// At loc_82631294 / loc_82631328 (jump_address_on_true: the loop's bl 0x82289530): true when the node in r3 is dead
+// (its vtable word isn't in the image) and its next still usable: the node's call is skipped and the walk steps on.
+// Live nodes cost one load and a compare.
+bool DanglingNodeSkipHook(PPCRegister& r3) {
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t vtable = rex::memory::load_and_swap<uint32_t>(base + r3.u32);
+  if (InImage(vtable) || !NextUsable(base, r3.u32)) return false;
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 3) {
+    REXLOG_WARN("Object tree: an update node {:08X} without a vtable ({:08X}); skipped it, the walk goes on "
+                "(SSARecomp #32's family, 2026-12-03)", r3.u32, vtable);
+  }
+  return true;
+}
+
+// One instruction later (jump_address_on_true: the loop's check): true when the node is dead and the skip hook found
+// no usable next. The walk ends for this frame: the sentinel into 0x82BB4F50 ends the loop at its check.
+bool DanglingNodeEndHook(PPCRegister& r3) {
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  const uint32_t vtable = rex::memory::load_and_swap<uint32_t>(base + r3.u32);
+  if (InImage(vtable)) return false;
+  rex::memory::store_and_swap<uint32_t>(base + kCurrentNode, kListSentinel);
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 3) {
+    REXLOG_WARN("Object tree: an update node {:08X} without a vtable ({:08X}) and no way on; ended the walk for this "
+                "frame (SSARecomp #32's family, 2026-12-03)", r3.u32, vtable);
   }
   return true;
 }
