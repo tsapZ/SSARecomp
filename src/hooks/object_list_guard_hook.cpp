@@ -32,8 +32,9 @@
 //
 // A fourth case (2026-12-03 01:32, the night test round's arena sweep, PvP_Level_001 unloading for
 // PvP_Level_002 with the portal prompt for player 2 still open; 1 of ~9300 logs): the node itself
-// was freed. sub_82631098's loops run every node from 0x82BB4F50 on (loc_82631294 for the list at
-// +840, loc_82631328 for +844: lwz r11,0(r3); lwz r10,8(r11); mtctr r10; bctrl; bl 0x82289530),
+// was freed. sub_82631098's four loops run every node from 0x82BB4F50 on (loc_82631294 for the list
+// at +840, loc_82631328 for +844, loc_826313EC for +848, loc_826314B0 for +852: lwz r11,0(r3);
+// lwz r10,8(r11); mtctr r10; bctrl; bl 0x82289530; the arena repro crashed in the +852 one),
 // and the node in r3 (4677BFD0) had a heap address as its vtable (4677DCB0), whose third slot held
 // 0x84: "Call to invalid or unregistered function at guest address 0x00000084", r29 = the sentinel,
 // two DanglingMemberHook warnings right before it. DanglingNodeSkipHook (before the first lwz)

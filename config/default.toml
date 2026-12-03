@@ -234,6 +234,33 @@ name = "DanglingNodeEndHook"
 registers = ["r3"]
 jump_address_on_true = 0x8263133C
 
+# The same loop twice more in sub_82631098, for the lists at +848 (loc_826313EC) and +852 (loc_826314B0): the arena
+# repro (route ssa_pvp_switch, leaving PvP_Level_002) crashed in the +852 one with the +840/+844 hooks in place
+# (r12 = 0x826314C0, the address after its bctrl). Same guard, same reasoning as above.
+[[midasm_hook]]
+address = 0x826313EC
+name = "DanglingNodeSkipHook"
+registers = ["r3"]
+jump_address_on_true = 0x826313FC
+
+[[midasm_hook]]
+address = 0x826313F0
+name = "DanglingNodeEndHook"
+registers = ["r3"]
+jump_address_on_true = 0x82631400
+
+[[midasm_hook]]
+address = 0x826314B0
+name = "DanglingNodeSkipHook"
+registers = ["r3"]
+jump_address_on_true = 0x826314C0
+
+[[midasm_hook]]
+address = 0x826314B4
+name = "DanglingNodeEndHook"
+registers = ["r3"]
+jump_address_on_true = 0x826314C4
+
 # sub_8275A440 and sub_8275A550 add a pickup's gold and an award's XP to the player's data (properties
 # 0x47A91D51 and 0xAF511216, capped at 65000 and 33000); 0x8275A454 and 0x8275A564 are their
 # `mr r31,r4`, r4 the amount. Found 2026-11-06 with the developer kit: a write watch on the gold
