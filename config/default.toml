@@ -200,66 +200,39 @@ name = "DanglingMemberHook"
 registers = ["r3"]
 return_on_true = true
 
-# sub_82631098's four loops run every node of the object tree's update lists from 0x82BB4F50 on (loc_82631294 for the
-# list at +840, loc_82631328 for +844; the +848 and +852 ones below): lwz r11,0(r3); lwz r10,8(r11); mtctr r10; bctrl; bl 0x82289530; then lwz
-# r3,20304(r28); cmplw cr6,r3,r29 (r29 = the sentinel 0x82B5FAAC) loops. Found 2026-12-03 in the night test round
-# (arena sweep, PvP_Level_001 unloading with player 2's portal prompt open): a freed node, its vtable word a heap
-# address, slot +8 = 0x84, "Call to invalid or unregistered function at guest address 0x00000084" (r29 = sentinel,
-# r10 = 0x84, r11 = 4677DCB0). Safe: a live node's vtable is always in the image (0x82000000-0x83000000), so both hooks
-# return false for it and the loop runs unchanged. For a dead node the skip hook jumps to the loop's own bl
-# 0x82289530 (which steps on through the node's next, checked first: the sentinel or a node with an image vtable), so
-# only the dead node's call is left out; else the end hook puts the sentinel into 0x82BB4F50 and jumps to the check,
-# which ends the loop as after a full pass (src/hooks/object_list_guard_hook.cpp).
+# 0x829B6D28, 0x829B6DA0, 0x829B6E70 and 0x829B6F40: four more handlers of the same family, not in the event table but
+# the third virtual function (slot +8) of classes the object tree's update loops run (sub_82631098 loc_82631294 to
+# loc_826314B0: bctrl, then bl 0x82289530, no result read; vtables 820BB254 -> sub_829B6D28 and 820BB218 ->
+# sub_829B6DA0 seen in a TEMP DIAG run, the other two found by the same start: mr r31,r3; lwz r3,240(r3) and a call
+# through that member's sixth virtual function, the byte at +160 first in 6DA0/6E70). Found 2026-12-03: the night test
+# round's arena sweep crashed leaving PvP_Level_001, route ssa_pvp_switch reproduces it (crash after 1 to 4 arena
+# switches): "Call to invalid or unregistered function at guest address 0x84 / 0x184", r3 = the member (freed, its
+# vtable word a heap address in r11), r12 = 0x826314C0 (the prologue of the handler called from loop 4), right after
+# DanglingMemberHook warnings of the siblings. Same hook, same reasoning: it returns at once only when the member or its
+# vtable isn't in the game's image; with a live member it does nothing, and the loop reads nothing back.
 [[midasm_hook]]
-address = 0x82631294
-name = "DanglingNodeSkipHook"
+address = 0x829B6D28
+name = "DanglingMemberHook"
 registers = ["r3"]
-jump_address_on_true = 0x826312A4
+return_on_true = true
 
 [[midasm_hook]]
-address = 0x82631298
-name = "DanglingNodeEndHook"
+address = 0x829B6DA0
+name = "DanglingMemberHook"
 registers = ["r3"]
-jump_address_on_true = 0x826312A8
+return_on_true = true
 
 [[midasm_hook]]
-address = 0x82631328
-name = "DanglingNodeSkipHook"
+address = 0x829B6E70
+name = "DanglingMemberHook"
 registers = ["r3"]
-jump_address_on_true = 0x82631338
+return_on_true = true
 
 [[midasm_hook]]
-address = 0x8263132C
-name = "DanglingNodeEndHook"
+address = 0x829B6F40
+name = "DanglingMemberHook"
 registers = ["r3"]
-jump_address_on_true = 0x8263133C
-
-# The same loop twice more in sub_82631098, for the lists at +848 (loc_826313EC) and +852 (loc_826314B0): the arena
-# repro (route ssa_pvp_switch, leaving PvP_Level_002) crashed in the +852 one with the +840/+844 hooks in place
-# (r12 = 0x826314C0, the address after its bctrl). Same guard, same reasoning as above.
-[[midasm_hook]]
-address = 0x826313EC
-name = "DanglingNodeSkipHook"
-registers = ["r3"]
-jump_address_on_true = 0x826313FC
-
-[[midasm_hook]]
-address = 0x826313F0
-name = "DanglingNodeEndHook"
-registers = ["r3"]
-jump_address_on_true = 0x82631400
-
-[[midasm_hook]]
-address = 0x826314B0
-name = "DanglingNodeSkipHook"
-registers = ["r3"]
-jump_address_on_true = 0x826314C0
-
-[[midasm_hook]]
-address = 0x826314B4
-name = "DanglingNodeEndHook"
-registers = ["r3"]
-jump_address_on_true = 0x826314C4
+return_on_true = true
 
 # sub_8275A440 and sub_8275A550 add a pickup's gold and an award's XP to the player's data (properties
 # 0x47A91D51 and 0xAF511216, capped at 65000 and 33000); 0x8275A454 and 0x8275A564 are their
