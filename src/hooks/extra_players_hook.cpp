@@ -50,9 +50,11 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
+#include "portal_rex/extra_player_hud.h"
+
 REXCVAR_DEFINE_BOOL(extra_players, false, "Gameplay",
                     "Experimental: a third Skylander figure on the portal plays as player 3, with the fourth "
-                    "controller (no HUD for it yet)");
+                    "controller and a small panel of its own above player 1's HUD");
 
 namespace {
 
@@ -579,6 +581,22 @@ extern "C" void sub_82855DE8(PPCContext& __restrict ctx, uint8_t* base);  // que
 namespace {
 using HandClock = std::chrono::steady_clock;
 uint32_t g_given[4] = {};           // the portal manager's toy records given to player 3 (one at a time)
+uint16_t g_hud_toy = 0;             // player 3's figure id (its picture on our HUD panel), set at the give
+
+// Player 3's panel (lib extra_player_hud.h: the game's HUD has two players): the figure's picture and the health as
+// the game's own Lua player_health reads it (sub_82938A08: health at the player object +688, the maximum +476 * +484;
+// found 2026-12-04 from its natives table entry). Every portal manager update while player 3 is in the world.
+void UpdateThirdHud(uint8_t* base, uint32_t third) {
+  if (!third) {
+    skylanders::ClearExtraPlayerHud(3);
+    return;
+  }
+  skylanders::ExtraPlayerHud hud;
+  hud.figure_id = g_hud_toy;
+  hud.health = WordFloat(base, third + 688);
+  hud.max_health = WordFloat(base, third + 476) * WordFloat(base, third + 484);
+  skylanders::SetExtraPlayerHud(3, hud);
+}
 bool g_third_present = false;       // player 3's object is in the player list now
 HandClock::time_point g_third_gone_since{};  // since when it isn't (by time: frames were 0.6 s uncapped, code review)
 HandClock::time_point g_again_at{};  // the last give after a level load
@@ -618,12 +636,25 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const bool third_now = PlayerThree(base) != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
   g_third_present = third_now;
+  UpdateThirdHud(base, third_now ? PlayerThree(base) : 0);
   // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
   // a few frames, and a "seen" from then made the next give look like one after a level load (a second give and
   // spawn, 2026-12-04 port test: players 1 and 2 were gone after it).
   bool given = false;
   for (uint32_t k = 0; k < 4; ++k) given = given || g_given[k] != 0;
   if (third_now && given) g_third_seen = true;
+  {  // TEMP DIAG (HUD, 2026-12-04): health at object +688, max = +476 * +484 (player_health's sub_82938A08), per user
+    static HandClock::time_point next_diag{};
+    if (now >= next_diag) {
+      next_diag = now + std::chrono::seconds(3);
+      for (const uint32_t user : {0u, 1u, 3u}) {
+        const uint32_t object = PlayerOfUser(base, user);
+        if (!object) continue;
+        REXLOG_INFO("HUD diag: user {} object {:08X} health {:.2f} base {:.2f} mult {:.2f}", user, object,
+                    WordFloat(base, object + 688), WordFloat(base, object + 476), WordFloat(base, object + 484));
+      }
+    }
+  }
   auto present = [&](uint32_t record) {
     const uint32_t holder = record ? Word(base, record) : 0;
     const uint32_t state = holder ? Word(base, holder) : 0;
@@ -697,6 +728,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
       rex::memory::store_and_swap<uint32_t>(base + mgr + 5060 + 4 * n, field & ~32u);
       if (again) SetExtraCharacter(3, character);
       g_given[n] = rec;
+      g_hud_toy = uint16_t(toy);
       g_third_seen = false;  // counts from this give on
       g_third_gone_since = now;
       if (!again) g_again_at = HandClock::time_point{};

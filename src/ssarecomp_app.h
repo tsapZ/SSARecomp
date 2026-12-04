@@ -38,6 +38,7 @@
 #include "localization.h"
 #include "portal_rex/achievements_ui.h"
 #include "portal_rex/discord_presence.h"
+#include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
 #include "portal_rex/player_menu.h"
@@ -104,6 +105,7 @@ class SsarecompApp : public rex::ReXApp {
     skylanders::ShutdownPortalMenu();
     skylanders::ShutdownPlayerMenu();
     skylanders::ShutdownSettingsMenu();
+    skylanders::ShutdownExtraPlayerHud();
   }
 
   // The title screen's music: the Wwise stream the game reads from its streaming package there,
@@ -378,6 +380,8 @@ class SsarecompApp : public rex::ReXApp {
     // The controls page shows the menu buttons on the game's own controller picture.
     skylanders::SetControllerPicture(ssarecomp::ControllerPictureLayout());
     skylanders::RegisterPortalOverlay(drawer);
+    // Player 3's panel (the game's HUD has two players; extra_players_hook.cpp hands it the state).
+    skylanders::RegisterExtraPlayerHud(drawer);
   }
 
   void OnConfigurePaths(rex::PathConfig& paths) override {
