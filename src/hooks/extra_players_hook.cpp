@@ -595,7 +595,46 @@ uint16_t g_hud_toy = 0;             // player 3's figure id (its picture on our 
 // snapshots playing / paused / playing / paused, debug/kit/toggle_diff.py: the only clean byte, 2026-12-04). Read only.
 constexpr uint32_t kHudShown = 0x82C577B4 + 0x1C;
 
-void UpdateThirdHud(uint8_t* base, uint32_t third) {
+// Player 3's save object (13.: captured where its load step maps him to index 2), for his live gold and XP: the
+// object's stats at +52 (XP) and +60 (gold), each a typed value at the stat +12 as sub_8220C988 reads it (1 / 4 an
+// integer at +4, 2 a float at +4, 9 a pointer at +4 to an integer, 10 one to a float). Used only while the object
+// still remembers player 3's toy serial (+132), so a freed one from before a level load is never read.
+std::atomic<uint32_t> g_third_saver{0};
+
+int32_t StatValue(uint8_t* base, uint32_t stat) {
+  if (!HeapPointer(stat)) return -1;
+  const uint32_t at = stat + 12;
+  switch (Word(base, at)) {
+    case 1:
+    case 4:
+      return int32_t(Word(base, at + 4));
+    case 2:
+      return int32_t(WordFloat(base, at + 4));
+    case 9: {
+      const uint32_t p = Word(base, at + 4);
+      return HeapPointer(p) ? int32_t(Word(base, p)) : 0;
+    }
+    case 10: {
+      const uint32_t p = Word(base, at + 4);
+      return HeapPointer(p) ? int32_t(WordFloat(base, p)) : 0;
+    }
+    default:
+      return 0;
+  }
+}
+
+// Spyro's Adventure's level for an XP total: levels 1-10 at 0, 1000, 2200, 3800, 6000, 9000, 13000, 18200, 24800,
+// 33000 (the figure stats' table; Chop Chop's 9914 XP is the level 6 the game's HUD shows).
+int SsaLevel(int32_t xp) {
+  static constexpr int32_t kXp[10] = {0, 1000, 2200, 3800, 6000, 9000, 13000, 18200, 24800, 33000};
+  int level = 1;
+  for (int i = 1; i < 10; ++i) {
+    if (xp >= kXp[i]) level = i + 1;
+  }
+  return level;
+}
+
+void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   if (!third || base[kHudShown] == 0) {
     skylanders::ClearExtraPlayerHud(3);
     return;
@@ -604,6 +643,22 @@ void UpdateThirdHud(uint8_t* base, uint32_t third) {
   hud.figure_id = g_hud_toy;
   hud.health = WordFloat(base, third + 688);
   hud.max_health = WordFloat(base, third + 476) * WordFloat(base, third + 484);
+  // Gold and level from his save object, if it's his: the serial it remembers is his toy's (its first four bytes at
+  // mgr + 356 + 32 n read little-endian, as the save compares them).
+  const uint32_t saver = g_third_saver.load(std::memory_order_relaxed);
+  uint32_t rec = 0;
+  for (uint32_t k = 0; k < 4 && !rec; ++k) rec = g_given[k];
+  if (HeapPointer(saver) && rec >= mgr + 4 && (rec - mgr - 4) % 88 == 0) {
+    const uint8_t* serial = base + mgr + 356 + 32 * ((rec - mgr - 4) / 88);
+    const uint32_t mine = uint32_t(serial[0]) | (uint32_t(serial[1]) << 8) | (uint32_t(serial[2]) << 16) |
+                          (uint32_t(serial[3]) << 24);
+    if (Word(base, saver + 132) == mine) {
+      const int32_t gold = StatValue(base, Word(base, saver + 60));
+      const int32_t xp = StatValue(base, Word(base, saver + 52));
+      if (gold >= 0) hud.gold = gold;
+      if (xp >= 0) hud.level = SsaLevel(xp);
+    }
+  }
   // ultrawide_hook.cpp keeps the game's HUD in the middle 16:9 of a wider window: the panel goes with it.
   hud.hud_in_middle_16_9 = REXCVAR_GET(ultrawide_fov) && REXCVAR_GET(ultrawide_hud);
   skylanders::SetExtraPlayerHud(3, hud);
@@ -700,7 +755,12 @@ bool ExtraPlayersSaveIndex_8275ADAC(PPCRegister& r31) { return ThirdIndex(r31, f
 bool ExtraPlayersSaveIndex_8275B0EC(PPCRegister& r31) { return ThirdIndex(r31, false, 0x8275B0EC); }
 // The save object's other searches: its load step (sub_8275A8C8: until it finishes, +204 stays 0 and the save timer
 // never runs), the save timer itself (sub_8275D370) and sub_8275BEC8.
-bool ExtraPlayersLoadIndex_8275A960(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275A960); }
+// 8275A960 also keeps player 3's save object (r29, the load step's this) for his panel's gold and level.
+bool ExtraPlayersLoadIndex_8275A960(PPCRegister& r31, PPCRegister& r29) {
+  if (!ThirdIndex(r31, true, 0x8275A960)) return false;
+  g_third_saver.store(r29.u32, std::memory_order_relaxed);
+  return true;
+}
 bool ExtraPlayersLoadIndex_8275AA0C(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275AA0C); }
 bool ExtraPlayersSaveIndex_8275D65C(PPCRegister& r30) { return ThirdIndex(r30, false, 0x8275D65C); }
 bool ExtraPlayersSaveIndex_8275BF48(PPCRegister& r29) { return ThirdIndex(r29, false, 0x8275BF48); }
@@ -759,7 +819,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const bool third_now = PlayerThree(base) != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
   g_third_present = third_now;
-  UpdateThirdHud(base, third_now ? PlayerThree(base) : 0);
+  UpdateThirdHud(base, mgr, third_now ? PlayerThree(base) : 0);
   // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
   // a few frames, and a "seen" from then made the next give look like one after a level load (a second give and
   // spawn, 2026-12-04 port test: players 1 and 2 were gone after it).

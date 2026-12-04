@@ -1255,10 +1255,11 @@ jump_address_on_true = 0x8275BE20
 # sub_8275BEC8 has one more (then the lookup sub_82649F30, hooked like the others). The same hook at each "not found";
 # the register is the one the search compared with the user and the fallback overwrites. Safe as the ones above.
 # 8275A960 mr r31,...: sub_8275A8C8 (the load step)'s search before the toy's serial found no player.
+# r29 (the load step's this, player 3's save object) is kept for his panel's gold and level.
 [[midasm_hook]]
 address = 0x8275A960
 name = "ExtraPlayersLoadIndex_8275A960"
-registers = ["r31"]
+registers = ["r31", "r29"]
 jump_address_on_true = 0x8275A964
 
 # 8275AA0C mr r31,...: sub_8275A8C8 (the load step)'s search before the toy's save data found no player.
