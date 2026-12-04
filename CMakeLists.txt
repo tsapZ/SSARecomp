@@ -63,6 +63,7 @@ set(SSARECOMP_SOURCES
     src/settings_pages.cpp
     src/hooks/attribute_cheats_hook.cpp
     src/hooks/extras.cpp
+    src/hooks/extra_players_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/lua_error_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp

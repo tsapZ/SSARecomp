@@ -346,3 +346,389 @@ registers = ["r1", "r3"]
 address = 0x82768754
 name = "ChallengeTreasureHook"
 registers = ["r3", "r31"]
+
+# ---- A third player (src/hooks/extra_players_hook.cpp, Core of Light #183; experimental, only with extra_players on) ----
+# The game keeps two players' (and the companion's) data in two- or three-wide tables; these hooks give player 3 places
+# of its own. Every one returns at once while extra_players is off, so the game runs as before. Found and checked in
+# the 3-player experiments 2026-12-01..04 (layers 1, 2, 4, 5, 6 of extra_players_hook.cpp's comment).
+
+# Layer 1: every 'player -> pad' read of the session table session[(player + 10) * 4] (player 3's read +52, a state
+# field), one hook per site (found by the maintainer's pad_read_sites.py over the session code); player 3 reads pad 3
+# (ExtraPlayersPadRead_* in extra_players_pad_sites.inc). Only the register for player 3 changes.
+# sub_827E4118: the pad read at 827E41D0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E41D4
+name = "ExtraPlayersPadRead_827E41D4"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E4118: the pad read at 827E44F0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E44F4
+name = "ExtraPlayersPadRead_827E44F4"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E4118: the pad read at 827E463C (lwzx r27 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E4640
+name = "ExtraPlayersPadRead_827E4640"
+registers = ["r11", "r27", "r31"]
+
+# sub_827E4118: the pad read at 827E4AE4 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E4AE8
+name = "ExtraPlayersPadRead_827E4AE8"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E4118: the pad read at 827E4CAC (lwzx r4 from session[(player + 10) * 4]); r10 = player + 10.
+[[midasm_hook]]
+address = 0x827E4CB0
+name = "ExtraPlayersPadRead_827E4CB0"
+registers = ["r10", "r4", "r31"]
+
+# sub_827E4118: the pad read at 827E4DD4 (lwzx r9 from session[(player + 10) * 4]); r8 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x827E4DD8
+name = "ExtraPlayersPadRead4_827E4DD8"
+registers = ["r8", "r9", "r31"]
+
+# sub_827E6050: the pad read at 827E6378 (lwzx r26 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E637C
+name = "ExtraPlayersPadRead_827E637C"
+registers = ["r11", "r26", "r31"]
+
+# sub_827E6050: the pad read at 827E6B7C (lwzx r11 from session[(player + 10) * 4]); r9 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x827E6B80
+name = "ExtraPlayersPadRead4_827E6B80"
+registers = ["r9", "r11", "r31"]
+
+# sub_827E6050: the pad read at 827E7178 (lwzx r29 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E717C
+name = "ExtraPlayersPadRead_827E717C"
+registers = ["r11", "r29", "r31"]
+
+# sub_827E6050: the pad read at 827E765C (lwzx r28 from session[(player + 10) * 4]); r7 = player + 10.
+[[midasm_hook]]
+address = 0x827E7660
+name = "ExtraPlayersPadRead_827E7660"
+registers = ["r7", "r28", "r31"]
+
+# sub_827E6050: the pad read at 827E7684 (lwzx r10 from session[(player + 10) * 4]); r3 = player + 10.
+[[midasm_hook]]
+address = 0x827E7688
+name = "ExtraPlayersPadRead_827E7688"
+registers = ["r3", "r10", "r31"]
+
+# sub_827E3168: the pad read at 827E3220 (lwzx r26 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E3224
+name = "ExtraPlayersPadRead_827E3224"
+registers = ["r11", "r26", "r31"]
+
+# sub_827E3168: the pad read at 827E360C (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E3610
+name = "ExtraPlayersPadRead_827E3610"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E3168: the pad read at 827E3920 (lwzx r30 from session[(player + 10) * 4]); r10 = player + 10.
+[[midasm_hook]]
+address = 0x827E3924
+name = "ExtraPlayersPadRead_827E3924"
+registers = ["r10", "r30", "r31"]
+
+# sub_827E3168: the pad read at 827E3BFC (lwzx r28 from session[(player + 10) * 4]); r10 = player + 10.
+[[midasm_hook]]
+address = 0x827E3C00
+name = "ExtraPlayersPadRead_827E3C00"
+registers = ["r10", "r28", "r31"]
+
+# sub_827E9780: the pad read at 827E9B00 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E9B04
+name = "ExtraPlayersPadRead_827E9B04"
+registers = ["r11", "r30", "r24"]
+
+# sub_827E9780: the pad read at 827EA098 (lwzx r30 from session[(player + 10) * 4]); r7 = player + 10.
+[[midasm_hook]]
+address = 0x827EA09C
+name = "ExtraPlayersPadRead_827EA09C"
+registers = ["r7", "r30", "r24"]
+
+# sub_827E9780: the pad read at 827EA0C0 (lwzx r4 from session[(player + 10) * 4]); r11 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x827EA0C4
+name = "ExtraPlayersPadRead4_827EA0C4"
+registers = ["r11", "r4", "r24"]
+
+# sub_827E9780: the pad read at 827EA9D8 (lwzx r31 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827EA9DC
+name = "ExtraPlayersPadRead_827EA9DC"
+registers = ["r11", "r31", "r24"]
+
+# sub_827E9780: the pad read at 827EB058 (lwzx r30 from session[(player + 10) * 4]); r7 = player + 10.
+[[midasm_hook]]
+address = 0x827EB05C
+name = "ExtraPlayersPadRead_827EB05C"
+registers = ["r7", "r30", "r24"]
+
+# sub_827E9780: the pad read at 827EB080 (lwzx r10 from session[(player + 10) * 4]); r3 = player + 10.
+[[midasm_hook]]
+address = 0x827EB084
+name = "ExtraPlayersPadRead_827EB084"
+registers = ["r3", "r10", "r24"]
+
+# sub_827E5078: the pad read at 827E5128 (lwzx r28 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E512C
+name = "ExtraPlayersPadRead_827E512C"
+registers = ["r11", "r28", "r31"]
+
+# sub_827E5078: the pad read at 827E5348 (lwzx r7 from session[(player + 10) * 4]); r9 = player + 10.
+[[midasm_hook]]
+address = 0x827E534C
+name = "ExtraPlayersPadRead_827E534C"
+registers = ["r9", "r7", "r31"]
+
+# sub_827E5078: the pad read at 827E55D4 (lwzx r25 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E55D8
+name = "ExtraPlayersPadRead_827E55D8"
+registers = ["r11", "r25", "r31"]
+
+# sub_827E5078: the pad read at 827E570C (lwzx r9 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E5710
+name = "ExtraPlayersPadRead_827E5710"
+registers = ["r11", "r9", "r31"]
+
+# sub_827E5078: the pad read at 827E5898 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E589C
+name = "ExtraPlayersPadRead_827E589C"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E5078: the pad read at 827E5A0C (lwzx r4 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E5A10
+name = "ExtraPlayersPadRead_827E5A10"
+registers = ["r11", "r4", "r31"]
+
+# sub_827E5078: the pad read at 827E5AC0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E5AC4
+name = "ExtraPlayersPadRead_827E5AC4"
+registers = ["r11", "r30", "r31"]
+
+# sub_8241AE40: the pad read at 8241BBFC (lwzx r30 from session[(player + 10) * 4]); r11 = (player + 10) * 4.
+[[midasm_hook]]
+address = 0x8241BC00
+name = "ExtraPlayersPadRead4_8241BC00"
+registers = ["r11", "r30", "r23"]
+
+# sub_827E24E8: the pad read at 827E2684 (lwzx r31 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E2688
+name = "ExtraPlayersPadRead_827E2688"
+registers = ["r11", "r31", "r28"]
+
+# sub_827E78F0: the pad read at 827E7BD0 (lwzx r30 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E7BD4
+name = "ExtraPlayersPadRead_827E7BD4"
+registers = ["r11", "r30", "r31"]
+
+# sub_827E78F0: the pad read at 827E8014 (lwzx r27 from session[(player + 10) * 4]); r11 = player + 10.
+[[midasm_hook]]
+address = 0x827E8018
+name = "ExtraPlayersPadRead_827E8018"
+registers = ["r11", "r27", "r31"]
+
+# Layer 2: the character manager's (0x82C59660) per-pad base computations (found by padmgr_sites.py: an add whose
+# result is the base of the record at +17120 + 32 * pad or the byte at +17184 + pad); pads 3..5 get records of our
+# own (ExtraPlayersMgr_* in extra_players_mgr_sites.inc). Pads 0..2 are left as they are.
+# sub_828F6260: the add at 828F64EC (off): r28 = pad, r27 = the manager, r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F64F0
+name = "ExtraPlayersMgr_828F64F0"
+registers = ["r28", "r27", "r11"]
+
+# sub_828F6260: the add at 828F65D4 (off): r28 = pad, r27 = the manager, r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F65D8
+name = "ExtraPlayersMgr_828F65D8"
+registers = ["r28", "r27", "r11"]
+
+# sub_828F7CC0: the add at 828F7E60 (off): r28 = pad, r31 = the manager, r7 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F7E64
+name = "ExtraPlayersMgr_828F7E64"
+registers = ["r28", "r31", "r7"]
+
+# sub_828F7CC0: the add at 828F7E70 (rec): r28 = pad, r31 = the manager, r29 = its record.
+[[midasm_hook]]
+address = 0x828F7E74
+name = "ExtraPlayersMgr_828F7E74"
+registers = ["r28", "r31", "r29"]
+
+# sub_828F7CC0: the add at 828F7F3C (off): r28 = pad, r31 = the manager, r9 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F7F40
+name = "ExtraPlayersMgr_828F7F40"
+registers = ["r28", "r31", "r9"]
+
+# sub_828F7CC0: the add at 828F7F44 (rec): r28 = pad, r31 = the manager, r29 = its record.
+[[midasm_hook]]
+address = 0x828F7F48
+name = "ExtraPlayersMgr_828F7F48"
+registers = ["r28", "r31", "r29"]
+
+# sub_828F7CC0: the add at 828F8048 (byte): r11 / r31 = pad and the manager, r10 = manager + pad.
+[[midasm_hook]]
+address = 0x828F804C
+name = "ExtraPlayersMgr_828F804C"
+registers = ["r11", "r31", "r10"]
+
+# sub_828F7CC0: the add at 828F8060 (off_cur): r31 = the manager (pad from its +17116), r10 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F8064
+name = "ExtraPlayersMgr_828F8064"
+registers = ["r31", "r10"]
+
+# sub_828F7CC0: the add at 828F8068 (rec_cur): r31 = the manager (pad from its +17116), r9 = the record.
+[[midasm_hook]]
+address = 0x828F806C
+name = "ExtraPlayersMgr_828F806C"
+registers = ["r31", "r9"]
+
+# sub_828F7CC0: the add at 828F80A8 (rec_cur): r31 = the manager (pad from its +17116), r10 = the record.
+[[midasm_hook]]
+address = 0x828F80AC
+name = "ExtraPlayersMgr_828F80AC"
+registers = ["r31", "r10"]
+
+# sub_828F7CC0: the add at 828F80C0 (off_cur): r31 = the manager (pad from its +17116), r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F80C4
+name = "ExtraPlayersMgr_828F80C4"
+registers = ["r31", "r11"]
+
+# sub_828F7CC0: the add at 828F80F4 (off_cur): r31 = the manager (pad from its +17116), r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F80F8
+name = "ExtraPlayersMgr_828F80F8"
+registers = ["r31", "r11"]
+
+# sub_828F7CC0: the add at 828F8114 (off): r11 = pad, r31 = the manager, r10 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F8118
+name = "ExtraPlayersMgr_828F8118"
+registers = ["r11", "r31", "r10"]
+
+# sub_828F7CC0: the add at 828F8138 (byte): r31 / r11 = pad and the manager, r8 = manager + pad.
+[[midasm_hook]]
+address = 0x828F813C
+name = "ExtraPlayersMgr_828F813C"
+registers = ["r31", "r11", "r8"]
+
+# sub_828F7CC0: the add at 828F8144 (byte_cur): r31 = the manager (pad from its +17116), r11 = manager + pad.
+[[midasm_hook]]
+address = 0x828F8148
+name = "ExtraPlayersMgr_828F8148"
+registers = ["r31", "r11"]
+
+# sub_828F3FD0: the add at 828F3FEC (rec): r4 = pad, r3 = the manager, r31 = its record.
+[[midasm_hook]]
+address = 0x828F3FF0
+name = "ExtraPlayersMgr_828F3FF0"
+registers = ["r4", "r3", "r31"]
+
+# sub_828F3FD0: the add at 828F4018 (off): r28 = pad, r29 = the manager, r30 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F401C
+name = "ExtraPlayersMgr_828F401C"
+registers = ["r28", "r29", "r30"]
+
+# sub_828F3FD0: the add at 828F4044 (byte): r28 / r29 = pad and the manager, r10 = manager + pad.
+[[midasm_hook]]
+address = 0x828F4048
+name = "ExtraPlayersMgr_828F4048"
+registers = ["r28", "r29", "r10"]
+
+# sub_827F3080: the add at 827F30A4 (byte): r3 / r27 = pad and the manager, r11 = manager + pad.
+[[midasm_hook]]
+address = 0x827F30A8
+name = "ExtraPlayersMgr_827F30A8"
+registers = ["r3", "r27", "r11"]
+
+# sub_828F79C0: the add at 828F7C98 (off): r25 = pad, r24 = the manager, r11 = manager + 32 * pad.
+[[midasm_hook]]
+address = 0x828F7C9C
+name = "ExtraPlayersMgr_828F7C9C"
+registers = ["r25", "r24", "r11"]
+
+# Layer 4: the spawn manager's per-player character hashes (0x82C58DB0 +0/+4; player 3's +12 is the join matrix):
+# players 3..5 in slots of our own (ExtraPlayersHashWrite before the one write 0x827F340C, ExtraPlayersHashRead
+# after the six reads; sites from the maintainer's spawnmgr_sites.py). Players 0/1 are left as they are.
+[[midasm_hook]]
+address = 0x827F340C
+name = "ExtraPlayersHashWrite"
+registers = ["r10", "r9", "r30"]
+
+[[midasm_hook]]
+address = 0x827F2A8C
+name = "ExtraPlayersHashRead"
+registers = ["r3", "r29", "r24"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F2AA8
+name = "ExtraPlayersHashRead"
+registers = ["r9", "r29", "r24"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F2B08
+name = "ExtraPlayersHashRead"
+registers = ["r7", "r29", "r24"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F2BB0
+name = "ExtraPlayersHashRead"
+registers = ["r5", "r29", "r24"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F2C8C
+name = "ExtraPlayersHashRead"
+registers = ["r11", "r29", "r24"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F34BC
+name = "ExtraPlayersHashRead"
+registers = ["r10", "r11", "r30"]
+after_instruction = true
+
+# Layer 4: the seventh read of a player's character hash (sub_827F2758 0x827F28AC), before the load (its destination is
+# its index register): player 3's index points at our slot.
+[[midasm_hook]]
+address = 0x827F28AC
+name = "ExtraPlayersHashReadBefore"
+registers = ["r9", "r26"]
+
+# Layer 6: a player >= 3's spawn queue node gets player 1's matrix, or waits without a player 1 (extra_players_hook.cpp).
+[[midasm_hook]]
+address = 0x827F34B4
+name = "ExtraPlayersSpawnNodeFix"
+registers = ["r31", "r30"]
+
+# Layer 5: player >= 3's two-wide session words (sub_827E5078 0x827E5D5C: +32 + 4p and +184 + 4p) go to our block.
+[[midasm_hook]]
+address = 0x827E5D78
+name = "ExtraPlayersSessionWrite"
+registers = ["r11", "r7", "r30", "r31"]

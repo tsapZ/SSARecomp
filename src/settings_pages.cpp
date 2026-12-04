@@ -376,6 +376,16 @@ SettingsPage GamePage() {
                            "den Leveln, auch die, die das Spiel sonst nicht \xC3\xBC" "berspringen "
                            "l\xC3\xA4" "sst. Ab dem n\xC3\xA4" "chsten Level."});
   page.settings.push_back(skylanders::MovieSkipSetting());
+  // hooks/extra_players_hook.cpp (Core of Light #183): a third figure plays as player 3.
+  page.settings.push_back({"extra_players", "Third player (experimental)", "Dritter Spieler (experimentell)",
+                           "A third Skylander on the portal plays as player 3, with the fourth controller. "
+                           "Experimental: player 3 has no picture in the corner yet, and the parts made for two "
+                           "players (cannons, minigames) aren't checked yet.\nOff: a third figure is 'too many', as "
+                           "in the original.",
+                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem vierten Controller. "
+                           "Experimentell: Spieler 3 hat noch kein Bild in der Ecke, und die Stellen f\xC3\xBC" "r zwei "
+                           "Spieler (Kanonen, Minispiele) sind noch nicht gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur "
+                           "ist 'zu viele', wie im Original."});
   page.settings.push_back(skylanders::AchievementsSetting());
   page.settings.push_back(skylanders::DiscordPresenceSetting());
   // Spiel beenden / neu starten: a controller alone can't press Alt+F4.
