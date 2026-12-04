@@ -52,6 +52,9 @@
 
 #include "portal_rex/extra_player_hud.h"
 
+REXCVAR_DECLARE(bool, ultrawide_fov);
+REXCVAR_DECLARE(bool, ultrawide_hud);
+
 REXCVAR_DEFINE_BOOL(extra_players, false, "Gameplay",
                     "Experimental: a third Skylander figure on the portal plays as player 3, with the fourth "
                     "controller and a small panel of its own above player 1's HUD");
@@ -601,6 +604,8 @@ void UpdateThirdHud(uint8_t* base, uint32_t third) {
   hud.figure_id = g_hud_toy;
   hud.health = WordFloat(base, third + 688);
   hud.max_health = WordFloat(base, third + 476) * WordFloat(base, third + 484);
+  // ultrawide_hook.cpp keeps the game's HUD in the middle 16:9 of a wider window: the panel goes with it.
+  hud.hud_in_middle_16_9 = REXCVAR_GET(ultrawide_fov) && REXCVAR_GET(ultrawide_hud);
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
