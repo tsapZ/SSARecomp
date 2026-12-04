@@ -587,8 +587,13 @@ uint16_t g_hud_toy = 0;             // player 3's figure id (its picture on our 
 // the game's own Lua player_health reads it (sub_82938A08: health at the player object +688, the maximum +476 * +484;
 // found 2026-12-04 from its natives table entry, and the same numbers as player_health(0/1/3) for all three players
 // in a kit run, ssa_hud_diag). Every portal manager update while player 3 is in the world.
+// Whether the game shows its HUD now: a byte of its HUD menu object (lux::UIHUDMenu, a global at 0x82C577B4, found by
+// its RTTI vtable 0x820B851C whose update runs every frame) at +0x1C, 1 while playing and 0 in the pause menu (kit
+// snapshots playing / paused / playing / paused, debug/kit/toggle_diff.py: the only clean byte, 2026-12-04). Read only.
+constexpr uint32_t kHudShown = 0x82C577B4 + 0x1C;
+
 void UpdateThirdHud(uint8_t* base, uint32_t third) {
-  if (!third) {
+  if (!third || base[kHudShown] == 0) {
     skylanders::ClearExtraPlayerHud(3);
     return;
   }
