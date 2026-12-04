@@ -678,36 +678,42 @@ address = 0x827F340C
 name = "ExtraPlayersHashWrite"
 registers = ["r10", "r9", "r30"]
 
+# 827F2A8C lwzx r3,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
 [[midasm_hook]]
 address = 0x827F2A8C
 name = "ExtraPlayersHashRead"
 registers = ["r3", "r29", "r24"]
 after_instruction = true
 
+# 827F2AA8 lwzx r9,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
 [[midasm_hook]]
 address = 0x827F2AA8
 name = "ExtraPlayersHashRead"
 registers = ["r9", "r29", "r24"]
 after_instruction = true
 
+# 827F2B08 lwzx r7,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
 [[midasm_hook]]
 address = 0x827F2B08
 name = "ExtraPlayersHashRead"
 registers = ["r7", "r29", "r24"]
 after_instruction = true
 
+# 827F2BB0 lwzx r5,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
 [[midasm_hook]]
 address = 0x827F2BB0
 name = "ExtraPlayersHashRead"
 registers = ["r5", "r29", "r24"]
 after_instruction = true
 
+# 827F2C8C lwzx r11,r29,r24: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
 [[midasm_hook]]
 address = 0x827F2C8C
 name = "ExtraPlayersHashRead"
 registers = ["r11", "r29", "r24"]
 after_instruction = true
 
+# 827F34BC lwzx r10,r11,r30: a player's character hash read (manager + 4 * player); player 3..5's from our slot.
 [[midasm_hook]]
 address = 0x827F34BC
 name = "ExtraPlayersHashRead"
@@ -751,24 +757,28 @@ name = "ExtraPlayersNameBase"
 registers = ["r11"]
 after_instruction = true
 
+# 827F25CC addi r3,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
 [[midasm_hook]]
 address = 0x827F25CC
 name = "ExtraPlayersNameBase"
 registers = ["r3"]
 after_instruction = true
 
+# 827F25F4 addi r11,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
 [[midasm_hook]]
 address = 0x827F25F4
 name = "ExtraPlayersNameBase"
 registers = ["r11"]
 after_instruction = true
 
+# 827F2684 addi r11,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
 [[midasm_hook]]
 address = 0x827F2684
 name = "ExtraPlayersNameBase"
 registers = ["r11"]
 after_instruction = true
 
+# 827F26DC addi r11,r11,157: a name's address (manager + 157 + 32 * player); player 3..5's moves to our names.
 [[midasm_hook]]
 address = 0x827F26DC
 name = "ExtraPlayersNameBase"
@@ -784,18 +794,21 @@ name = "ExtraPlayersNameCopy"
 registers = ["r10", "r11"]
 after_instruction = true
 
+# 827F29D8 addi r10,r10,157: a name copy's destination; player 3..5's into our names (a non-text source copies empty).
 [[midasm_hook]]
 address = 0x827F29D8
 name = "ExtraPlayersNameCopy"
 registers = ["r10", "r11"]
 after_instruction = true
 
+# 827ECAA4 addi r10,r10,157: a name copy's destination; player 3..5's into our names (a non-text source copies empty).
 [[midasm_hook]]
 address = 0x827ECAA4
 name = "ExtraPlayersNameCopy"
 registers = ["r10", "r11"]
 after_instruction = true
 
+# 827ECAD4 addi r10,r10,157: a name copy's destination; player 3..5's into our names (a non-text source copies empty).
 [[midasm_hook]]
 address = 0x827ECAD4
 name = "ExtraPlayersNameCopy"

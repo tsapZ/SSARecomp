@@ -36,6 +36,7 @@
 // Every hook returns at once with extra_players off; then nothing differs from the game.
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -55,9 +56,27 @@ REXCVAR_DEFINE_BOOL(extra_players, false, "Gameplay",
 
 namespace {
 
-bool On() { return REXCVAR_GET(extra_players); }
+// Read once, at the first hook: switched while the game runs, every redirect stopped at once while player 3's data still
+// sat in the game's per-player tables (code review 2026-12-04). The settings page asks for a restart.
+bool On() {
+  static const bool on = REXCVAR_GET(extra_players);
+  return on;
+}
 
 uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
+
+// A zeroed guest block of `size` bytes in the system heap, made on first use and kept for the whole run; `fresh` says
+// whether this call made it (for a block that needs more than zeros).
+uint32_t LazyBlock(uint32_t& block, uint32_t size, bool* fresh = nullptr) {
+  if (fresh) *fresh = false;
+  if (block) return block;
+  const uint32_t made = rex::system::kernel_state()->memory()->SystemHeapAlloc(size);
+  if (!made) return 0;
+  std::memset(Base() + made, 0, size);
+  block = made;
+  if (fresh) *fresh = true;
+  return block;
+}
 
 // A word from the heap or the image, else 0: 0x80000000..0xBFFFFFFF is partly unmapped, and a character hash read as an
 // address there crashed the game in the experiments.
@@ -86,13 +105,29 @@ uint32_t PlayerObject(uint8_t* base, int n) {
   return (node != kPlayerList && HeapPointer(node)) ? Word(base, node + 8) : 0;
 }
 
+// The player object a user (pad) plays, or 0: each object's control component (object +396) keeps its user at +0x1C
+// (player 1: 0, player 2: 1, player 3: 3; experiments 52/53). By the list's order instead, a swap of player 1 or 2 put
+// their new object after player 3 (code review 2026-12-04).
+uint32_t PlayerOfUser(uint8_t* base, uint32_t user) {
+  uint32_t node = rex::memory::load_and_swap<uint32_t>(base + kPlayerList + 4);
+  for (int k = 0; k < 16 && node != kPlayerList && HeapPointer(node); ++k) {
+    const uint32_t object = Word(base, node + 8);
+    const uint32_t control = HeapPointer(object) ? Word(base, object + 396) : 0;
+    if (HeapPointer(control) && Word(base, control + 0x1C) == user) return object;
+    node = Word(base, node + 4);
+  }
+  return 0;
+}
+
 // ---- 1. The session's player -> pad table -------------------------------------------------------------------------
 constexpr uint32_t kSession = 0x82C569B0;
 
+uint32_t ExtraPad(uint32_t player);  // 9.: player 3..5's word of the pad table in our block (pad 3 for player 3)
+
 void PadRead(uint32_t player, PPCRegister& pad, PPCRegister& table, uint32_t site) {
   (void)site;
-  if (!On() || table.u32 != kSession || player != 3) return;
-  pad.u64 = 3;
+  if (!On() || table.u32 != kSession || player < 3 || player > 5) return;
+  pad.u64 = ExtraPad(player);
 }
 
 // ---- 2. The character manager's per-pad records -------------------------------------------------------------------
@@ -105,11 +140,9 @@ constexpr uint32_t kExtraPads = 3;  // pads 3, 4, 5
 uint32_t g_block = 0;               // kExtraPads records of 32 bytes, then 8 pad bytes (index = pad)
 
 uint32_t Block(uint8_t* base) {
-  if (g_block) return g_block;
-  const uint32_t size = kExtraPads * 32 + 8;
-  const uint32_t block = rex::system::kernel_state()->memory()->SystemHeapAlloc(size);
-  if (!block) return 0;
-  std::memset(base + block, 0, size);
+  bool fresh = false;
+  const uint32_t block = LazyBlock(g_block, kExtraPads * 32 + 8, &fresh);
+  if (!block || !fresh) return block;
   for (uint32_t i = 0; i < kExtraPads; ++i) {  // set up as sub_8220FBF0 sets up the game's two
     const uint32_t r = block + 32 * i;
     rex::memory::store_and_swap<uint32_t>(base + r + 0, r);  // list 1 empty (points at itself)
@@ -118,7 +151,6 @@ uint32_t Block(uint8_t* base) {
     rex::memory::store_and_swap<uint32_t>(base + r + 16, r + 12);
     rex::memory::store_and_swap<uint32_t>(base + r + 28, 0xFFFFFFFFu);  // as sub_828F3FD0's reset leaves it
   }
-  g_block = block;
   REXLOG_INFO("Extra players: records for pads {}..{} at {:08X}", kFirstExtraPad, kFirstExtraPad + kExtraPads - 1, block);
   return g_block;
 }
@@ -198,11 +230,8 @@ bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 
 bool g_player3 = false;     // 8.: set right before player 3's give, cleared when its figure leaves
 
 uint32_t HashBlock(uint8_t* base) {
-  if (!g_hash_block) {
-    g_hash_block = rex::system::kernel_state()->memory()->SystemHeapAlloc(32);
-    if (g_hash_block) std::memset(base + g_hash_block, 0, 32);
-  }
-  return g_hash_block;
+  (void)base;
+  return LazyBlock(g_hash_block, 32);
 }
 
 uint32_t ExtraCharacter(uint8_t* base, uint32_t player) {
@@ -282,21 +311,12 @@ void ExtraPlayersHashReadBefore(PPCRegister& index, PPCRegister& manager) {
 namespace {
 uint32_t g_names = 0;  // three 32-byte names (players 3..5)
 uint32_t NamesBlock(uint8_t* base) {
-  if (!g_names) {
-    g_names = rex::system::kernel_state()->memory()->SystemHeapAlloc(96);
-    if (g_names) std::memset(base + g_names, 0, 96);
-  }
-  return g_names;
+  (void)base;
+  return LazyBlock(g_names, 96);
 }
 // The name slot (0..2 for players 3..5) an address in the spawn manager starts, or -1.
-// Player 2's name (+221) is also the scratch buffer the decorated name is built in (sub_827F24D8: quote + name + quote
-// at +221). Player 3 is the third object in the player list, and code that walks the list by position asks for
-// "player 2's" name for him: the decorated copy then appended the scratch to itself and ran on for thousands of bytes,
-// over the handle at +264 (the soak's level reset crash after 7 levels, route watch ssa3p_w3, 2026-12-04). While
-// player 3 is in the game, player 2's name is player 3's (our slot 0), and the scratch holds only the decorated one.
 int ExtraNameSlot(uint32_t address) {
   const int64_t off = int64_t(address) - int64_t(kSpawnMgr) - 157;
-  if (off == 64 && g_player3) return 0;
   if (off < 96 || off >= 96 + 96 || off % 32 != 0) return -1;
   return int(off / 32) - 3;
 }
@@ -374,14 +394,21 @@ namespace {
 // Players 3..5's words of the session's per-player tables (session + 4 * (player + K)), four words per table: K=8 (+32)
 // at +0, K=46 (+184) at +16 (layer 5), K=10 (+40, the pad table) at +32, K=17 (+68) at +48, K=58 (+232) at +64.
 uint32_t g_session_block = 0;
+// The pad table's word for player 3 starts as pad 3 (layer 1's answer before): loads read it, stores change it.
+void SeedSessionBlock(uint8_t* base, uint32_t block) {
+  rex::memory::store_and_swap<uint32_t>(base + block + 32, 3);
+}
 uint32_t SessionBlock(uint8_t* base) {
-  if (!g_session_block) {
-    const uint32_t block = rex::system::kernel_state()->memory()->SystemHeapAlloc(80);
-    if (!block) return 0;
-    std::memset(base + block, 0, 80);
-    g_session_block = block;
-  }
-  return g_session_block;
+  bool fresh = false;
+  const uint32_t block = LazyBlock(g_session_block, 80, &fresh);
+  if (block && fresh) SeedSessionBlock(base, block);
+  return block;
+}
+
+uint32_t ExtraPad(uint32_t player) {
+  uint8_t* base = Base();
+  const uint32_t block = SessionBlock(base);
+  return block ? rex::memory::load_and_swap<uint32_t>(base + block + 32 + 4 * (player - 3)) : player;
 }
 }  // namespace
 void ExtraPlayersSessionWrite(PPCRegister& dest_a, PPCRegister& index_b, PPCRegister& player, PPCRegister& session) {
@@ -420,18 +447,22 @@ int SessionTablePlayer(uint32_t k, uint32_t a, uint32_t b) {
   const uint32_t player = index / 4 - k;
   return player >= 3 && player <= 5 ? int(player) : -1;
 }
-std::atomic<uint32_t> g_session_sites_logged{0};
 void SessionTableLog(uint32_t site, uint32_t k, int player, const char* what) {
   // One line per site (the first time it runs for a player 3..5): which of the census's sites the game really uses.
-  static std::mutex mutex;
-  static std::vector<uint32_t> seen;
-  std::lock_guard lock(mutex);
-  for (uint32_t s : seen) {
-    if (s == site) return;
+  // Lock-free: these hooks run every frame while player 3 plays (code review 2026-12-04).
+  static std::atomic<uint32_t> seen[64] = {};
+  for (auto& slot : seen) {
+    uint32_t value = slot.load(std::memory_order_relaxed);
+    if (value == site) return;
+    if (value == 0) {
+      if (slot.compare_exchange_strong(value, site)) {
+        REXLOG_INFO("Extra players: session table +{} {} for player {} at {:08X} went to our block", 4 * k, what,
+                    player, site);
+        return;
+      }
+      if (value == site) return;
+    }
   }
-  seen.push_back(site);
-  ++g_session_sites_logged;
-  REXLOG_INFO("Extra players: session table +{} {} for player {} at {:08X} went to our block", 4 * k, what, player, site);
 }
 uint32_t SessionTableAddress(uint32_t k, int player) {
   const uint32_t block = SessionBlock(Base());
@@ -439,19 +470,15 @@ uint32_t SessionTableAddress(uint32_t k, int player) {
 }
 }  // namespace
 
-// lwzx d,a,b on a session table: player 3..5's word from our block (the pad table: player 3 plays with pad 3, as
-// layer 1 answers), then the load is skipped.
+// lwzx d,a,b on a session table: player 3..5's word from our block (the pad table's starts as pad 3 for player 3,
+// SeedSessionBlock), then the load is skipped.
 bool SessionLoad(uint32_t k, PPCRegister& d, PPCRegister& a, PPCRegister& b, uint32_t site) {
   if (!On()) return false;
   const int player = SessionTablePlayer(k, a.u32, b.u32);
   if (player < 0) return false;
   const uint32_t address = SessionTableAddress(k, player);
   if (!address) return false;
-  if (k == 10 && player == 3) {
-    d.u64 = 3;
-  } else {
-    d.u64 = rex::memory::load_and_swap<uint32_t>(Base() + address);
-  }
+  d.u64 = rex::memory::load_and_swap<uint32_t>(Base() + address);
   SessionTableLog(site, k, player, "load");
   return true;
 }
@@ -486,7 +513,8 @@ namespace {
 // Player 1's current 3x4 matrix (its entity, object +12, +16..+60: the rotation, then the place at +52) into guest
 // memory at dst (12 words), the place 2 units over in x. False without a player 1 (or with no sane place).
 bool PlayerOneMatrix(uint8_t* base, uint32_t dst) {
-  const uint32_t object = PlayerObject(base, 0);
+  uint32_t object = PlayerOfUser(base, 0);
+  if (!object) object = PlayerObject(base, 0);
   const uint32_t entity = object ? Word(base, object + 12) : 0;
   if (!HeapPointer(entity)) return false;
   std::memcpy(base + dst, base + entity + 16, 48);
@@ -519,13 +547,8 @@ void ExtraPlayersSpawnNodeFix(PPCRegister& node, PPCRegister& manager) {
 namespace {
 uint32_t g_matrices = 0;  // 12 bytes of room, then three 48-byte matrices (players 3..5)
 uint32_t MatrixBlock(uint8_t* base) {
-  if (!g_matrices) {
-    const uint32_t block = rex::system::kernel_state()->memory()->SystemHeapAlloc(12 + 3 * 48);
-    if (!block) return 0;
-    std::memset(base + block, 0, 12 + 3 * 48);
-    g_matrices = block;
-  }
-  return g_matrices;
+  (void)base;
+  return LazyBlock(g_matrices, 12 + 3 * 48);
 }
 }  // namespace
 
@@ -554,14 +577,25 @@ extern "C" void sub_82856AA8(PPCContext& __restrict ctx, uint8_t* base);  // the
 extern "C" void sub_82855DE8(PPCContext& __restrict ctx, uint8_t* base);  // queue a deletion(manager, &object)
 
 namespace {
-uint32_t g_given[4] = {};       // the portal manager's toy records given to player 3 (one at a time)
-int g_third_missing = 0;        // frames without a third player in the list
-bool g_third_seen = false;      // player 3 has been in the world since its give
+using HandClock = std::chrono::steady_clock;
+uint32_t g_given[4] = {};           // the portal manager's toy records given to player 3 (one at a time)
+bool g_third_present = false;       // player 3's object is in the player list now
+HandClock::time_point g_third_gone_since{};  // since when it isn't (by time: frames were 0.6 s uncapped, code review)
+HandClock::time_point g_again_at{};  // the last give after a level load
+bool g_third_seen = false;          // player 3 has been in the world since its last give
+
+// Player 3's object: the one user 3 plays; else the list's third object if neither player 1 nor 2 plays it.
+uint32_t PlayerThree(uint8_t* base) {
+  if (const uint32_t object = PlayerOfUser(base, 3)) return object;
+  const uint32_t third = PlayerObject(base, 2);
+  if (!third || PlayerOfUser(base, 0) == third || PlayerOfUser(base, 1) == third) return 0;
+  return third;
+}
 
 // Player 3's object deleted as the world bounds check deletes an object (sub_82842F08: sub_82856AA8() for the object
 // manager, sub_82855DE8(manager, &object + 12)); it leaves the player list as player 2 does when its figure goes.
 void DeletePlayerThree(PPCContext& __restrict ctx, uint8_t* base) {
-  const uint32_t third = PlayerObject(base, 2);
+  const uint32_t third = PlayerThree(base);
   if (!third) return;
   const uint64_t r1 = ctx.r1.u64;
   ctx.r1.u64 = r1 - 512;
@@ -580,40 +614,55 @@ REX_HOOK_RAW(sub_8264A2D0) {
   __imp__sub_8264A2D0(ctx, base);
   if (!On()) return;
   const uint64_t saved_r3 = ctx.r3.u64;
-  g_third_missing = PlayerObject(base, 2) ? 0 : g_third_missing + 1;
+  const HandClock::time_point now = HandClock::now();
+  const bool third_now = PlayerThree(base) != 0;
+  if (!third_now && g_third_present) g_third_gone_since = now;
+  g_third_present = third_now;
   // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
   // a few frames, and a "seen" from then made the next give look like one after a level load (a second give and
   // spawn, 2026-12-04 port test: players 1 and 2 were gone after it).
   bool given = false;
   for (uint32_t k = 0; k < 4; ++k) given = given || g_given[k] != 0;
-  if (!g_third_missing && given) g_third_seen = true;
+  if (third_now && given) g_third_seen = true;
   auto present = [&](uint32_t record) {
     const uint32_t holder = record ? Word(base, record) : 0;
     const uint32_t state = holder ? Word(base, holder) : 0;
     return state == 1 || state == 3;
   };
+  auto leave = [&](uint32_t n) {  // player 3's figure left the portal
+    g_given[n] = 0;
+    DeletePlayerThree(ctx, base);
+    SetExtraCharacter(3, 0);
+    g_third_seen = false;
+    g_player3 = false;
+    REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
+  };
+  // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
+  // first: that went unseen, code review 2026-12-04); at a level load player 3 isn't in the list yet, so the records
+  // the game hasn't filled yet don't count as a leave.
+  if (third_now) {
+    for (uint32_t n = 0; n < 4; ++n) {
+      if (g_given[n] && !present(mgr + 4 + 88 * n)) leave(n);
+    }
+  }
   const uint32_t slot0 = Word(base, mgr + 5032), slot1 = Word(base, mgr + 5036);
-  // Only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
-  // looked at before the game fills them, and a "left the portal" then would delete player 3 for nothing.
+  // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
+  // looked at before the game fills them.
   if (!present(slot0) || !present(slot1)) return;
   for (uint32_t n = 0; n < 4; ++n) {
     const uint32_t rec = mgr + 4 + 88 * n;
     if (!present(rec)) {
-      if (g_given[n]) {  // player 3's figure left the portal
-        g_given[n] = 0;
-        DeletePlayerThree(ctx, base);
-        SetExtraCharacter(3, 0);
-        g_third_seen = false;
-        g_player3 = false;
-        REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
-      }
+      if (g_given[n]) leave(n);
       continue;
     }
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
-    // again once it has been missing for 180 frames (its first join takes over 3 s: only after it was in the world).
-    const bool again = g_given[n] && g_third_seen && g_third_missing > 180;
+    // again once it has been gone 3 s after it was in the world; once more only after it was seen again, or as a retry
+    // 15 s after the last one (a queued node may wait for player 1: two gives then queued two, code review 2026-12-04).
+    const bool gone_long = !third_now && now - g_third_gone_since > std::chrono::seconds(3);
+    const bool retry = g_again_at != HandClock::time_point{} && now - g_again_at > std::chrono::seconds(15);
+    const bool again = g_given[n] && gone_long && (g_third_seen || retry);
     if (!again && (g_given[n] || field != 32)) continue;
     bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
     for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
@@ -648,12 +697,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
       rex::memory::store_and_swap<uint32_t>(base + mgr + 5060 + 4 * n, field & ~32u);
       if (again) SetExtraCharacter(3, character);
       g_given[n] = rec;
-      if (!again) {  // a fresh join: "seen" counts from this player 3 on
-        g_third_seen = false;
-        g_third_missing = 0;
-      }
+      g_third_seen = false;  // counts from this give on
+      g_third_gone_since = now;
+      if (!again) g_again_at = HandClock::time_point{};
       if (again) {
-        g_third_missing = 0;
+        g_again_at = now;
         if (PlayerOneMatrix(base, buf + 64)) {  // queued as the join flow does (no flag: a node in the queue)
           ctx.r3.u64 = kSpawnMgr;
           ctx.r4.u64 = 3;
@@ -669,4 +717,34 @@ REX_HOOK_RAW(sub_8264A2D0) {
     ctx.r1.u64 = old_r1;
   }
   ctx.r3.u64 = saved_r3;
+}
+
+// ---- 12. The session's full reset -----------------------------------------------------------------------------------
+// sub_827E0700(session) empties the give queue, sets the pad table to 0/1/2, clears +24..+68 and lets the give's handle
+// go: the game's per-player state of a new session (its callers sub_82808F90 / sub_82718CB0; not a level change: a
+// watch on +40 across one saw no write, run ssa_session_reset_probe). Ours goes with it, or a new session started with
+// player 3's old give state, names and toy records (code review 2026-12-04). The character manager's records have
+// their own reset (2.).
+extern "C" void __imp__sub_827E0700(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827E0700) {
+  const uint32_t session = ctx.r3.u32;
+  __imp__sub_827E0700(ctx, base);
+  if (!On() || session != kSession) return;
+  auto clear = [&](uint32_t block, uint32_t size) {
+    if (block) std::memset(base + block, 0, size);
+  };
+  clear(g_hash_block, 32);
+  clear(g_names, 96);
+  clear(g_matrices, 12 + 3 * 48);
+  if (g_session_block) {
+    clear(g_session_block, 80);
+    SeedSessionBlock(base, g_session_block);
+  }
+  for (uint32_t& given : g_given) given = 0;
+  g_player3 = false;
+  g_third_seen = false;
+  g_third_present = false;
+  g_hold_next = false;
+  g_again_at = {};
+  REXLOG_INFO("Extra players: a new session; player 3's state cleared");
 }
