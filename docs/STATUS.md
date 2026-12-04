@@ -896,3 +896,7 @@ above and docs/roadmap.md.
 ## 2026-12-04: shared libraries
 
 - All six: less CPU use (a waiting game thread naps instead of spinning; PR #4's GPU thread changes).
+
+## 2026-12-04: shared libraries
+
+- SSA: a third player (experimental, off by default). TT: the Wii U trap light follows the villain's voice.
