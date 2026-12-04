@@ -585,7 +585,8 @@ uint16_t g_hud_toy = 0;             // player 3's figure id (its picture on our 
 
 // Player 3's panel (lib extra_player_hud.h: the game's HUD has two players): the figure's picture and the health as
 // the game's own Lua player_health reads it (sub_82938A08: health at the player object +688, the maximum +476 * +484;
-// found 2026-12-04 from its natives table entry). Every portal manager update while player 3 is in the world.
+// found 2026-12-04 from its natives table entry, and the same numbers as player_health(0/1/3) for all three players
+// in a kit run, ssa_hud_diag). Every portal manager update while player 3 is in the world.
 void UpdateThirdHud(uint8_t* base, uint32_t third) {
   if (!third) {
     skylanders::ClearExtraPlayerHud(3);
@@ -643,18 +644,6 @@ REX_HOOK_RAW(sub_8264A2D0) {
   bool given = false;
   for (uint32_t k = 0; k < 4; ++k) given = given || g_given[k] != 0;
   if (third_now && given) g_third_seen = true;
-  {  // TEMP DIAG (HUD, 2026-12-04): health at object +688, max = +476 * +484 (player_health's sub_82938A08), per user
-    static HandClock::time_point next_diag{};
-    if (now >= next_diag) {
-      next_diag = now + std::chrono::seconds(3);
-      for (const uint32_t user : {0u, 1u, 3u}) {
-        const uint32_t object = PlayerOfUser(base, user);
-        if (!object) continue;
-        REXLOG_INFO("HUD diag: user {} object {:08X} health {:.2f} base {:.2f} mult {:.2f}", user, object,
-                    WordFloat(base, object + 688), WordFloat(base, object + 476), WordFloat(base, object + 484));
-      }
-    }
-  }
   auto present = [&](uint32_t record) {
     const uint32_t holder = record ? Word(base, record) : 0;
     const uint32_t state = holder ? Word(base, holder) : 0;
