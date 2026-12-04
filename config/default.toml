@@ -732,3 +732,434 @@ registers = ["r31", "r30"]
 address = 0x827E5D78
 name = "ExtraPlayersSessionWrite"
 registers = ["r11", "r7", "r30", "r31"]
+
+# Layer 4: an eighth read of a player's character hash, sub_827F24D8(manager r3, player r4) at its start
+# (lwzx r4,r10,r3, r10 = player * 4; missed by the site census, which knew the manager only from its accessor): after
+# the load, player 3's from our slot (ExtraPlayersHashRead).
+[[midasm_hook]]
+address = 0x827F24F8
+name = "ExtraPlayersHashRead"
+registers = ["r4", "r10", "r3"]
+after_instruction = true
+
+# Layer 4b: the spawn manager's player names (+157 + 32 * player; player 3's overlapped the handle at +264, which the
+# next level reset released: a crash, extra_players_hook.cpp). sub_827F24D8's five name addresses
+# (addi rD,r11,157 with r11 = manager + 32 * player), after the instruction: player 3..5's go to our names block.
+[[midasm_hook]]
+address = 0x827F2588
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F25CC
+name = "ExtraPlayersNameBase"
+registers = ["r3"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F25F4
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F2684
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F26DC
+name = "ExtraPlayersNameBase"
+registers = ["r11"]
+after_instruction = true
+
+# Layer 4b: the four name copy loops (sub_827F2758 x2, sub_827EC8A8 x2): r10 = 32 * player - source + manager + 157,
+# then stbx r9,r10,r11 with r11 = the source; after the addi, a destination (r10 + r11) in player 3..5's names goes to
+# our names block. Players 0/1 and the companion are left as they are.
+[[midasm_hook]]
+address = 0x827F28FC
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827F29D8
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827ECAA4
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+[[midasm_hook]]
+address = 0x827ECAD4
+name = "ExtraPlayersNameCopy"
+registers = ["r10", "r11"]
+after_instruction = true
+
+# Layer 9 (2026-12-04): the session's per-player tables, session + 4 * (player + K), found by
+# kit/indexed_sites.py in the session's functions; for player 3 these sites hit the next fields (the give state,
+# the give's entry), which crashed two level changes after a join (CoL #183). Loads and stores run before the
+# instruction and skip it for a player 3..5 of the session (our block instead); an add moves the address after it.
+# Players 0..2 and other objects run unchanged (extra_players_hook.cpp SessionLoad / SessionStore / SessionAdd).
+
+# 827E3A94 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E3A94
+name = "ExtraPlayersSessionAdd_827E3A94"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E3D60 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E3D60
+name = "ExtraPlayersSessionAdd_827E3D60"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E4E1C add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E4E1C
+name = "ExtraPlayersSessionAdd_827E4E1C"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E5C04 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E5C04
+name = "ExtraPlayersSessionAdd_827E5C04"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827E7638 add r11,r11,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E7638
+name = "ExtraPlayersSessionAdd_827E7638"
+registers = ["r11", "r31"]
+after_instruction = true
+
+# 827EA074 add r11,r11,r24: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827EA074
+name = "ExtraPlayersSessionAdd_827EA074"
+registers = ["r11", "r24"]
+after_instruction = true
+
+# 827EB034 add r11,r11,r24: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827EB034
+name = "ExtraPlayersSessionAdd_827EB034"
+registers = ["r11", "r24"]
+after_instruction = true
+
+# 827E8DA0 lwzx r9,r10,r31: table +32 (the session words, two wide).
+[[midasm_hook]]
+address = 0x827E8DA0
+name = "ExtraPlayersSessionLoad_827E8DA0"
+registers = ["r9", "r10", "r31"]
+jump_address_on_true = 0x827E8DA4
+
+# 827E4DE4 lwzx r4,r7,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E4DE4
+name = "ExtraPlayersSessionLoad_827E4DE4"
+registers = ["r4", "r7", "r31"]
+jump_address_on_true = 0x827E4DE8
+
+# 827E762C lwzx r11,r10,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E762C
+name = "ExtraPlayersSessionLoad_827E762C"
+registers = ["r11", "r10", "r31"]
+jump_address_on_true = 0x827E7630
+
+# 827E8EA8 lwzx r26,r10,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E8EA8
+name = "ExtraPlayersSessionLoad_827E8EA8"
+registers = ["r26", "r10", "r31"]
+jump_address_on_true = 0x827E8EAC
+
+# 827E8ED0 lwzx r4,r10,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E8ED0
+name = "ExtraPlayersSessionLoad_827E8ED0"
+registers = ["r4", "r10", "r31"]
+jump_address_on_true = 0x827E8ED4
+
+# 827EA068 lwzx r11,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EA068
+name = "ExtraPlayersSessionLoad_827EA068"
+registers = ["r11", "r10", "r24"]
+jump_address_on_true = 0x827EA06C
+
+# 827EB028 lwzx r11,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EB028
+name = "ExtraPlayersSessionLoad_827EB028"
+registers = ["r11", "r10", "r24"]
+jump_address_on_true = 0x827EB02C
+
+# 827E73B4 stwx r29,r8,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E73B4
+name = "ExtraPlayersSessionStore_827E73B4"
+registers = ["r29", "r8", "r31"]
+jump_address_on_true = 0x827E73B8
+
+# 827E73D8 stwx r10,r3,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E73D8
+name = "ExtraPlayersSessionStore_827E73D8"
+registers = ["r10", "r3", "r31"]
+jump_address_on_true = 0x827E73DC
+
+# 827E7414 stwx r10,r8,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7414
+name = "ExtraPlayersSessionStore_827E7414"
+registers = ["r10", "r8", "r31"]
+jump_address_on_true = 0x827E7418
+
+# 827E7438 stwx r29,r3,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7438
+name = "ExtraPlayersSessionStore_827E7438"
+registers = ["r29", "r3", "r31"]
+jump_address_on_true = 0x827E743C
+
+# 827E7FBC stwx r7,r9,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7FBC
+name = "ExtraPlayersSessionStore_827E7FBC"
+registers = ["r7", "r9", "r31"]
+jump_address_on_true = 0x827E7FC0
+
+# 827E7FE0 stwx r8,r9,r31: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827E7FE0
+name = "ExtraPlayersSessionStore_827E7FE0"
+registers = ["r8", "r9", "r31"]
+jump_address_on_true = 0x827E7FE4
+
+# 827EAC44 stwx r22,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EAC44
+name = "ExtraPlayersSessionStore_827EAC44"
+registers = ["r22", "r10", "r24"]
+jump_address_on_true = 0x827EAC48
+
+# 827EAC68 stwx r29,r5,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EAC68
+name = "ExtraPlayersSessionStore_827EAC68"
+registers = ["r29", "r5", "r24"]
+jump_address_on_true = 0x827EAC6C
+
+# 827EACA0 stwx r29,r10,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EACA0
+name = "ExtraPlayersSessionStore_827EACA0"
+registers = ["r29", "r10", "r24"]
+jump_address_on_true = 0x827EACA4
+
+# 827EACC4 stwx r22,r5,r24: table +40 (the player -> pad table).
+[[midasm_hook]]
+address = 0x827EACC4
+name = "ExtraPlayersSessionStore_827EACC4"
+registers = ["r22", "r5", "r24"]
+jump_address_on_true = 0x827EACC8
+
+# 827E6818 stwx r30,r8,r10: table +68.
+[[midasm_hook]]
+address = 0x827E6818
+name = "ExtraPlayersSessionStore_827E6818"
+registers = ["r30", "r8", "r10"]
+jump_address_on_true = 0x827E681C
+
+# 827E66B0 lwzx r26,r8,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E66B0
+name = "ExtraPlayersSessionLoad_827E66B0"
+registers = ["r26", "r8", "r31"]
+jump_address_on_true = 0x827E66B4
+
+# 827E6B1C lwzx r23,r8,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E6B1C
+name = "ExtraPlayersSessionLoad_827E6B1C"
+registers = ["r23", "r8", "r31"]
+jump_address_on_true = 0x827E6B20
+
+# 827E70F8 lwzx r26,r8,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E70F8
+name = "ExtraPlayersSessionLoad_827E70F8"
+registers = ["r26", "r8", "r31"]
+jump_address_on_true = 0x827E70FC
+
+# 827E8554 lwzx r5,r10,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E8554
+name = "ExtraPlayersSessionLoad_827E8554"
+registers = ["r5", "r10", "r31"]
+jump_address_on_true = 0x827E8558
+
+# 827E8C18 lwzx r25,r9,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E8C18
+name = "ExtraPlayersSessionLoad_827E8C18"
+registers = ["r25", "r9", "r31"]
+jump_address_on_true = 0x827E8C1C
+
+# 827E8C64 lwzx r5,r11,r31: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827E8C64
+name = "ExtraPlayersSessionLoad_827E8C64"
+registers = ["r5", "r11", "r31"]
+jump_address_on_true = 0x827E8C68
+
+# 827EA690 lwzx r5,r11,r24: table +184 (the session's characters).
+[[midasm_hook]]
+address = 0x827EA690
+name = "ExtraPlayersSessionLoad_827EA690"
+registers = ["r5", "r11", "r24"]
+jump_address_on_true = 0x827EA694
+
+# 827E28B4 add r31,r11,r30: table +232 (the give's characters, sub_827E2768).
+[[midasm_hook]]
+address = 0x827E28B4
+name = "ExtraPlayersSessionAdd_827E28B4"
+registers = ["r31", "r30"]
+after_instruction = true
+
+# Layer 10 (2026-12-04): the spawn manager's per-player character table (manager + 4 * player, two wide) in
+# sub_827F38F8 (a player's new character; the old one goes to the unload list at +108) and sub_827F2E40 (a
+# player's character set), found by kit/insn_grep.py against this config. For player 3 the 'old character' was
+# the join matrix's first float at +12, put on the unload list; unloading it at the next story level change
+# broke the game (CoL #183, runs ssa3p_t3 / ssa3p_r6p3a). Loads: after, a player >= 3's hash from our slot;
+# stores: before, into our slot, the store skipped. Players 0/1 and other objects unchanged.
+
+# 827F3960 lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3960
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3980 lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3980
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3AE4 lwzx r4,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3AE4
+name = "ExtraPlayersHashLoad"
+registers = ["r4", "r26", "r30"]
+after_instruction = true
+
+# 827F3B30 lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3B30
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3D10 lwzx r4,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3D10
+name = "ExtraPlayersHashLoad"
+registers = ["r4", "r26", "r30"]
+after_instruction = true
+
+# 827F3D5C lwzx r11,r26,r30 (sub_827F38F8): player r29's character.
+[[midasm_hook]]
+address = 0x827F3D5C
+name = "ExtraPlayersHashLoad"
+registers = ["r11", "r26", "r30"]
+after_instruction = true
+
+# 827F3C18 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
+[[midasm_hook]]
+address = 0x827F3C18
+name = "ExtraPlayersHashStore"
+registers = ["r31", "r26", "r30"]
+jump_address_on_true = 0x827F3C1C
+
+# 827F3EA0 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
+[[midasm_hook]]
+address = 0x827F3EA0
+name = "ExtraPlayersHashStore"
+registers = ["r31", "r26", "r30"]
+jump_address_on_true = 0x827F3EA4
+
+# 827F3050 stwx r29,r11,r28 (sub_827F2E40: the player's character set).
+[[midasm_hook]]
+address = 0x827F3050
+name = "ExtraPlayersHashStore"
+registers = ["r29", "r11", "r28"]
+jump_address_on_true = 0x827F3054
+
+# Layer 11 (2026-12-04): the spawn manager's per-player 3x4 matrices at manager + 12 + 48 * player (room for
+# players 0 and 1). Player 3's were written at +156..+203 over players 0's and 1's names (route watch on +156:
+# sub_827F3080 queue a spawn, sub_827F38F8), and the decorated name built from those floats ran over the handle
+# at +264. After each add of manager + 48 * player (kit/insn_grep.py: rlwinm ...,4,0,27 after p + 2p), a player
+# 3..5's base goes to our block (ExtraPlayersMatrixBase); players 0/1 and other objects unchanged.
+
+# 827F3854 add r11,r11,r30 (sub_827F3378: the matrix after a spawn).
+[[midasm_hook]]
+address = 0x827F3854
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# 827F3210 add r11,r11,r25 (sub_827F3080: queue a spawn, the matrix stored).
+[[midasm_hook]]
+address = 0x827F3210
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r25"]
+after_instruction = true
+
+# 827F32B8 add r10,r10,r25 (sub_827F3080: queue a spawn, the matrix stored).
+[[midasm_hook]]
+address = 0x827F32B8
+name = "ExtraPlayersMatrixBase"
+registers = ["r10", "r25"]
+after_instruction = true
+
+# 827F3C28 add r11,r11,r30 (sub_827F38F8: a player's new character).
+[[midasm_hook]]
+address = 0x827F3C28
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# 827F3DC0 add r31,r11,r30 (sub_827F38F8: a player's new character).
+[[midasm_hook]]
+address = 0x827F3DC0
+name = "ExtraPlayersMatrixBase"
+registers = ["r31", "r30"]
+after_instruction = true
+
+# 827F3EC0 add r11,r11,r30 (sub_827F38F8: a player's new character).
+[[midasm_hook]]
+address = 0x827F3EC0
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true
+
+# 827F3FD0 add r11,r11,r30 (sub_827F38F8: the matrix read).
+[[midasm_hook]]
+address = 0x827F3FD0
+name = "ExtraPlayersMatrixBase"
+registers = ["r11", "r30"]
+after_instruction = true

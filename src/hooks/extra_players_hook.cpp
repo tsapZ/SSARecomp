@@ -18,8 +18,10 @@
 //  3. sub_827EE4B8 (is this pad an active player?) answers pads 0/1 from bits and pad 2 (the companion) always; pad 3
 //     fell through to "no" and player 3's state machine waited forever: pad 3 is active while player 3 has a character.
 //  4. The spawn manager (0x82C58DB0) keeps the two players' character hashes at +0/+4 (+8 a state, +12.. the join
-//     matrix): player 3's write overwrote the matrix and its seven reads took a matrix float as a character (the last
-//     one crashed reading +16 of no node). They go to slots of our own.
+//     matrix): player 3's write overwrote the matrix and its eight reads took a matrix float as a character (one
+//     crashed reading +16 of no node). They go to slots of our own.
+// 4b. The spawn manager's player names (+157 + 32 * player): player 3's overlapped a handle at +264, which the next
+//     level reset released (a crash in the 3-player soak). Nine name addresses go to a names block of our own.
 //  5. The session copies a word and the character per player into two-wide arrays (+32 + 4p, +184 + 4p): player 3's
 //     overwrote player 2's pad entry (+44). They go to our block.
 //  6. The spawn queue (spawn manager +124): player 3's node carried the players' names where its matrix belongs (its
@@ -33,6 +35,10 @@
 //
 // Every hook returns at once with extra_players off; then nothing differs from the game.
 
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <vector>
 #include <cstdint>
 #include <cstring>
 
@@ -236,6 +242,28 @@ void ExtraPlayersHashRead(PPCRegister& dest, PPCRegister& index, PPCRegister& ma
   if (block) dest.u64 = rex::memory::load_and_swap<uint32_t>(base + block + (index.u32 - 12));
 }
 
+// Layer 10: sub_827F38F8 (a player's new character; the old one goes to the unload list at +108) reads a player's
+// hash six times more with its index register kept for later (r26 = 4 * player): after each load, a player >= 3's
+// from our slot. Without it player 3's "old character" was the join matrix's first float at +12, put on the unload
+// list, and unloading that at the next story level change broke the game (CoL #183, 2026-12-04, run ssa3p_t3).
+void ExtraPlayersHashLoad(PPCRegister& dest, PPCRegister& index, PPCRegister& manager) {
+  if (!On() || manager.u32 != kSpawnMgr || index.u32 < 12 || index.u32 >= 24) return;
+  uint8_t* base = Base();
+  const uint32_t block = HashBlock(base);
+  if (block) dest.u64 = rex::memory::load_and_swap<uint32_t>(base + block + (index.u32 - 12));
+}
+
+// ... and its two stores (r31 = 0: the player's character cleared) and sub_827F2E40's (a player's character set):
+// before the store, a player >= 3's value into our slot and the store skipped (true), so +12 stays the join matrix.
+bool ExtraPlayersHashStore(PPCRegister& value, PPCRegister& index, PPCRegister& manager) {
+  if (!On() || manager.u32 != kSpawnMgr || index.u32 < 12 || index.u32 >= 24) return false;
+  uint8_t* base = Base();
+  const uint32_t block = HashBlock(base);
+  if (!block) return false;
+  rex::memory::store_and_swap<uint32_t>(base + block + (index.u32 - 12), value.u32);
+  return true;
+}
+
 // The seventh read (sub_827F2758 0x827F28AC lwzx r9,r9,r26): its destination is its index register, so this one runs
 // before the load and points the index at our slot.
 void ExtraPlayersHashReadBefore(PPCRegister& index, PPCRegister& manager) {
@@ -243,6 +271,88 @@ void ExtraPlayersHashReadBefore(PPCRegister& index, PPCRegister& manager) {
   uint8_t* base = Base();
   const uint32_t block = HashBlock(base);
   if (block) index.u64 = uint32_t(block + (index.u32 - 12) - kSpawnMgr);
+}
+
+// ---- 4b. The spawn manager's player names -----------------------------------------------------------------------------
+// Each player's name at spawn manager + 157 + 32 * player (players 0/1, the companion at +221, also a scratch buffer
+// for a decorated name); player 3's (+253..+284) overlaps the handle at +264, which the next level reset releases
+// (sub_828090D8 -> sub_82954ED0: a crash reading the 'object' 8B4121C9 + 0x28, 2 of 2 soak runs in Shattered Island,
+// none with the setting off; a route watch on +264 caught the name copies). Nine places compute a name's address
+// (sub_827F24D8 x5, sub_827F2758 x2, sub_827EC8A8 x2); after each, an address in player 3..5's names goes to ours.
+namespace {
+uint32_t g_names = 0;  // three 32-byte names (players 3..5)
+uint32_t NamesBlock(uint8_t* base) {
+  if (!g_names) {
+    g_names = rex::system::kernel_state()->memory()->SystemHeapAlloc(96);
+    if (g_names) std::memset(base + g_names, 0, 96);
+  }
+  return g_names;
+}
+// The name slot (0..2 for players 3..5) an address in the spawn manager starts, or -1.
+// Player 2's name (+221) is also the scratch buffer the decorated name is built in (sub_827F24D8: quote + name + quote
+// at +221). Player 3 is the third object in the player list, and code that walks the list by position asks for
+// "player 2's" name for him: the decorated copy then appended the scratch to itself and ran on for thousands of bytes,
+// over the handle at +264 (the soak's level reset crash after 7 levels, route watch ssa3p_w3, 2026-12-04). While
+// player 3 is in the game, player 2's name is player 3's (our slot 0), and the scratch holds only the decorated one.
+int ExtraNameSlot(uint32_t address) {
+  const int64_t off = int64_t(address) - int64_t(kSpawnMgr) - 157;
+  if (off == 64 && g_player3) return 0;
+  if (off < 96 || off >= 96 + 96 || off % 32 != 0) return -1;
+  return int(off / 32) - 3;
+}
+}  // namespace
+
+// sub_827F24D8's five "addi rD,r11,157" (r11 = manager + 32 * player), after the instruction: rD is the name's address.
+// A name the game can show: no control characters (UTF-8 letters like the German names' umlauts are fine), ended
+// within `max` bytes. The float data seen (0E 41 34 33 ...) fails both.
+bool IsNameText(const uint8_t* p, int max) {
+  for (int i = 0; i < max; ++i) {
+    if (p[i] == 0) return true;
+    if (p[i] < 0x20 || p[i] == 0x7F) return false;
+  }
+  return false;
+}
+
+// Every read of our slot finds a name of at most 29 characters: sub_827F24D8 builds quote + name + quote in the
+// 32-byte scratch at +221, and a longer one ran over the handle at +264 every frame (2026-12-04, runs ssa3p_w3b). A slot
+// that isn't text reads as empty.
+void SafeNameSlot(uint8_t* base, uint32_t slot_address) {
+  base[slot_address + 29] = 0;
+  if (!IsNameText(base + slot_address, 30)) base[slot_address] = 0;
+}
+
+void ExtraPlayersNameBase(PPCRegister& name) {
+  if (!On()) return;
+  const int slot = ExtraNameSlot(name.u32);
+  if (slot < 0) return;
+  uint8_t* base = Base();
+  const uint32_t block = NamesBlock(base);
+  if (!block) return;
+  SafeNameSlot(base, block + 32 * uint32_t(slot));
+  name.u64 = block + 32 * uint32_t(slot);
+}
+
+// The four name copy loops (r10 = 32 * player - source + manager + 157, then stbx r9,r10,r11 with r11 = the source):
+// after the addi, the destination r10 + r11 in player 3..5's names goes to ours.
+// A source that isn't a name (a player 3 copy took 47 bytes of float data, 2026-12-04) copies an empty one instead:
+// the copy then starts at the block's last byte, always 0 (slot 2 is ended at 29 by SafeNameSlot).
+void ExtraPlayersNameCopy(PPCRegister& dest, PPCRegister& source) {
+  if (!On()) return;
+  const int slot = ExtraNameSlot(dest.u32 + source.u32);
+  if (slot < 0) return;
+  uint8_t* base = Base();
+  const uint32_t block = NamesBlock(base);
+  if (!block) return;
+  if (!IsNameText(base + source.u32, 30)) {
+    static std::atomic<bool> warned{false};
+    if (!warned.exchange(true)) {
+      REXLOG_WARN("Extra players: a name copy for player {} from {:08X} isn't text; the name stays empty", slot + 3,
+                  source.u32);
+    }
+    base[block + 95] = 0;
+    source.u64 = block + 95;
+  }
+  dest.u64 = uint32_t(block + 32 * uint32_t(slot) - source.u32);
 }
 
 // ---- 3. Pad 3 is an active player while player 3 is there -----------------------------------------------------------
@@ -261,19 +371,115 @@ REX_HOOK_RAW(sub_827EE4B8) {
 // session + 32 + 4p (r11, byte by byte) and the character (r27) into session + 184 + 4p (stwx r27,r7,r31). Before
 // 0x827E5D78 (both addresses computed) a player >= 3 writes into our block instead.
 namespace {
-uint32_t g_session_block = 0;  // [0..2] the +32 array's words for players 3..5, [4..6] the +184 array's
+// Players 3..5's words of the session's per-player tables (session + 4 * (player + K)), four words per table: K=8 (+32)
+// at +0, K=46 (+184) at +16 (layer 5), K=10 (+40, the pad table) at +32, K=17 (+68) at +48, K=58 (+232) at +64.
+uint32_t g_session_block = 0;
+uint32_t SessionBlock(uint8_t* base) {
+  if (!g_session_block) {
+    const uint32_t block = rex::system::kernel_state()->memory()->SystemHeapAlloc(80);
+    if (!block) return 0;
+    std::memset(base + block, 0, 80);
+    g_session_block = block;
+  }
+  return g_session_block;
+}
 }  // namespace
 void ExtraPlayersSessionWrite(PPCRegister& dest_a, PPCRegister& index_b, PPCRegister& player, PPCRegister& session) {
   if (!On() || player.u32 < 3 || player.u32 > 5) return;
-  uint8_t* base = Base();
-  if (!g_session_block) {
-    g_session_block = rex::system::kernel_state()->memory()->SystemHeapAlloc(32);
-    if (!g_session_block) return;
-    std::memset(base + g_session_block, 0, 32);
-  }
-  dest_a.u64 = g_session_block + 4 * (player.u32 - 3);
-  index_b.u64 = uint32_t(g_session_block + 16 + 4 * (player.u32 - 3) - session.u32);
+  const uint32_t block = SessionBlock(Base());
+  if (!block) return;
+  dest_a.u64 = block + 4 * (player.u32 - 3);
+  index_b.u64 = uint32_t(block + 16 + 4 * (player.u32 - 3) - session.u32);
 }
+
+// ---- 9. The session's other per-player tables ----------------------------------------------------------------------
+// The session (0x82C569B0) keeps per-player words at session + 4 * (player + K) for players 0..2: K=8 (+32), K=10 (+40,
+// the pad table), K=17 (+68), K=46 (+184), K=58 (+232, the give's character, sub_827E2768). Layers 1 and 5 took the
+// sites found first; kit/indexed_sites.py (2026-12-04) found 33 more in the session's functions. For player 3 they
+// landed on the next fields: the give stored player 3's character over +244, pad table stores hit the give state at
+// +52. A join and leave of player 3 in the hub was enough for a crash two level changes later (run ssa3p_r6; the
+// snapshot diff ssa3p_trace showed those fields changed for good). Each site: a player 3..5 of the session uses our
+// block (the slot of its table); anything else (another object, players 0..2) runs as the game wrote it.
+namespace {
+uint32_t SessionTableSlot(uint32_t k) {
+  switch (k) {
+    case 8: return 0;
+    case 46: return 16;
+    case 10: return 32;
+    case 17: return 48;
+    default: return 64;  // 58
+  }
+}
+// The player an indexed access (index register = 4 * (player + K), the other one the session) is for, or -1.
+int SessionTablePlayer(uint32_t k, uint32_t a, uint32_t b) {
+  uint32_t index;
+  if (a == kSession) index = b;
+  else if (b == kSession) index = a;
+  else return -1;
+  if (index % 4 != 0 || index / 4 < k) return -1;
+  const uint32_t player = index / 4 - k;
+  return player >= 3 && player <= 5 ? int(player) : -1;
+}
+std::atomic<uint32_t> g_session_sites_logged{0};
+void SessionTableLog(uint32_t site, uint32_t k, int player, const char* what) {
+  // One line per site (the first time it runs for a player 3..5): which of the census's sites the game really uses.
+  static std::mutex mutex;
+  static std::vector<uint32_t> seen;
+  std::lock_guard lock(mutex);
+  for (uint32_t s : seen) {
+    if (s == site) return;
+  }
+  seen.push_back(site);
+  ++g_session_sites_logged;
+  REXLOG_INFO("Extra players: session table +{} {} for player {} at {:08X} went to our block", 4 * k, what, player, site);
+}
+uint32_t SessionTableAddress(uint32_t k, int player) {
+  const uint32_t block = SessionBlock(Base());
+  return block ? block + SessionTableSlot(k) + 4 * uint32_t(player - 3) : 0;
+}
+}  // namespace
+
+// lwzx d,a,b on a session table: player 3..5's word from our block (the pad table: player 3 plays with pad 3, as
+// layer 1 answers), then the load is skipped.
+bool SessionLoad(uint32_t k, PPCRegister& d, PPCRegister& a, PPCRegister& b, uint32_t site) {
+  if (!On()) return false;
+  const int player = SessionTablePlayer(k, a.u32, b.u32);
+  if (player < 0) return false;
+  const uint32_t address = SessionTableAddress(k, player);
+  if (!address) return false;
+  if (k == 10 && player == 3) {
+    d.u64 = 3;
+  } else {
+    d.u64 = rex::memory::load_and_swap<uint32_t>(Base() + address);
+  }
+  SessionTableLog(site, k, player, "load");
+  return true;
+}
+
+// stwx v,a,b on a session table: player 3..5's word into our block, the store skipped.
+bool SessionStore(uint32_t k, PPCRegister& v, PPCRegister& a, PPCRegister& b, uint32_t site) {
+  if (!On()) return false;
+  const int player = SessionTablePlayer(k, a.u32, b.u32);
+  if (player < 0) return false;
+  const uint32_t address = SessionTableAddress(k, player);
+  if (!address) return false;
+  rex::memory::store_and_swap<uint32_t>(Base() + address, v.u32);
+  SessionTableLog(site, k, player, "store");
+  return true;
+}
+
+// add dest,index,object (after it): the address of player 3..5's word moves to our block.
+void SessionAdd(uint32_t k, PPCRegister& dest, PPCRegister& object, uint32_t site) {
+  if (!On() || object.u32 != kSession) return;
+  const int player = SessionTablePlayer(k, dest.u32 - kSession, kSession);
+  if (player < 0) return;
+  const uint32_t address = SessionTableAddress(k, player);
+  if (!address) return;
+  dest.u64 = address;
+  SessionTableLog(site, k, player, "address");
+}
+
+#include "extra_players_session_sites.inc"
 
 // ---- 6. The spawn queue's node for player 3 ------------------------------------------------------------------------
 namespace {
@@ -303,6 +509,32 @@ void ExtraPlayersSpawnNodeFix(PPCRegister& node, PPCRegister& manager) {
   const uint32_t player = rex::memory::load_and_swap<uint32_t>(base + node.u32 + 8);
   if (player < 3 || player > 5) return;
   if (!PlayerOneMatrix(base, node.u32 + 12)) g_hold_next = true;
+}
+
+// ---- 11. The spawn manager's per-player matrices ------------------------------------------------------------------
+// manager + 12 + 48 * player holds each player's 3x4 spawn matrix, room for players 0 and 1; player 3's landed at
+// +156..+203 over player 0's and 1's names, which then turned the decorated name into a run over +264 (2026-12-04,
+// route watch ssa3p_w4). After each of the seven "add base, 48 * player, manager": a player 3..5's base goes to our
+// block, where the game's displacements (+12..+59) find that player's own matrix.
+namespace {
+uint32_t g_matrices = 0;  // 12 bytes of room, then three 48-byte matrices (players 3..5)
+uint32_t MatrixBlock(uint8_t* base) {
+  if (!g_matrices) {
+    const uint32_t block = rex::system::kernel_state()->memory()->SystemHeapAlloc(12 + 3 * 48);
+    if (!block) return 0;
+    std::memset(base + block, 0, 12 + 3 * 48);
+    g_matrices = block;
+  }
+  return g_matrices;
+}
+}  // namespace
+
+void ExtraPlayersMatrixBase(PPCRegister& matrix, PPCRegister& manager) {
+  if (!On() || manager.u32 != kSpawnMgr) return;
+  const uint32_t off = matrix.u32 - kSpawnMgr;
+  if (off % 48 != 0 || off / 48 < 3 || off / 48 > 5) return;
+  const uint32_t block = MatrixBlock(Base());
+  if (block) matrix.u64 = block + 48 * (off / 48 - 3);
 }
 
 // ---- 7. User 3 in the pad poll --------------------------------------------------------------------------------------
@@ -403,13 +635,18 @@ REX_HOOK_RAW(sub_8264A2D0) {
     const uint32_t session = ctx.r3.u32;
     if (character) {
       g_player3 = true;
+      // A fresh join: player 3's character slot empty, the game's own flow fills it when it spawns player 3. Its
+      // sub_827F38F8 (layer 10) reads the old character there, and the same one as the new means "nothing to do":
+      // set beforehand, player 3 never spawned (2026-12-04 soak with layer 10). After a level load this code queues
+      // the spawn itself, and the spawn's reads need the character in the slot.
+      if (!again) SetExtraCharacter(3, 0);
       ctx.r3.u64 = session;
       ctx.r4.u64 = 3;
       ctx.r5.u64 = character;
       sub_827E2768(ctx, base);
       // As the game's own hand-over: the toy no longer waits for a slot.
       rex::memory::store_and_swap<uint32_t>(base + mgr + 5060 + 4 * n, field & ~32u);
-      SetExtraCharacter(3, character);
+      if (again) SetExtraCharacter(3, character);
       g_given[n] = rec;
       if (!again) {  // a fresh join: "seen" counts from this player 3 on
         g_third_seen = false;
