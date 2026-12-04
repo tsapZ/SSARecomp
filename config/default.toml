@@ -1176,3 +1176,108 @@ address = 0x827F3FD0
 name = "ExtraPlayersMatrixBase"
 registers = ["r11", "r30"]
 after_instruction = true
+
+# Extra players 13: player 3's figure loaded from and saved to his own toy (the save's searches here, the
+# load's below). sub_8275AC68 is a character's figure save (called by its timer in
+# sub_8275D370). It looks for the character's player by searching the session's player -> pad table (session +40)
+# for the character's control user, two entries wide, then fetches that player's toy (sub_82645800, sub_826456D8). For
+# player 3 (control user 3) the search found nothing, the index fell back to 0 (player 1's toy), the serial check
+# failed and player 3's figure was never written (found 2026-12-04 with a write watch on a portal slot's state and two
+# kit runs where his figure file never changed). At each search's end ("mr r31,r25", index 0 for "not found") the
+# hook sets index 2 for user 3 and skips the mr; extra_players_hook.cpp's hooks on the two toy lookups return player
+# 3's given toy for index 2 (player 3's record in slot 0 for the call). Safe: only with extra_players on, player 3
+# given and the user exactly 3; otherwise the game's own "not found" (index 0) runs as before.
+# 8275AD00 mr r31,r25: the first search (before the toy's serial check) found no player.
+[[midasm_hook]]
+address = 0x8275AD00
+name = "ExtraPlayersSaveIndex_8275AD00"
+registers = ["r31"]
+jump_address_on_true = 0x8275AD04
+
+# 8275ADAC mr r31,r25: the second search (before the toy's save data) found no player.
+[[midasm_hook]]
+address = 0x8275ADAC
+name = "ExtraPlayersSaveIndex_8275ADAC"
+registers = ["r31"]
+jump_address_on_true = 0x8275ADB0
+
+# 8275B0EC mr r31,r25: the third search (before the write itself, sub_82649D58, which extra_players_hook.cpp
+# runs with player 3's toy for index 2) found no player.
+[[midasm_hook]]
+address = 0x8275B0EC
+name = "ExtraPlayersSaveIndex_8275B0EC"
+registers = ["r31"]
+jump_address_on_true = 0x8275B0F0
+
+# Extra players 13, the load: sub_8275B3B0 loads a character's figure data when the character is made (XP, gold,
+# upgrades, the toy's serial for the save's check) and finds the player the same way, five times (the toy's serial,
+# its save data, the write mark sub_82645620, twice the serial again). For player 3 it took player 1's toy: player 3
+# played with player 1's level and gold (2026-12-04, seen when only the save was mapped: Eruptor got Chop Chop's XP).
+# The same hook at each "not found": index 2 for user 3, the lookups give player 3's toy. Safe as the save's above.
+# 8275B448 mr r31,r25: the load's search before the toy's serial found no player.
+[[midasm_hook]]
+address = 0x8275B448
+name = "ExtraPlayersLoadIndex_8275B448"
+registers = ["r31"]
+jump_address_on_true = 0x8275B44C
+
+# 8275B504 mr r31,r25: the load's search before the toy's save data found no player.
+[[midasm_hook]]
+address = 0x8275B504
+name = "ExtraPlayersLoadIndex_8275B504"
+registers = ["r31"]
+jump_address_on_true = 0x8275B508
+
+# 8275BC94 mr r31,r25: the load's search before the write mark (sub_82645620) found no player.
+[[midasm_hook]]
+address = 0x8275BC94
+name = "ExtraPlayersLoadIndex_8275BC94"
+registers = ["r31"]
+jump_address_on_true = 0x8275BC98
+
+# 8275BD48 mr r31,r25: the load's search before the serial again found no player.
+[[midasm_hook]]
+address = 0x8275BD48
+name = "ExtraPlayersLoadIndex_8275BD48"
+registers = ["r31"]
+jump_address_on_true = 0x8275BD4C
+
+# 8275BE1C mr r31,r25: the load's search before the serial again found no player.
+[[midasm_hook]]
+address = 0x8275BE1C
+name = "ExtraPlayersLoadIndex_8275BE1C"
+registers = ["r31"]
+jump_address_on_true = 0x8275BE20
+
+# Extra players 13, the save object's other searches (2026-12-05): with the load's and the save's mapped, player 3 was
+# loaded from his own toy but still never saved: the save object's load step (sub_8275A8C8) searches twice more, never
+# finished for him, so its "loaded" flag (+204) stayed 0 and the save timer (sub_8275D370, one more search) never ran;
+# sub_8275BEC8 has one more (then the lookup sub_82649F30, hooked like the others). The same hook at each "not found";
+# the register is the one the search compared with the user and the fallback overwrites. Safe as the ones above.
+# 8275A960 mr r31,...: sub_8275A8C8 (the load step)'s search before the toy's serial found no player.
+[[midasm_hook]]
+address = 0x8275A960
+name = "ExtraPlayersLoadIndex_8275A960"
+registers = ["r31"]
+jump_address_on_true = 0x8275A964
+
+# 8275AA0C mr r31,...: sub_8275A8C8 (the load step)'s search before the toy's save data found no player.
+[[midasm_hook]]
+address = 0x8275AA0C
+name = "ExtraPlayersLoadIndex_8275AA0C"
+registers = ["r31"]
+jump_address_on_true = 0x8275AA10
+
+# 8275D65C mr r30,...: sub_8275D370 (the save timer)'s search before the toy's save data found no player.
+[[midasm_hook]]
+address = 0x8275D65C
+name = "ExtraPlayersSaveIndex_8275D65C"
+registers = ["r30"]
+jump_address_on_true = 0x8275D660
+
+# 8275BF48 mr r29,...: sub_8275BEC8's search before sub_82649F30, a lookup like sub_82649D58 found no player.
+[[midasm_hook]]
+address = 0x8275BF48
+name = "ExtraPlayersSaveIndex_8275BF48"
+registers = ["r29"]
+jump_address_on_true = 0x8275BF4C

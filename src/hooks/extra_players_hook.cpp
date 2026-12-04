@@ -633,7 +633,119 @@ void DeletePlayerThree(PPCContext& __restrict ctx, uint8_t* base) {
   sub_82855DE8(ctx, base);
   ctx.r1.u64 = r1;
 }
+
+// ---- 13. Player 3's figure: loaded from and saved to his own toy --------------------------------------------------
+// A character's figure data is loaded when it's made (sub_8275B3B0, its save object's load: XP, gold, upgrades and the
+// toy's serial at +132) and saved by its timer (sub_8275AC68 from sub_8275D370). Both find the character's player by
+// searching the session's player -> pad table (session +40) for the character's control user, two entries wide, and
+// take index 0 when it isn't there; then they fetch that player's toy by index (sub_82645800 its serial, sub_826456D8
+// its save data, sub_82645620 the write mark, sub_82649D58 the write; all 0..1 only, from the slot at manager +5032 +
+// 4 * index). For player 3 (control user 3) that was player 1's toy: player 3 played with player 1's level and gold,
+// and his saves stopped at the serial check (found 2026-12-04 with a write watch on a portal slot's state; mapping only
+// the save wrote Chop Chop's XP and gold into Eruptor). Here user 3 is player index 2 at every search's "not found"
+// (5 in the load, 3 in the save), and the lookups run for index 2 with player 3's given record in slot 0 for the
+// call's length (as index 0), so the game's own code does the rest with the right toy.
+constexpr uint32_t kThirdUser = 3;  // player 3's control user (PlayerOfUser)
+
+uint32_t ThirdRecord() {
+  for (uint32_t k = 0; k < 4; ++k) {
+    if (g_given[k]) return g_given[k];
+  }
+  return 0;
+}
+
+bool ThirdIndex(PPCRegister& r31, bool load, uint32_t site) {
+  if (!On() || !g_player3) return false;
+  if (r31.u32 != kThirdUser) {
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true)) {
+      REXLOG_INFO("Extra players: a figure {} found no player for control user {} (at {:08X})", load ? "load" : "save",
+                  r31.u32, site);
+    }
+    return false;
+  }
+  static std::atomic<bool> told_load{false}, told_save{false};
+  if (!(load ? told_load : told_save).exchange(true)) {
+    REXLOG_INFO("Extra players: player 3's figure {} his own toy", load ? "loaded from" : "saved to");
+  }
+  r31.u64 = 2;
+  return true;  // past "mr r31,r25" (index 0)
+}
+
+// A lookup by player index run for index 2: player 3's given record in slot 0 (manager +5032) and index 0, then slot 0
+// gets its own record back. All on the game thread (the load, the save and the portal manager's update run there).
+void WithThirdInSlot0(PPCContext& ctx, uint8_t* base, void (*imp)(PPCContext&, uint8_t*)) {
+  const uint32_t rec = ThirdRecord();
+  if (!rec) {
+    ctx.r3.u64 = 0;  // what the lookups return for an empty slot
+    return;
+  }
+  const uint32_t slot = ctx.r3.u32 + 5032;
+  const uint32_t own = Word(base, slot);
+  rex::memory::store_and_swap<uint32_t>(base + slot, rec);
+  ctx.r4.u64 = 0;
+  imp(ctx, base);
+  rex::memory::store_and_swap<uint32_t>(base + slot, own);
+}
 }  // namespace
+
+// The searches' "not found" ("mr r31,r25", index 0): five in the load, three in the save (13.).
+bool ExtraPlayersLoadIndex_8275B448(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275B448); }
+bool ExtraPlayersLoadIndex_8275B504(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275B504); }
+bool ExtraPlayersLoadIndex_8275BC94(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275BC94); }
+bool ExtraPlayersLoadIndex_8275BD48(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275BD48); }
+bool ExtraPlayersLoadIndex_8275BE1C(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275BE1C); }
+bool ExtraPlayersSaveIndex_8275AD00(PPCRegister& r31) { return ThirdIndex(r31, false, 0x8275AD00); }
+bool ExtraPlayersSaveIndex_8275ADAC(PPCRegister& r31) { return ThirdIndex(r31, false, 0x8275ADAC); }
+bool ExtraPlayersSaveIndex_8275B0EC(PPCRegister& r31) { return ThirdIndex(r31, false, 0x8275B0EC); }
+// The save object's other searches: its load step (sub_8275A8C8: until it finishes, +204 stays 0 and the save timer
+// never runs), the save timer itself (sub_8275D370) and sub_8275BEC8.
+bool ExtraPlayersLoadIndex_8275A960(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275A960); }
+bool ExtraPlayersLoadIndex_8275AA0C(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275AA0C); }
+bool ExtraPlayersSaveIndex_8275D65C(PPCRegister& r30) { return ThirdIndex(r30, false, 0x8275D65C); }
+bool ExtraPlayersSaveIndex_8275BF48(PPCRegister& r29) { return ThirdIndex(r29, false, 0x8275BF48); }
+
+// The five toy lookups by player index (13.): index 2 with player 3's toy.
+extern "C" void __imp__sub_82645800(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82645800) {
+  if (ctx.r4.u32 == 2 && On() && g_player3) {
+    WithThirdInSlot0(ctx, base, __imp__sub_82645800);
+  } else {
+    __imp__sub_82645800(ctx, base);
+  }
+}
+extern "C" void __imp__sub_826456D8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826456D8) {
+  if (ctx.r4.u32 == 2 && On() && g_player3) {
+    WithThirdInSlot0(ctx, base, __imp__sub_826456D8);
+  } else {
+    __imp__sub_826456D8(ctx, base);
+  }
+}
+extern "C" void __imp__sub_82645620(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82645620) {
+  if (ctx.r4.u32 == 2 && On() && g_player3) {
+    WithThirdInSlot0(ctx, base, __imp__sub_82645620);
+  } else {
+    __imp__sub_82645620(ctx, base);
+  }
+}
+extern "C" void __imp__sub_82649F30(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82649F30) {
+  if (ctx.r4.u32 == 2 && On() && g_player3) {
+    WithThirdInSlot0(ctx, base, __imp__sub_82649F30);
+  } else {
+    __imp__sub_82649F30(ctx, base);
+  }
+}
+extern "C" void __imp__sub_82649D58(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82649D58) {
+  if (ctx.r4.u32 == 2 && On() && g_player3) {
+    WithThirdInSlot0(ctx, base, __imp__sub_82649D58);
+  } else {
+    __imp__sub_82649D58(ctx, base);
+  }
+}
 
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
 // state: 1 / 3 on the portal) looked at: only while both player slots (+5032 / +5036) hold toys on the portal, a
