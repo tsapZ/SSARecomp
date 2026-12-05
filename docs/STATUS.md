@@ -900,3 +900,7 @@ above and docs/roadmap.md.
 ## 2026-12-04: shared libraries
 
 - SSA: a third player (experimental, off by default). TT: the Wii U trap light follows the villain's voice.
+
+## 2026-12-05: shared libraries
+
+- Unreleased figures in Create where the game has their data (Giants, Swap Force, Trap Team, SuperChargers; Imaginators from your own files). SSA: players 1 and 2 can't leave player 3 behind. SDK: upstream memory race fix.
