@@ -1382,12 +1382,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
     if (menu) continue;
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
-    // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level.
+    // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level. His rest ends only
+    // with that give (below): ended here, it ended in the second before a new level's load, and from then until the
+    // give his figure lifted with a player slot empty went unseen (code review 2026-12-05).
     if (g_third_resting) {
       const bool reloaded = g_rest_reload && now - g_rest_load_at > std::chrono::seconds(3);
       if (Word(base, kCurrentLevelHash) == g_rest_level && !reloaded) continue;
-      g_third_resting = false;
-      g_rest_reload = false;
     }
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
@@ -1397,7 +1397,10 @@ REX_HOOK_RAW(sub_8264A2D0) {
     const bool retry = g_again_at != HandClock::time_point{} && now - g_again_at > std::chrono::seconds(15);
     // And only with player 1 in the world: back from an arena battle (player 3 long gone) the give came the moment the
     // level hash changed, in the middle of the load, and that spawn was lost until the retry (kit run ssa_arena1).
-    const bool again = g_given[n] && gone_long && (g_third_seen || retry) && PlayerOfUser(base, 0) != 0;
+    // And, as a first give, only in a settled level: in the second before a new level's load the old player 1 is still
+    // in the list, and a resting player 3 (seen before his rest, gone long) was given into the unload there (code
+    // review 2026-12-05; back only with the 15 s retry).
+    const bool again = g_given[n] && gone_long && (g_third_seen || retry) && PlayerOfUser(base, 0) != 0 && settled;
     // A first give only once the level has run 2 s and 120 frames: a figure put on in the main menu waits there
     // (above) and was given the moment the story asked for the hub (hash already the hub's, state still 2 for about
     // a second before the load), and the game's join flow went into the load: no player 3 in the hub, no retry (kit
@@ -1424,6 +1427,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
     const uint32_t session = ctx.r3.u32;
     if (character) {
       g_player3 = true;
+      g_third_resting = false;  // 18.: his rest ends with this give (above)
+      g_rest_reload = false;
       // A fresh join: player 3's character slot empty, the game's own flow fills it when it spawns player 3. Its
       // sub_827F38F8 (layer 10) reads the old character there, and the same one as the new means "nothing to do":
       // set beforehand, player 3 never spawned (2026-12-04 soak with layer 10). After a level load this code queues
