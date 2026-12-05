@@ -1229,8 +1229,10 @@ bool InArena(uint8_t* base) {
 // "FrontEnd" (zlib.crc32 0x0D2A3A2A, the name where_hook.cpp gives it). SSA #60 (p1vanfs, 2026-12-05, 0.9.0-beta.2):
 // back from a story level to the main menu, the "again after a level load" give below came after the hash had changed
 // to the FrontEnd (his log: the give 7 s before the first FrontEnd Where line), then Battle Mode with three figures
-// stayed black with player 3's HUD up, and his figure lifted there crashed the game's session update (sub_827F2758, a
-// read of 0x10, right after leave() below). No give there, as in the arenas; the next level gives him again. Read only.
+// stayed black with player 3's HUD up, and after his figure was lifted and put back there (a fresh give in the menu)
+// the game crashed spawning him: sub_827F2758(obj, player index) looks the player's start up in the level manager's
+// list (0x82CA3700 +40 / +44, a node whose +20 is obj's word for that index) and, with none there, reads +16 of a null
+// fallback (the read of 0x10). No give there, as in the arenas; the next level gives him again. Read only.
 constexpr uint32_t kFrontEndHash = 0x0D2A3A2A;
 
 bool InFrontEnd(uint8_t* base) { return Word(base, kCurrentLevelHash) == kFrontEndHash; }
@@ -1350,13 +1352,20 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
   // looked at before the game fills them.
   if (!present(slot0) || !present(slot1)) return;
-  if (InArena(base) || InFrontEnd(base)) return;  // no player 3 in arena battles or the main menu (above)
+  // No player 3 in arena battles (above), and nothing while a level loads: the hash can still be the old level's while
+  // the old player 1 is in the list, and a give then went into the unload (code review 2026-12-05 on SSA #60; the
+  // arenas' load had the same, see `again` below). In the main menu (above) his figure leaving still counts, there
+  // with no player 3 in the world (DeletePlayerThree does nothing then), but nobody is given (code review: else his
+  // flags stayed set in the menu after his figure left).
+  if (InArena(base) || Word(base, kGameState) != 2) return;
+  const bool menu = InFrontEnd(base);
   for (uint32_t n = 0; n < 4; ++n) {
     const uint32_t rec = mgr + 4 + 88 * n;
     if (!present(rec)) {
       if (g_given[n]) leave(n);
       continue;
     }
+    if (menu) continue;
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
     // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level.
     if (g_third_resting) {
@@ -1630,7 +1639,7 @@ REX_HOOK_RAW(sub_827EF120) {
   if (!g_third_present || now - g_third_present_since < kThirdSettle) return;
   const uint32_t third = PlayerOfUser(base, 3);
   if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
-      HeldBack(base, third)) {
+      InFrontEnd(base) || HeldBack(base, third)) {
     g_apart_since = {};
     return;
   }
