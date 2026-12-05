@@ -41,6 +41,7 @@
 #include <mutex>
 #include <vector>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 
 #include <rex/cvar.h>
@@ -641,6 +642,63 @@ int SsaLevel(int32_t xp) {
   return level;
 }
 
+// Player 3's ring: the game's rings for players 1 and 2 are scene instances of its models player01_icon /
+// player02_icon (PlayerIdentifier_%d_Instance, looked up for two players in sub_827F15F8 and placed every frame by
+// sub_827F0540), and it has none for a third. The lib's panel draws one instead (extra_player_hud.h): his position
+// projected with the main scene's view x projection, a ring of about the game's size on the ground (the z axis is up).
+// The matrix: sub_826340A0 derives a render state's matrices from its view; the main scene's (name pointer 0x820A9AB0
+// "Transformers2 - Main scene" at +0x310, as free_camera_hook.cpp finds it) keeps view x projection at +432, row
+// vectors (a kit run 2026-12-05 with the matrices and the players' positions logged: +432 put players 1 and 2's
+// positions where the pictures show their rings; it equals the view at +368 times the projection at +48). Kept after
+// each derivation; read by UpdateThirdHud on the game thread too.
+constexpr uint32_t kMainSceneName = 0x820A9AB0;
+constexpr uint32_t kSceneNameOffset = 0x310;
+constexpr uint32_t kViewProjection = 432;
+// The game's P1 / P2 ring's radius in world units: 0.9 matched the width of player 2's ring in a 1080p kit picture
+// (about 100 pixels across at the hub's camera distance, debug/kit/ring_size.py).
+constexpr float kRingRadius = 0.9f;
+std::mutex g_view_mutex;
+float g_view_projection[16] = {};
+bool g_have_view = false;
+
+extern "C" void __imp__sub_826340A0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826340A0) {
+  const uint32_t state = ctx.r3.u32;
+  __imp__sub_826340A0(ctx, base);
+  // A few render states a frame; only the main scene's matrix is kept, and only while player 3 can be in the world.
+  if (!On() || !g_player3 || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
+  float m[16];
+  for (uint32_t k = 0; k < 16; ++k) m[k] = WordFloat(base, state + kViewProjection + 4 * k);
+  std::lock_guard lock(g_view_mutex);
+  std::memcpy(g_view_projection, m, sizeof m);
+  g_have_view = true;
+}
+
+// The ring's centre and two radius ends on the screen (0..1 across and down), false when the matrix isn't known yet
+// or a point is behind the camera.
+bool ThirdRing(uint8_t* base, uint32_t third, skylanders::ExtraPlayerHud& hud) {
+  const uint32_t entity = Word(base, third + 12);
+  if (!HeapPointer(entity)) return false;
+  float m[16];
+  {
+    std::lock_guard lock(g_view_mutex);
+    if (!g_have_view) return false;
+    std::memcpy(m, g_view_projection, sizeof m);
+  }
+  const float x = WordFloat(base, entity + 52), y = WordFloat(base, entity + 56), z = WordFloat(base, entity + 60);
+  auto project = [&](float px, float py, float pz, float out[2]) {
+    const float cx = px * m[0] + py * m[4] + pz * m[8] + m[12];
+    const float cy = px * m[1] + py * m[5] + pz * m[9] + m[13];
+    const float cw = px * m[3] + py * m[7] + pz * m[11] + m[15];
+    if (!(cw > 0.01f)) return false;
+    out[0] = 0.5f + 0.5f * cx / cw;
+    out[1] = 0.5f - 0.5f * cy / cw;
+    return std::isfinite(out[0]) && std::isfinite(out[1]);
+  };
+  return project(x, y, z, hud.ring_centre) && project(x + kRingRadius, y, z, hud.ring_a) &&
+         project(x, y + kRingRadius, z, hud.ring_b);
+}
+
 void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
   // (code review 2026-12-05, the hot-path rule).
@@ -675,6 +733,8 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // Without ultrawide_fov the whole picture is 16:9 with black bars, so the HUD is in the middle 16:9 too (code review
   // 2026-12-05: the panel sat out in the bar).
   hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
+  hud.ring = ThirdRing(base, third, hud);
+  hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
