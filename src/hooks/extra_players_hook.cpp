@@ -998,6 +998,18 @@ REX_HOOK_RAW(sub_827EEA08) {
   ctx.r3.u64 = saved_r3;
 }
 
+// 16. (Toadbros2000's list, CoL #183): the pause and the stats menu. The HUD's input poll sub_826D8448 loops over the
+// pads: r24 = 0x82BC8DE8 + 148 + 252 * pad (its pressed buttons), r23 = the pad, up to base + 652 (0x826D89CC addi
+// r10,r11,652), so pads 0 and 1. For each pad sub_82821220(out, pad) finds the player with that user index (player 3's
+// is 3, his control component's +0x1C) and skips the pad when there is none; Start (the mask at 0x82C4DBA0, 0x10) then
+// makes the pad the menu's owner (+8800), Back (0x82C4DBA4, 0x20) opens that player's stats. With player 3 in, the
+// bound goes up by two pads: pad 2 finds no player and is skipped like an empty pad, pad 3 is player 3's. The owner's
+// readers look the player up by sub_82821220 too, or go through the spawn manager reads layer 4 already gives player 3
+// (sub_827F24D8, sub_827F2758). Runs before the cmpw at 0x826D89D0, after the addi set the bound.
+void ExtraPlayersPausePads(PPCRegister& bound) {
+  if (On() && g_player3) bound.u32 += 2 * 252;
+}
+
 // The line function ends (loc_827EF01C, which every path reaches) by handing its fade f18 to the shared line effects
 // at 0x82C4D8D4 (+0 and +8, sub_82145DB0(effect, f18)): 0 up to the player's +412 distance, rising to 1 at +416
 // (827EEBF8..827EEC18). The last pass's value wins, so player 3's pass would decide it for players 1 and 2 too: the

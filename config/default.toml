@@ -1304,3 +1304,13 @@ jump_address_on_true = 0x82767094
 address = 0x827EF020
 name = "ExtraPlayersLineFade"
 registers = ["f18"]
+
+# Extra players 16. (player 3 pauses): sub_826D8448, the HUD's input poll, loops over the pads (r24 = 0x82BC8DE8 +
+# 148 + 252 * pad, the pad's pressed buttons) and ends at base + 652, set by the addi at 0x826D89CC: pads 0 and 1.
+# Found by reading its loop (loc_826D8580 .. loc_826D89C0); each pad's player comes from sub_82821220(pad), which
+# skips a pad without one. The hook runs before the cmpw at 0x826D89D0 and raises the bound r10 by two pads while
+# player 3 is in, so his pad 3 is polled for the pause and stats buttons too; it changes nothing else.
+[[midasm_hook]]
+address = 0x826D89D0
+name = "ExtraPlayersPausePads"
+registers = ["r10"]
