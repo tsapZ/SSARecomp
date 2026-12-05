@@ -1106,6 +1106,22 @@ bool ExtraPlayersKeyLock(PPCRegister& r28) {
   return true;
 }
 
+// The arenas (Battle Mode) are made for two players: player 3 sits them out (Toadbros2000 on #183, 2026-12-05: there
+// he came in after the two players were announced, could hit only player 2 and walked on invisible after his death).
+// The level manager's current level hash (0x82CA3700 + 12, where_hook.cpp: zlib's CRC-32 of the name as rom\gamedata.lxb
+// spells it) against the nine arenas there, PvP_Level_001..010 without 005 (hashes from Python's zlib.crc32). Read only.
+constexpr uint32_t kCurrentLevelHash = 0x82CA3700 + 12;
+constexpr uint32_t kArenaHashes[] = {0xEF5B26D3, 0x76527769, 0x015547FF, 0x9F31D25C, 0x713FB370,
+                                     0x063883E6, 0x96879E77, 0xE180AEE1, 0x81472704};
+
+bool InArena(uint8_t* base) {
+  const uint32_t level = Word(base, kCurrentLevelHash);
+  for (uint32_t hash : kArenaHashes) {
+    if (level == hash) return true;
+  }
+  return false;
+}
+
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
 // state: 1 / 3 on the portal) looked at: only while both player slots (+5032 / +5036) hold toys on the portal, a
 // character toy without a slot (its waiting field mgr + 5060 + 4 * n is 32) is given to player 3.
@@ -1151,6 +1167,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
   // looked at before the game fills them.
   if (!present(slot0) || !present(slot1)) return;
+  if (InArena(base)) return;  // no player 3 in arena battles (above)
   for (uint32_t n = 0; n < 4; ++n) {
     const uint32_t rec = mgr + 4 + 88 * n;
     if (!present(rec)) {
