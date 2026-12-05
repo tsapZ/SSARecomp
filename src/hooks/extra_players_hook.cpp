@@ -1386,13 +1386,13 @@ REX_HOOK_RAW(sub_8264A2D0) {
     if (menu) continue;
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
     // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level. His rest ends once
-    // that level has settled, give or not (the give below can follow in the same frame): ended at once, it ended in
-    // the second before a new level's load, and from then on his figure lifted with a player slot empty went unseen
-    // (code review 2026-12-05).
+    // that level has settled and player 1 is in it, give or not (the give below can follow in the same frame): ended
+    // at once, it ended in the second before a new level's load, and from then on his figure lifted with a player
+    // slot empty went unseen (code review 2026-12-05; player 1 can take ~10 s after a chapter's load, ssa61_chapter6).
     if (g_third_resting) {
       const bool reloaded = g_rest_reload && now - g_rest_load_at > std::chrono::seconds(3);
       if (Word(base, kCurrentLevelHash) == g_rest_level && !reloaded) continue;
-      if (!settled) continue;
+      if (!settled || PlayerOfUser(base, 0) == 0) continue;
       g_third_resting = false;
       g_rest_reload = false;
     }
