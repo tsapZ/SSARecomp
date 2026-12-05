@@ -1294,3 +1294,13 @@ address = 0x82767090
 name = "ExtraPlayersLoadIndex_82767090"
 registers = ["r31"]
 jump_address_on_true = 0x82767094
+
+# Extra players 14. (player 3's line): 0x827EF020 is the first instruction after loc_827EF01C, the tail every path of
+# the line function sub_827EEA08 reaches (its early exits branch there too); f18 is the line's fade (0 up to the
+# player's +412 distance, 1 at +416, computed at 827EEBF8..827EEC18), which the tail hands to the shared line effects
+# at 0x82C4D8D4 by sub_82145DB0. The hook gives player 3's second pass the larger of both passes' fades, so the last
+# pass doesn't decide it for both pairs (code review 2026-12-05). It changes only f18, read by those two calls.
+[[midasm_hook]]
+address = 0x827EF020
+name = "ExtraPlayersLineFade"
+registers = ["f18"]

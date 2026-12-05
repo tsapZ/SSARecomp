@@ -37,7 +37,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -849,14 +848,36 @@ int UserIndex(uint8_t* base, uint32_t object) {
   return HeapPointer(control) ? int(Word(base, control + 0x1C)) : -1;
 }
 
-float DistanceSq(uint8_t* base, uint32_t a, uint32_t b) {
+// Two players' distance on the ground, squared: the line function measures +52/+56 of their transforms (+60 is up).
+float GroundDistanceSq(uint8_t* base, uint32_t a, uint32_t b) {
   const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
   if (!HeapPointer(ta) || !HeapPointer(tb)) return 3.4e38f;
   const float dx = WordFloat(base, ta + 52) - WordFloat(base, tb + 52);
   const float dy = WordFloat(base, ta + 56) - WordFloat(base, tb + 56);
-  const float dz = WordFloat(base, ta + 60) - WordFloat(base, tb + 60);
-  return dx * dx + dy * dy + dz * dz;
+  return dx * dx + dy * dy;
 }
+
+// The remap for the length of one guest call, put back as it was afterwards (also when the call is left early).
+struct RemapScope {
+  bool was;
+  uint32_t was0, was1;
+  RemapScope(uint32_t index0, uint32_t index1) : was(g_line_remap), was0(g_line_index[0]), was1(g_line_index[1]) {
+    g_line_index[0] = index0;
+    g_line_index[1] = index1;
+    g_line_remap = true;
+  }
+  ~RemapScope() {
+    g_line_remap = was;
+    g_line_index[0] = was0;
+    g_line_index[1] = was1;
+  }
+  RemapScope(const RemapScope&) = delete;
+  RemapScope& operator=(const RemapScope&) = delete;
+};
+
+// 14.: the fade the line function's first pass handed on, and whether its second pass (player 3's) runs now.
+float g_first_fade = 0.0f;
+thread_local bool g_line_second = false;
 }  // namespace
 
 extern "C" void __imp__sub_82821220(PPCContext& __restrict ctx, uint8_t* base);
@@ -880,60 +901,76 @@ REX_HOOK_RAW(sub_82821220) {
 extern "C" void __imp__sub_8278AFD0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_8214D680(PPCContext& __restrict ctx, uint8_t* base);  // a node's world position(out, object)
 REX_HOOK_RAW(sub_8278AFD0) {
+  const uint32_t self = ctx.r3.u32;
   const uint32_t third = (On() && g_player3) ? PlayerThree(base) : 0;
   const int i3 = third ? UserIndex(base, third) : -1;
-  const uint32_t first = PlayerOfUser(base, 0), second = PlayerOfUser(base, 1);  // the game's indices 0 and 1
-  if (i3 < 2 || !first || !second || !HeapPointer(Word(base, third + 12))) {  // no player 3, or the game sees him
+  // One call runs one state: a pending change (+196) is made first (sub_8278ACE8 at the logic's start), then the
+  // switch runs that state and at most queues the next one in +196.
+  const uint32_t pending = third ? Word(base, self + 196) : 0;
+  const uint32_t state = pending ? pending : (third ? Word(base, self + 192) : 0);
+  if (i3 < 2 || state < 2 || state > 5 || !HeapPointer(Word(base, third + 12)) ||
+      !HeapPointer(Word(base, self + 12))) {  // no player 3, the game sees him, or a state without the loops
     __imp__sub_8278AFD0(ctx, base);
     return;
   }
-  float at[3];
-  {
-    const PPCContext saved = ctx;
-    const uint32_t out = ctx.r1.u32 - 256;
-    ctx.r1.u64 = ctx.r1.u64 - 512;
-    ctx.r4.u64 = ctx.r3.u64;
-    ctx.r3.u64 = out;
-    sub_8214D680(ctx, base);
-    for (int k = 0; k < 3; ++k) at[k] = WordFloat(base, out + 4 * k);
-    ctx = saved;
-  }
-  auto distance_sq = [&](uint32_t object) {
-    const uint32_t t = Word(base, object + 12);
-    if (!HeapPointer(t)) return 3.4e38f;
-    const float dx = WordFloat(base, t + 52) - at[0], dy = WordFloat(base, t + 56) - at[1],
-                dz = WordFloat(base, t + 60) - at[2];
-    return dx * dx + dy * dy + dz * dz;
-  };
-  const float d0 = distance_sq(first), d1 = distance_sq(second), d3 = distance_sq(third);
-  // Triggers for everyone (+128 set) ask in states 3 and 5 whether the farthest of the two is in range: there the two
-  // farthest count, so all three must come; everywhere else the two nearest.
-  // (a pending change at +196 is made first, by sub_8278ACE8 at the logic's start)
-  const uint32_t pending = Word(base, ctx.r3.u32 + 196);
-  const uint32_t state = pending ? pending : Word(base, ctx.r3.u32 + 192);
-  const bool everyone = base[ctx.r3.u32 + 128] != 0 && (state == 3 || state == 5);
-  int replaced;  // the index (0 or 1) player 3 takes, or -1
-  if (everyone) {
-    const int nearer = d0 <= d1 ? 0 : 1;
-    replaced = d3 > (nearer == 0 ? d0 : d1) ? nearer : -1;
+  const uint32_t first = PlayerOfUser(base, 0), second = PlayerOfUser(base, 1);  // the game's indices 0 and 1
+  int replaced = -1;  // the index (0 or 1) player 3 takes
+  if (!first || !second) {
+    replaced = !first ? 0 : 1;  // the game's loop skips an index that finds nobody: player 3 takes it
   } else {
-    const int farther = d0 >= d1 ? 0 : 1;
-    replaced = d3 < (farther == 0 ? d0 : d1) ? farther : -1;
+    float at[3];
+    {
+      const PPCContext saved = ctx;
+      const uint32_t out = ctx.r1.u32 - 256;
+      ctx.r1.u64 = ctx.r1.u64 - 512;
+      ctx.r4.u64 = self;
+      ctx.r3.u64 = out;
+      sub_8214D680(ctx, base);
+      for (int k = 0; k < 3; ++k) at[k] = WordFloat(base, out + 4 * k);
+      ctx = saved;
+    }
+    auto distance_sq = [&](uint32_t object) {
+      const uint32_t t = Word(base, object + 12);
+      if (!HeapPointer(t)) return 3.4e38f;
+      const float dx = WordFloat(base, t + 52) - at[0], dy = WordFloat(base, t + 56) - at[1],
+                  dz = WordFloat(base, t + 60) - at[2];
+      return dx * dx + dy * dy + dz * dz;
+    };
+    const float d0 = distance_sq(first), d1 = distance_sq(second), d3 = distance_sq(third);
+    const int nearer = d0 <= d1 ? 0 : 1, farther = 1 - nearer;
+    const float d_nearer = nearer == 0 ? d0 : d1, d_farther = farther == 0 ? d0 : d1;
+    if (base[self + 128] != 0 && (state == 3 || state == 5)) {
+      // Triggers for everyone (+128) ask here whether the farther of the two is in range: the two farthest count, so
+      // all three must come.
+      if (d3 > d_nearer) replaced = nearer;
+    } else if (state == 4) {
+      // The press: either of the two within +112 who presses Y. Player 3 in range takes the place of one out of range,
+      // or, when both are in range, the farther one's only in a frame he presses Y himself (his pad's pressed buttons
+      // at +148 of 0x82BC8DE8 + 252 * index, the mask at 0x82C4DB80; no input while his +424 has 0x80, as in
+      // sub_8281F378), so players 1 and 2 keep theirs.
+      const float radius = WordFloat(base, self + 112), r2 = radius * radius;
+      if (d3 <= r2) {
+        if (d_farther > r2) {
+          replaced = farther;
+        } else {
+          const uint32_t pad = 0x82BC8DE8u + 252u * uint32_t(i3);
+          const bool presses = (Word(base, third + 424) & 0x80) == 0 &&
+                               (Word(base, pad + 148) & Word(base, 0x82C4DB80)) != 0;
+          if (presses) replaced = farther;
+        }
+      }
+    } else if (d3 < d_farther) {
+      replaced = farther;  // the nearest count (states 2, 3, 5)
+    }
   }
   if (replaced < 0) {  // the game's two are the right ones
     __imp__sub_8278AFD0(ctx, base);
     return;
   }
   static std::atomic<bool> told{false};
-  if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3 counted at a button trigger (as list {})", replaced);
-  const bool was = g_line_remap;
-  const uint32_t was0 = g_line_index[0], was1 = g_line_index[1];
-  g_line_index[0] = replaced == 0 ? uint32_t(i3) : 0;
-  g_line_index[1] = replaced == 1 ? uint32_t(i3) : 1;
-  g_line_remap = true;
+  if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3 counted at a button trigger (as index {})", replaced);
+  RemapScope remap(replaced == 0 ? uint32_t(i3) : 0, replaced == 1 ? uint32_t(i3) : 1);
   __imp__sub_8278AFD0(ctx, base);
-  g_line_remap = was;
-  g_line_index[0] = was0, g_line_index[1] = was1;
 }
 
 extern "C" void __imp__sub_827EEA08(PPCContext& __restrict ctx, uint8_t* base);
@@ -944,19 +981,34 @@ REX_HOOK_RAW(sub_827EEA08) {
   const uint32_t third = PlayerThree(base);
   const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
   if (!third || (!one && !two)) return;
-  const uint32_t nearer = !two ? one : !one ? two : DistanceSq(base, third, one) <= DistanceSq(base, third, two) ? one : two;
+  const uint32_t nearer =
+      !two ? one : !one ? two : GroundDistanceSq(base, third, one) <= GroundDistanceSq(base, third, two) ? one : two;
   const int i3 = UserIndex(base, third), in = UserIndex(base, nearer);
   if (i3 < 0 || in < 0) return;
   static std::atomic<bool> told{false};
   if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3's line on the ground (index {} to {})", i3, in);
   const uint64_t saved_r3 = ctx.r3.u64;
-  g_line_index[0] = uint32_t(i3);
-  g_line_index[1] = uint32_t(in);
-  g_line_remap = true;
-  ctx.r3.u64 = self;
-  __imp__sub_827EEA08(ctx, base);
-  g_line_remap = false;
+  {
+    RemapScope remap(uint32_t(i3), uint32_t(in));
+    g_line_second = true;
+    ctx.r3.u64 = self;
+    __imp__sub_827EEA08(ctx, base);
+    g_line_second = false;
+  }
   ctx.r3.u64 = saved_r3;
+}
+
+// The line function ends (loc_827EF01C, which every path reaches) by handing its fade f18 to the shared line effects
+// at 0x82C4D8D4 (+0 and +8, sub_82145DB0(effect, f18)): 0 up to the player's +412 distance, rising to 1 at +416
+// (827EEBF8..827EEC18). The last pass's value wins, so player 3's pass would decide it for players 1 and 2 too: the
+// first pass's value is kept here and the second pass hands on the larger one (code review 2026-12-05). Changes only
+// f18, which the tail reads for those two calls and nothing after.
+void ExtraPlayersLineFade(PPCRegister& f18) {
+  if (!g_line_second) {
+    g_first_fade = float(f18.f64);
+  } else if (g_first_fade > float(f18.f64)) {
+    f18.f64 = g_first_fade;
+  }
 }
 
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
