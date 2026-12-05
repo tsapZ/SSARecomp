@@ -1352,13 +1352,16 @@ REX_HOOK_RAW(sub_8264A2D0) {
     g_third_seen = false;
     g_player3 = false;
     g_third_resting = false;
+    g_rest_reload = false;
     REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
   };
   // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
   // first: that went unseen, code review 2026-12-04); at a level load player 3 isn't in the list yet, so the records
   // the game hasn't filled yet don't count as a leave. While he rests he isn't in the world either; then it counts
-  // while the game runs (state 2), so his figure lifted with a player slot empty isn't missed (code review 2026-12-05).
-  if (third_now || (g_third_resting && Word(base, kGameState) == 2)) {
+  // while the game runs (state 2), so his figure lifted with a player slot empty isn't missed (code review 2026-12-05),
+  // and only in a settled level: his rest lasts into the next level now (below), whose first running frames come
+  // before the game fills the toy records again (code review 2026-12-05 on 78e57b0).
+  if (third_now || (g_third_resting && settled)) {
     for (uint32_t n = 0; n < 4; ++n) {
       if (g_given[n] && !present(mgr + 4 + 88 * n)) leave(n);
     }
@@ -1382,12 +1385,16 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
     if (menu) continue;
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
-    // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level. His rest ends only
-    // with that give (below): ended here, it ended in the second before a new level's load, and from then until the
-    // give his figure lifted with a player slot empty went unseen (code review 2026-12-05).
+    // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level. His rest ends once
+    // that level has settled, give or not (the give below can follow in the same frame): ended at once, it ended in
+    // the second before a new level's load, and from then on his figure lifted with a player slot empty went unseen
+    // (code review 2026-12-05).
     if (g_third_resting) {
       const bool reloaded = g_rest_reload && now - g_rest_load_at > std::chrono::seconds(3);
       if (Word(base, kCurrentLevelHash) == g_rest_level && !reloaded) continue;
+      if (!settled) continue;
+      g_third_resting = false;
+      g_rest_reload = false;
     }
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
@@ -1427,8 +1434,6 @@ REX_HOOK_RAW(sub_8264A2D0) {
     const uint32_t session = ctx.r3.u32;
     if (character) {
       g_player3 = true;
-      g_third_resting = false;  // 18.: his rest ends with this give (above)
-      g_rest_reload = false;
       // A fresh join: player 3's character slot empty, the game's own flow fills it when it spawns player 3. Its
       // sub_827F38F8 (layer 10) reads the old character there, and the same one as the new means "nothing to do":
       // set beforehand, player 3 never spawned (2026-12-04 soak with layer 10). After a level load this code queues
