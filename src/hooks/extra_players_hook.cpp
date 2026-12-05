@@ -1023,6 +1023,47 @@ void ExtraPlayersLineFade(PPCRegister& f18) {
   }
 }
 
+// ---- 17. Player 3 picks up keys and opens locks -------------------------------------------------------------------
+// (Toadbros2000's list, CoL #183.) The carried items, lux::SpyroPickupItemBase and its kinds (the key, bomb, hammer,
+// oil can, rocket), ask sub_8272FD38(item) who takes them: index 0, then 1 (sub_82821220), each when his ground distance
+// to the item less his radius (sub_82240100) is under the item's +80 and the height difference under 6 (0x820A5F00);
+// -1 for nobody. Its five callers store the answer as the item's holder (+124, the key's state machine sub_82732A58 at
+// 0x82732C1C), and every later read hands the holder to sub_82821220 again (sub_8272FBF0, sub_8272FC80, the holder's
+// item list at his +768), so a holder of 3 is player 3. When neither of the two takes it, the check runs once more with
+// both indices read as player 3's (the remap of 14.), and its 0 becomes his index: players 1 and 2 still go first.
+extern "C" void __imp__sub_8272FD38(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8272FD38) {
+  const uint64_t item = ctx.r3.u64;
+  __imp__sub_8272FD38(ctx, base);
+  if (ctx.r3.s32 != -1 || !On() || !g_player3) return;
+  const uint32_t third = PlayerThree(base);
+  const int i3 = third ? UserIndex(base, third) : -1;
+  if (i3 < 2) return;  // no player 3, or the game's own check already saw him
+  {
+    RemapScope remap{uint32_t(i3), uint32_t(i3)};
+    ctx.r3.u64 = item;
+    __imp__sub_8272FD38(ctx, base);
+  }
+  if (ctx.r3.s32 == 0 || ctx.r3.s32 == 1) {
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3 picked up an item");
+    ctx.r3.u64 = uint32_t(i3);
+  }
+}
+
+// The lock side: lux::SpyroKeyReactor (vtable 820B0A64, its update sub_82730B18 in slot 2) loops 'for r28 < 2' over the
+// player indices while it has no key (its +84 empty, its user +120 -1): the player in range (sub_8272F518(this, r28),
+// sub_82821220 again) whose item list (+768) holds a fitting key (the key's +336 against the lock's +116, then
+// sub_8272F478) becomes its user (+120 = r28, 0x82730DE4) and the key goes in. Player 3 was never asked. With him in
+// the world the loop goes on from index 2 to his index once (runs before the cmpwi at 0x82730E30, after the increment;
+// true goes back to the loop's start at 0x82730B4C), then ends as the game's does; the rest of the update reads +120
+// through sub_8272F518 / sub_82821220 too.
+bool ExtraPlayersKeyLock(PPCRegister& r28) {
+  if (r28.u32 != 2 || !On() || !g_player3) return false;
+  r28.u64 = kThirdUser;
+  return true;
+}
+
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
 // state: 1 / 3 on the portal) looked at: only while both player slots (+5032 / +5036) hold toys on the portal, a
 // character toy without a slot (its waiting field mgr + 5060 + 4 * n is 32) is given to player 3.

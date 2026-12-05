@@ -1314,3 +1314,14 @@ registers = ["f18"]
 address = 0x826D89D0
 name = "ExtraPlayersPausePads"
 registers = ["r10"]
+
+# Extra players 17 (CoL #183): the key lock lux::SpyroKeyReactor's update sub_82730B18 loops 'for r28 < 2' over the
+# player indices looking for one in range who carries its key (0x82730E2C addi r28,r28,1 / 0x82730E30 cmpwi cr6,r28,2 /
+# blt back to 0x82730B4C). Runs before the cmpwi: with player 3 in the world, index 2 becomes his index (3) and the loop
+# runs once more for him; the game's compare ends it after that. Index 2 alone would find nobody (sub_82821220 looks up
+# the user index), so nothing else changes. Found by reading the reactor (2026-12-05).
+[[midasm_hook]]
+address = 0x82730E30
+name = "ExtraPlayersKeyLock"
+registers = ["r28"]
+jump_address_on_true = 0x82730B4C
