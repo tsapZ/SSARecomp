@@ -50,6 +50,7 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
+#include "game/portal_prompt_watch.h"
 #include "portal_rex/extra_player_hud.h"
 
 REXCVAR_DECLARE(bool, ultrawide_fov);
@@ -597,6 +598,9 @@ constexpr uint32_t kHudShown = 0x82C577B4 + 0x1C;
 // panel still there). The game's own "in a cutscene": the byte the Lua native Game_InCinematic returns (sub_82244558:
 // 0x82BB49F6 != 0), the same one sub_827F0540 hides the players' lines and markers by. Read only.
 constexpr uint32_t kInCinematic = 0x82BB49F6;
+// Nor does it drop for the figure sequence (the game asking a player for a Skylander, then bringing one in), where the
+// game's HUD makes way for the portal screen (Toadbros2000 on #183, 2026-12-05: the panel stayed during the magic
+// moment): portal_prompt_watch's poll of the game's prompt object (its mode not 0), an atomic read.
 
 // Player 3's save object (13.: captured where its load step maps him to index 2), for his live gold and XP: the
 // object's stats at +52 (XP) and +60 (gold), each a typed value at the stat +12 as sub_8220C988 reads it (1 / 4 an
@@ -641,7 +645,7 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
   // (code review 2026-12-05, the hot-path rule).
   static bool shown = false;
-  if (!third || base[kHudShown] == 0 || base[kInCinematic] != 0) {
+  if (!third || base[kHudShown] == 0 || base[kInCinematic] != 0 || ssarecomp::PortalPromptActive()) {
     if (shown) skylanders::ClearExtraPlayerHud(3);
     shown = false;
     return;

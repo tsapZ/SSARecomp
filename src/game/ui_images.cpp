@@ -173,6 +173,9 @@ bool IsStandIn(uint16_t id) { return id == 201 || id == 204 || id == 207 || (id 
 
 // The HUD's coin (the menu's gold symbol), in the HUD's own archive ui/eng/hudmenu.str (64x64).
 constexpr char kGoldPicture[] = "c:\\spyro\\assets\\ui\\textures\\hud\\gold.dds";
+// The HUD's pot of gold in the same archive: the game puts it over a player's portrait while he collects gold
+// (potGold01/02 in hudmenu.lxb); player 3's panel does the same (lib extra_player_hud.h, "ui:potgold").
+constexpr char kPotGoldPicture[] = "c:\\spyro\\assets\\ui\\textures\\hud\\potgold.dds";
 
 // The controls page's pad (see the top), in ui/eng/startmenu.str, and the part of it with the pad.
 constexpr char kControllerPicture[] = "c:\\spyro\\assets\\ui\\textures\\startmenu\\360_controller.dds";
@@ -333,9 +336,10 @@ std::optional<size_t> LoadArchive(const std::filesystem::path& archive, const Wa
 
 void Load(std::filesystem::path archive) {
   const auto kept = LoadArchive(archive, Wanted);
-  // The coin from the HUD's archive (the language-neutral menus are in ui/eng).
+  // The coin and the pot of gold from the HUD's archive (the language-neutral menus are in ui/eng).
   const auto hud = archive.parent_path() / "ui" / "eng" / "hudmenu.str";
-  const auto coin = LoadArchive(hud, [](std::string_view name) { return name == kGoldPicture; });
+  const auto coin =
+      LoadArchive(hud, [](std::string_view name) { return name == kGoldPicture || name == kPotGoldPicture; });
   const auto start = archive.parent_path() / "ui" / "eng" / "startmenu.str";
   const auto pad = LoadArchive(start, [](std::string_view name) { return name == kControllerPicture; });
   g_loaded.store(true);
@@ -543,6 +547,7 @@ void InstallUiImages(const std::filesystem::path& archive) {
     if (key.starts_with("pose:")) return PosePicture(key);
     // The menu's gold symbol: the HUD's coin.
     if (key == "ui:gold") return Picture(kGoldPicture);
+    if (key == "ui:potgold") return Picture(kPotGoldPicture);
     if (key == kControllerArtKey) return ControllerPicture();
     return std::shared_ptr<const skylanders::FigureImage>();
   });
