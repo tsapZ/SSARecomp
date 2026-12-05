@@ -774,9 +774,7 @@ constexpr float kLeashSwitch = 1.5f;  // in ground units; the leash itself start
 constexpr uint32_t kLeashTuning = 0x82C4DAA8;  // sub_826EC840: lis r9,-32059; addi r8,r9,-9560; lfs f0,380(r8)
 constexpr auto kThirdSettle = std::chrono::milliseconds(1500);
 int g_leash_target[4] = {-1, -1, -1, -1};
-// 20. (the co-op teleport): player 3 counts as left behind past this many leash lengths from both others (the leash
-// holds everyone within one; only the game's own moves of players 1 and 2 get him that far).
-constexpr float kLeftBehind = 2.0f;
+bool g_coop_pending = false;  // 20.: player 3 is apart from both others and the game's co-op teleport is due
 HandClock::time_point g_third_gone_since{};  // since when it isn't (by time: frames were 0.6 s uncapped, code review)
 HandClock::time_point g_again_at{};  // the last give after a level load
 bool g_third_seen = false;          // player 3 has been in the world since its last give
@@ -1514,7 +1512,6 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
   if (mover_user != 0 && mover_user != 1 && mover_user != 3) return;
   const bool third_settled = g_third_present && HandClock::now() - g_third_present_since >= kThirdSettle;
   const float leash_start = WordFloat(base, kLeashTuning + 380);
-  const float left_behind = kLeftBehind * leash_start;
   int best = -1, kept = -1;
   float best_d2 = -1.f, kept_d2 = -1.f;
   for (const uint32_t user : {0u, 1u, 3u}) {
@@ -1524,9 +1521,9 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
     if ((Word(base, object + 424) & 0x40000000u) || (Word(base, object + 428) & 1u)) continue;
     const float d2 = GroundDistanceSq(base, mover, object);
     if (d2 >= 1e38f) continue;  // a transform missing (his or the mover's)
-    // 20.: a player 3 the game moved away from (a teleporter, a skipped talk) holds nobody until the co-op teleport
-    // below brings him over; else players 1 and 2 would be pulled towards a spot they can't reach.
-    if (user == 3 && d2 > left_behind * left_behind) continue;
+    // 20.: a player 3 the game moved away from (a teleporter, a skipped talk) holds nobody while the co-op teleport
+    // below is due; else players 1 and 2 would be pulled towards a spot they can't reach.
+    if (user == 3 && g_coop_pending) continue;
     if (int(user) == g_leash_target[mover_user]) {
       kept = int(user);
       kept_d2 = d2;
@@ -1551,73 +1548,103 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
 // ---- 20. The co-op teleport for player 3 -----------------------------------------------------------------------------
 // The game's teleporters and its moves after a skipped talk take players 1 and 2 along, and player 3 stayed in the old
 // section (Core of Light #183: Shattered Island's Chompy pit talk, the teleporter behind the Water gate). The game
-// brings a player who is away from the other one over by putting him into its co-op teleport state: state event
-// 0xE23ED288 through sub_82205E20(player, 0xE23ED288, 0, 1), sent by its co-op update sub_827EF120 (players 0 and 1
-// only, sub_82821220(0/1) at its start; the send at 0x827F04BC) and by the engine component SpyroCoopTeleport
-// (name 0x820AFC58, handler sub_82755660), and only to a player whose +408 block has byte +1082 set or whose +424 has
-// bit 0x00400000. After that update, the same for player 3: past kLeftBehind leash lengths on the ground from both
-// others for 1.5 s, placed, not resting, not in an arena or a cutscene: the event, at most every 5 s. The game's own
-// state does the move. Found 2026-12-05 by reading those functions (research notes, "PLAYER 3 LEFT BEHIND"); kit run
-// ssa_cooptp1 (hub): player 3 put 60 units away stood 4.5 from the others 0.8 s after the event, both sides, and his
-// +1082 byte was 1. Safe: with player 3 off or near the others nothing differs; the game's own call, the way it sends it.
+// brings a player who got away from the other one over with its co-op teleport state. Its co-op update sub_827EF120
+// (players 0 and 1 only, sub_82821220(0/1) at its start) returns at once while session +56 is set; it needs both
+// players there, its state checks to pass (sub_828084C0(sub_82808C60()) false, sub_82204058() +4 bit 0 clear) and
+// neither player with +424 bit 0x40000000 or +428 bit 0. They are apart when the ground distance is past the full
+// leash (tuning 0x82C4DAA8 + 384) plus 0.5 (0x820A5E40 + 140), or the height difference past 15 (0x820A5E40 + 944),
+// or in a third height test on their ground points (0x820A5E40 + 1524, through ref-counted handles: left out here,
+// the height test covers a fall). Then it sends one of them state event 0xE23ED288 (sub_82205E20(player, 0xE23ED288,
+// 0, 1) at 0x827F04BC) if his +408 block has byte +1082 set or his +424 bit 0x00400000; the engine component
+// SpyroCoopTeleport (name 0x820AFC58, handler sub_82755660) sends the same event. After that update, the same for
+// player 3: apart from both others by that test for 0.5 s, placed, not resting, not in an arena, a cutscene or while
+// the game hides the players' panels: the event, at most every 3 s. The game's own state does the move.
+// Found 2026-12-05 by reading those functions (research notes, "PLAYER 3 LEFT BEHIND"); kit runs ssa_cooptp1/2 (hub):
+// player 3 put 60 units away stood 4.5 from the others 0.8 s after the event, both sides; leash cases unchanged.
+// Code review 2026-12-05: the game's own test and state checks instead of a guessed distance; the leash lets go of
+// player 3 only while the event is due (19.); he himself stays held towards the others until it comes (0.5 s).
+// Safe: with player 3 off or near the others nothing differs; the game's own call, the way it sends it. sub_827EF120
+// returns nothing (its caller sub_82826618 goes to its epilogue after it), so no register needs to come back.
 extern "C" void __imp__sub_827EF120(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_82205E20(PPCContext& __restrict ctx, uint8_t* base);  // a state event(object, hash, 0, 1)
+extern "C" void sub_82808C60(PPCContext& __restrict ctx, uint8_t* base);  // the object sub_828084C0 asks
+extern "C" void sub_828084C0(PPCContext& __restrict ctx, uint8_t* base);  // (that object): true = co-op waits
+extern "C" void sub_82204058(PPCContext& __restrict ctx, uint8_t* base);  // an object whose +4 bit 0 holds co-op
 namespace {
 constexpr uint32_t kCoopTeleportState = 0xE23ED288;
-constexpr auto kLeftBehindFor = std::chrono::milliseconds(1500);
-constexpr auto kCoopTeleportGap = std::chrono::seconds(5);
-bool g_left_behind = false;
-HandClock::time_point g_left_behind_since{};
+constexpr uint32_t kCoopConstants = 0x820A5E40;  // the update's r16 (addi r16,r11,24128)
+constexpr auto kApartFor = std::chrono::milliseconds(500);
+constexpr auto kCoopTeleportGap = std::chrono::seconds(3);
+HandClock::time_point g_apart_since{};
 HandClock::time_point g_coop_teleport_sent{};
 
-// The game's own check before it sends the event (0x827F0494..0x827F04B8).
+bool HeldBack(uint8_t* base, uint32_t player) {
+  return (Word(base, player + 424) & 0x40000000u) != 0 || (Word(base, player + 428) & 1u) != 0;
+}
+
+// The update's distance and height test for two players (0x827F0228..0x827F02DC).
+bool Apart(uint8_t* base, uint32_t a, uint32_t b) {
+  const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
+  if (!HeapPointer(ta) || !HeapPointer(tb)) return false;
+  const float dx = WordFloat(base, tb + 52) - WordFloat(base, ta + 52);
+  const float dy = WordFloat(base, tb + 56) - WordFloat(base, ta + 56);
+  const float dz = WordFloat(base, tb + 60) - WordFloat(base, ta + 60);
+  const float ground = WordFloat(base, kLeashTuning + 384) + WordFloat(base, kCoopConstants + 140);
+  return std::sqrt(dx * dx + dy * dy) > ground || std::fabs(dz) > WordFloat(base, kCoopConstants + 944);
+}
+
+// The update's check before it sends the event (0x827F0494..0x827F04B8).
 bool MayCoopTeleport(uint8_t* base, uint32_t player) {
   const uint32_t data = Word(base, player + 408);
   if (!HeapPointer(data)) return false;
   return base[data + 1082] != 0 || (Word(base, player + 424) & 0x00400000u) != 0;
 }
+
+// The update's state checks (0x827EF154 session +56, 0x827F01EC..0x827F0210), through the game's own functions.
+bool CoopStateAllows(PPCContext& __restrict ctx, uint8_t* base) {
+  sub_82205D18(ctx, base);
+  if (Word(base, ctx.r3.u32 + 56) != 0) return false;
+  sub_82808C60(ctx, base);
+  sub_828084C0(ctx, base);
+  if ((ctx.r3.u32 & 0xFFu) != 0) return false;
+  sub_82204058(ctx, base);
+  return (Word(base, ctx.r3.u32 + 4) & 1u) == 0;
+}
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
+  g_coop_pending = false;
+  if (!On() || !g_player3 || g_third_resting) return;
   const auto now = HandClock::now();
-  const bool settled = g_third_present && now - g_third_present_since >= kThirdSettle;
-  const uint32_t third = On() && g_player3 && !g_third_resting && settled ? PlayerOfUser(base, 3) : 0;
-  if (!HeapPointer(third) || base[kInCinematic] != 0 || InArena(base)) {
-    g_left_behind = false;
+  if (!g_third_present || now - g_third_present_since < kThirdSettle) return;
+  const uint32_t third = PlayerOfUser(base, 3);
+  if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
+      HeldBack(base, third)) {
+    g_apart_since = {};
     return;
   }
-  float nearest = 3.4e38f;
+  int others = 0;
+  bool apart = true;
   for (const uint32_t user : {0u, 1u}) {
     const uint32_t other = PlayerOfUser(base, user);
-    if (!HeapPointer(other)) continue;
-    const float d2 = GroundDistanceSq(base, third, other);
-    if (d2 < nearest) nearest = d2;
+    if (!HeapPointer(other) || other == third) continue;
+    ++others;
+    if (HeldBack(base, other) || !Apart(base, third, other)) apart = false;
   }
-  const float far = kLeftBehind * WordFloat(base, kLeashTuning + 380);
-  if (nearest >= 1e38f || !(far > 0.f) || nearest <= far * far) {
-    g_left_behind = false;
+  if (others == 0 || !apart) {
+    g_apart_since = {};
     return;
   }
-  if (!g_left_behind) {
-    g_left_behind = true;
-    g_left_behind_since = now;
-    return;
-  }
-  if (now - g_left_behind_since < kLeftBehindFor || now - g_coop_teleport_sent < kCoopTeleportGap ||
-      !MayCoopTeleport(base, third)) {
-    return;
-  }
+  if (g_apart_since == HandClock::time_point{}) g_apart_since = now;
+  if (!MayCoopTeleport(base, third) || !CoopStateAllows(ctx, base)) return;
+  g_coop_pending = true;
+  if (now - g_apart_since < kApartFor || now - g_coop_teleport_sent < kCoopTeleportGap) return;
   g_coop_teleport_sent = now;
-  REXLOG_INFO("Extra players: player 3 is {:.1f} from the others; the game's co-op teleport brings him over",
-              std::sqrt(nearest));
-  // The update's own result registers stay as they were (r3, f1); the event call is a plain guest call below r1.
-  const PPCContext saved = ctx;
+  REXLOG_INFO("Extra players: player 3 got away from the others; the game's co-op teleport brings him over");
   ctx.r3.u64 = third;
   ctx.r4.u64 = kCoopTeleportState;
   ctx.r5.u64 = 0;
   ctx.r6.u64 = 1;
   sub_82205E20(ctx, base);
-  ctx.r3 = saved.r3;
-  ctx.f1 = saved.f1;
 }
