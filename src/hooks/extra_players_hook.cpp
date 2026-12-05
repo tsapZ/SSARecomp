@@ -235,6 +235,9 @@ constexpr uint32_t kSpawnMgr = 0x82C58DB0;
 uint32_t g_hash_block = 0;  // players 3..5's character hashes, then a scratch word
 bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 (a held spawn node)
 bool g_player3 = false;     // 8.: set right before player 3's give, cleared when its figure leaves
+bool g_third_resting = false;  // 18.: player 3's Skylander is out of health; he is out of the world until it leaves
+uint32_t g_rest_level = 0;     // 18.: the level he rests in (a new level brings him back)
+uint32_t g_given_character = 0;  // 18.: the character of player 3's last give
 
 uint32_t HashBlock(uint8_t* base) {
   (void)base;
@@ -703,12 +706,21 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
   // (code review 2026-12-05, the hot-path rule).
   static bool shown = false;
-  if (!third || base[kHudShown] == 0 || base[kInCinematic] != 0 || ssarecomp::PortalPromptActive()) {
+  static skylanders::ExtraPlayerHud last;  // his panel as last shown, for while he rests (18.)
+  const bool resting = !third && g_third_resting;
+  if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || ssarecomp::PortalPromptActive()) {
     if (shown) skylanders::ClearExtraPlayerHud(3);
     shown = false;
     return;
   }
   shown = true;
+  if (resting) {  // 18.: his panel stays, with no health and no ring, until his figure leaves
+    skylanders::ExtraPlayerHud hud = last;
+    hud.health = 0.0f;
+    hud.ring = false;
+    skylanders::SetExtraPlayerHud(3, hud);
+    return;
+  }
   skylanders::ExtraPlayerHud hud;
   hud.figure_id = g_hud_toy;
   hud.health = WordFloat(base, third + 688);
@@ -735,6 +747,7 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
   hud.ring = ThirdRing(base, third, hud);
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
+  last = hud;
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
@@ -1185,6 +1198,59 @@ bool InArena(uint8_t* base) {
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
 // state: 1 / 3 on the portal) looked at: only while both player slots (+5032 / +5036) hold toys on the portal, a
 // character toy without a slot (its waiting field mgr + 5060 + 4 * n is 32) is given to player 3.
+// 18. (below): the game's "this Skylander needs a rest" screen for user 3 (session +52 = 4, +72 = 3) ends in
+// sub_827E9780 on a "toy removed" event of a player whose pad is 3. The portal manager (sub_8264A2D0) queues such an
+// event for players 0 and 1 when the toy in their slot leaves, with sub_827E24E8(session, player, character, &the toy's
+// 4 bytes); the slots are two, so player 3's figure leaving queued none (a write watch on the session's event list
+// across his removal saw no write, across player 2's the queue from there, run ssa_evprobe1 2026-12-05). This queues
+// it for player index 3 while that screen is up, and only then; the screen's reads of the pad and per-player tables
+// for player index 3 are already ours (827EB028, 827EB034, 827EB05C, 827EB084), so the game's own code ends it.
+extern "C" void sub_827E24E8(PPCContext& __restrict ctx, uint8_t* base);  // queue a portal event (see above)
+void QueueThirdRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, uint32_t n) {
+  if (Word(base, kSession + 52) != 4 || Word(base, kSession + 72) != kThirdUser) return;
+  const uint64_t old_r1 = ctx.r1.u64;
+  const uint32_t buf = ctx.r1.u32 - 256;
+  ctx.r1.u64 = old_r1 - 512;
+  // The toy's first serial bytes, as a toy's event carries (the screen's own code only compares them between events).
+  if (n < 4) {
+    std::memcpy(base + buf, base + mgr + 356 + 32 * n, 4);
+  } else {
+    std::memset(base + buf, 0, 4);
+  }
+  ctx.r3.u64 = kSession;
+  ctx.r4.u64 = 3;  // player 3's player index (1.)
+  ctx.r5.u64 = g_given_character;
+  ctx.r6.u64 = buf;
+  sub_827E24E8(ctx, base);
+  ctx.r1.u64 = old_r1;
+  REXLOG_INFO("Extra players: player 3's figure left during his needs-rest screen; its removal goes to the game");
+}
+
+// 18. (below): the screen also comes when a Skylander that rests in this level is put back on for player 3
+// (sub_827E5078: its health is 0 when it spawns), and there its B "Leave" dropped player 2 instead (a kit run
+// 2026-12-05: session +36, player 2's slot, went to 0 at player 3's B). So it never stays up for user 3: the frame it
+// comes, the removal event ends it through the game's own code, and player 3 rests as after his death (his figure
+// must leave before one joins again). Once per screen: the event waits a frame in the queue.
+bool g_rest_screen_ended = false;
+void EndThirdRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr) {
+  const bool up = Word(base, kSession + 52) == 4 && Word(base, kSession + 72) == kThirdUser;
+  if (!up) {
+    g_rest_screen_ended = false;
+    return;
+  }
+  if (g_rest_screen_ended || !g_player3) return;
+  g_rest_screen_ended = true;
+  uint32_t n = 4;
+  for (uint32_t k = 0; k < 4; ++k) {
+    if (g_given[k]) n = k;
+  }
+  QueueThirdRemoved(ctx, base, mgr, n);
+  g_third_resting = true;
+  g_rest_level = Word(base, kCurrentLevelHash);
+  DeletePlayerThree(ctx, base);
+  REXLOG_INFO("Extra players: the game's needs-rest screen for player 3 ended at once; he rests until his figure leaves");
+}
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   __imp__sub_8264A2D0(ctx, base);
@@ -1195,6 +1261,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const bool third_now = third != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
   g_third_present = third_now;
+  EndThirdRestScreen(ctx, base, mgr);
   UpdateThirdHud(base, mgr, third);
   // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
   // a few frames, and a "seen" from then made the next give look like one after a level load (a second give and
@@ -1208,11 +1275,13 @@ REX_HOOK_RAW(sub_8264A2D0) {
     return state == 1 || state == 3;
   };
   auto leave = [&](uint32_t n) {  // player 3's figure left the portal
+    QueueThirdRemoved(ctx, base, mgr, n);
     g_given[n] = 0;
     DeletePlayerThree(ctx, base);
     SetExtraCharacter(3, 0);
     g_third_seen = false;
     g_player3 = false;
+    g_third_resting = false;
     REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
   };
   // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
@@ -1235,6 +1304,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
       continue;
     }
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
+    // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level.
+    if (g_third_resting) {
+      if (Word(base, kCurrentLevelHash) == g_rest_level) continue;
+      g_third_resting = false;
+    }
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
     // again once it has been gone 3 s after it was in the world; once more only after it was seen again, or as a retry
@@ -1277,6 +1351,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
       if (again) SetExtraCharacter(3, character);
       g_given[n] = rec;
       g_hud_toy = uint16_t(toy);
+      g_given_character = character;
       g_third_seen = false;  // counts from this give on
       g_third_gone_since = now;
       if (!again) g_again_at = HandClock::time_point{};
@@ -1297,6 +1372,29 @@ REX_HOOK_RAW(sub_8264A2D0) {
     ctx.r1.u64 = old_r1;
   }
   ctx.r3.u64 = saved_r3;
+}
+
+// ---- 18. Player 3 rests when his Skylander is out of health -------------------------------------------------------
+// A Skylander out of health dies (sub_82827788, called by the hurt function sub_828279A0 once a hit takes the health
+// under its limit), and after the death animation its state machine (sub_826E0D40) calls sub_827E8D08(session, user):
+// the "this Skylander needs a rest, please remove it from the Portal of Power" screen for that user (session +52 = 4,
+// +72 = the user, shown as "Player <user + 1>"), Y restarts the chapter, B leaves. sub_827E9780 ends that screen only
+// on a "toy removed" event (+12 = 1) of player 0 or 1 whose pad (session +40 + 4 * player) is that user, so for user 3
+// it never ended: with player 3 out of health the game stayed on "Player 4: ..." for good (Toadbros2000, Core of Light
+// #183; reproduced 2026-12-05 in a kit run that called the death from a test hook: his figure off the portal and B on
+// his pad changed nothing). Player 3 gets no screen: after his death animation he leaves the world as when his figure
+// leaves, his panel stays with no health, and he is given again once his figure was taken off and a Skylander put on
+// (the same one too), or in a new level. Players 1 and 2 keep the game's screen; the call is only skipped for user 3.
+extern "C" void __imp__sub_827E8D08(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827E8D08) {
+  if (!On() || ctx.r4.u32 != kThirdUser || !g_player3) {
+    __imp__sub_827E8D08(ctx, base);
+    return;
+  }
+  g_third_resting = true;
+  g_rest_level = Word(base, kCurrentLevelHash);
+  DeletePlayerThree(ctx, base);
+  REXLOG_INFO("Extra players: player 3's Skylander is out of health; he rests until his figure leaves the portal");
 }
 
 // ---- 12. The session's full reset -----------------------------------------------------------------------------------
@@ -1322,6 +1420,7 @@ REX_HOOK_RAW(sub_827E0700) {
   }
   for (uint32_t& given : g_given) given = 0;
   g_player3 = false;
+  g_third_resting = false;
   g_third_seen = false;
   g_third_present = false;
   g_hold_next = false;
