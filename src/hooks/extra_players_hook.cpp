@@ -1471,3 +1471,40 @@ REX_HOOK_RAW(sub_827E0700) {
   REXLOG_INFO("Extra players: a new session; player 3's state cleared");
 }
 
+// ---- 19. The co-op leash ---------------------------------------------------------------------------------------------
+// The game holds two players together in their move code (sub_826EC840, from the player update via sub_82820530): it
+// takes "the other player" as player(0), or player(1) when the one moving is player 0 (sub_82821220 with li r4,0 at
+// 0x826ED04C, li r4,1 at 0x826ED0A0), checks two state bits on both (+424 0x40000000, +428 bit 0), and past a ground
+// distance from him (tuning 0x82C4DAA8 + 380, full at + 384) bends the mover's velocity back towards him
+// (sub_82146E08). Found 2026-12-05: a read watch on player 2's x read it at sub_826EC840 only while he was the other
+// player (run ssa_limit4), and the kit's distance runs held player 3 24.7 from player 1 while nobody was held by
+// player 3 (Toadbros2000, Core of Light #183: "no distance limit"). Runs before 0x826ED054 (addi r3,r1,296, right
+// before the first lookup): with player 3 in, the lookup's index becomes the farthest other player that is there and
+// without those two bits, so every player is held towards the one farthest from him and the group stays together.
+// Safe: with players 1 and 2 alone (or player 3 resting) r4 stays 0; the game's own lookup takes the index, so the
+// handle is counted as before (sub_82821220 finds a player by the user index of his control, +396 vfunc +52, so 3 is
+// player 3); the lookup of player(1) after it runs only when the first one gave the mover himself, never here.
+void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
+  if (!On() || !g_player3 || g_third_resting) return;
+  uint8_t* base = Base();
+  const uint32_t mover = self.u32;
+  const uint32_t mover_transform = HeapPointer(mover) ? Word(base, mover + 12) : 0;
+  if (!HeapPointer(mover_transform)) return;
+  const float mx = WordFloat(base, mover_transform + 52), my = WordFloat(base, mover_transform + 56);
+  int best = -1;
+  float best_d2 = -1.f;
+  for (const uint32_t user : {0u, 1u, 3u}) {
+    const uint32_t object = PlayerOfUser(base, user);
+    if (!HeapPointer(object) || object == mover) continue;
+    if ((Word(base, object + 424) & 0x40000000u) || (Word(base, object + 428) & 1u)) continue;
+    const uint32_t transform = Word(base, object + 12);
+    if (!HeapPointer(transform)) continue;
+    const float dx = WordFloat(base, transform + 52) - mx, dy = WordFloat(base, transform + 56) - my;
+    const float d2 = dx * dx + dy * dy;
+    if (d2 > best_d2) {
+      best_d2 = d2;
+      best = int(user);
+    }
+  }
+  if (best >= 0) index.u64 = uint32_t(best);
+}

@@ -1336,3 +1336,14 @@ address = 0x826D88F8
 name = "ExtraPlayersBusyCheck"
 registers = ["r31"]
 jump_address_on_true = 0x826D8828
+
+# Extra players 19 (CoL #183, 2026-12-05): the co-op leash. The move code sub_826EC840 holds the mover towards "the
+# other player", player(0) or player(1) for player 0 (0x826ED04C li r4,0, then 0x826ED058 bl sub_82821220), past the
+# ground distance at 0x82C4DAA8 + 380; player 3 was held towards player 1, but nobody towards player 3. Before
+# 0x826ED054 (addi r3,r1,296): with player 3 in, r4 becomes the user index of the farthest other player (0, 1 or 3),
+# so the game's own lookup and pull hold everyone together (extra_players_hook.cpp 19.). r17 is the mover (read at
+# 0x826ED098 cmplw r11,r17 and 0x826ED14C lwz r11,12(r17)). Players 1 and 2 alone: r4 stays 0, the game's own way.
+[[midasm_hook]]
+address = 0x826ED054
+name = "ExtraPlayersLeashOther"
+registers = ["r4", "r17"]
