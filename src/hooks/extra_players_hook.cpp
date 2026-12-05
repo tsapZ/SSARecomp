@@ -762,6 +762,12 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
+HandClock::time_point g_third_present_since{};  // since when it is (19.: a target for the leash 1.5 s after)
+// 19. (the leash): the switch margin, player 3's settle time, and each mover's last target by his user index.
+constexpr float kLeashSwitch = 1.5f;  // in ground units; the leash itself starts at about 24.7 (kit run ssa_hold3)
+constexpr uint32_t kLeashTuning = 0x82C4DAA8;  // sub_826EC840: lis r9,-32059; addi r8,r9,-9560; lfs f0,380(r8)
+constexpr auto kThirdSettle = std::chrono::milliseconds(1500);
+int g_leash_target[4] = {-1, -1, -1, -1};
 HandClock::time_point g_third_gone_since{};  // since when it isn't (by time: frames were 0.6 s uncapped, code review)
 HandClock::time_point g_again_at{};  // the last give after a level load
 bool g_third_seen = false;          // player 3 has been in the world since its last give
@@ -1279,6 +1285,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t third = PlayerThree(base);  // once a frame (code review 2026-12-05: it walks the player list)
   const bool third_now = third != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
+  if (third_now && !g_third_present) g_third_present_since = now;
   g_third_present = third_now;
   // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
   // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player 1
@@ -1468,6 +1475,7 @@ REX_HOOK_RAW(sub_827E0700) {
   g_third_present = false;
   g_hold_next = false;
   g_again_at = {};
+  for (int& target : g_leash_target) target = -1;
   REXLOG_INFO("Extra players: a new session; player 3's state cleared");
 }
 
@@ -1484,27 +1492,45 @@ REX_HOOK_RAW(sub_827E0700) {
 // Safe: with players 1 and 2 alone (or player 3 resting) r4 stays 0; the game's own lookup takes the index, so the
 // handle is counted as before (sub_82821220 finds a player by the user index of his control, +396 vfunc +52, so 3 is
 // player 3); the lookup of player(1) after it runs only when the first one gave the mover himself, never here.
+// Code review 2026-12-05: only a player moving is changed (UserIndex 0, 1 or 3; sub_826EC840 is reached through a
+// vtable, so another object with this move code keeps the game's own target); player 3 counts as a target only from
+// 1.5 s after he came into the player list (a give or the one after a level load: placed by then, not still at the
+// old level's spot); and each mover keeps his last target until another is farther by kLeashSwitch, so with two
+// players at about the same distance the pull doesn't change sides every frame (its smoothing at +912 builds up).
 void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
   if (!On() || !g_player3 || g_third_resting) return;
   uint8_t* base = Base();
   const uint32_t mover = self.u32;
-  const uint32_t mover_transform = HeapPointer(mover) ? Word(base, mover + 12) : 0;
-  if (!HeapPointer(mover_transform)) return;
-  const float mx = WordFloat(base, mover_transform + 52), my = WordFloat(base, mover_transform + 56);
-  int best = -1;
-  float best_d2 = -1.f;
+  const int mover_user = HeapPointer(mover) ? UserIndex(base, mover) : -1;
+  if (mover_user != 0 && mover_user != 1 && mover_user != 3) return;
+  const bool third_settled = g_third_present && HandClock::now() - g_third_present_since >= kThirdSettle;
+  int best = -1, kept = -1;
+  float best_d2 = -1.f, kept_d2 = -1.f;
   for (const uint32_t user : {0u, 1u, 3u}) {
+    if (user == 3 && !third_settled) continue;
     const uint32_t object = PlayerOfUser(base, user);
     if (!HeapPointer(object) || object == mover) continue;
     if ((Word(base, object + 424) & 0x40000000u) || (Word(base, object + 428) & 1u)) continue;
-    const uint32_t transform = Word(base, object + 12);
-    if (!HeapPointer(transform)) continue;
-    const float dx = WordFloat(base, transform + 52) - mx, dy = WordFloat(base, transform + 56) - my;
-    const float d2 = dx * dx + dy * dy;
+    const float d2 = GroundDistanceSq(base, mover, object);
+    if (d2 >= 1e38f) continue;  // a transform missing (his or the mover's)
+    if (int(user) == g_leash_target[mover_user]) {
+      kept = int(user);
+      kept_d2 = d2;
+    }
     if (d2 > best_d2) {
       best_d2 = d2;
       best = int(user);
     }
   }
+  // The old target stays only while he pulls (past the leash start, the float the move code compares the distance with:
+  // fsqrts, fcmpu, ble 0x826ED1D0) and nobody is farther by the margin: while he doesn't pull, a switch changes nothing,
+  // and a margin then left the group 0.7 wider than the leash (kit run ssa_hold4 case C: player 3 kept player 2 from
+  // the start and stood 25.6 from player 1).
+  const float leash_start = WordFloat(base, kLeashTuning + 380);
+  if (kept >= 0 && best != kept && std::sqrt(kept_d2) > leash_start &&
+      std::sqrt(best_d2) < std::sqrt(kept_d2) + kLeashSwitch) {
+    best = kept;
+  }
+  g_leash_target[mover_user] = best;
   if (best >= 0) index.u64 = uint32_t(best);
 }

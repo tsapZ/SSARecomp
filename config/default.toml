@@ -1343,6 +1343,8 @@ jump_address_on_true = 0x826D8828
 # 0x826ED054 (addi r3,r1,296): with player 3 in, r4 becomes the user index of the farthest other player (0, 1 or 3),
 # so the game's own lookup and pull hold everyone together (extra_players_hook.cpp 19.). r17 is the mover (read at
 # 0x826ED098 cmplw r11,r17 and 0x826ED14C lwz r11,12(r17)). Players 1 and 2 alone: r4 stays 0, the game's own way.
+# Found 2026-12-05 by a read watch on player 2's x (kit run ssa_limit4: only sub_826EC840 read it, and only while he
+# was the other player); kit run ssa_hold3 then held player 1 24.9 from player 3. Only a player moving is changed.
 [[midasm_hook]]
 address = 0x826ED054
 name = "ExtraPlayersLeashOther"
