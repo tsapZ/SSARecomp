@@ -234,9 +234,13 @@ namespace {
 constexpr uint32_t kSpawnMgr = 0x82C58DB0;
 uint32_t g_hash_block = 0;  // players 3..5's character hashes, then a scratch word
 bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 (a held spawn node)
-bool g_player3 = false;     // 8.: set right before player 3's give, cleared when its figure leaves
+// 8.: set right before player 3's give, cleared when its figure leaves; atomic: the render-state hook (the ring's
+// matrix) reads it on another thread (code review 2026-12-05).
+std::atomic<bool> g_player3{false};
 bool g_third_resting = false;  // 18.: player 3's Skylander is out of health; he is out of the world until it leaves
 uint32_t g_rest_level = 0;     // 18.: the level he rests in (a new level brings him back)
+bool g_rest_reload = false;    // 18.: a load (or player 1's new object) seen while he rests: the same level reloaded
+uint32_t g_rest_p1 = 0;        // 18.: player 1's object when he started resting
 uint32_t g_given_character = 0;  // 18.: the character of player 3's last give
 
 uint32_t HashBlock(uint8_t* base) {
@@ -663,6 +667,13 @@ constexpr float kRingRadius = 0.9f;
 std::mutex g_view_mutex;
 float g_view_projection[16] = {};
 bool g_have_view = false;
+
+// The matrix is kept only while player 3 can be in the world; when he leaves (or rests, or the session resets) it is
+// forgotten, so his first frame back doesn't project the ring with an old scene's camera (code review 2026-12-05).
+void ForgetView() {
+  std::lock_guard lock(g_view_mutex);
+  g_have_view = false;
+}
 
 extern "C" void __imp__sub_826340A0(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_826340A0) {
@@ -1105,13 +1116,16 @@ bool ExtraPlayersBusyCheck(PPCRegister& r31) {
 
 // When the menu opens (0x826D8C4C..0x826D8C98) the game calls sub_82824068(player) for players 0 and 1 (it goes through
 // the player's +824 list and stops the entries of type 0x5C528214 by sub_826632C0); player 3 got nothing (code review
-// 2026-12-05). After the second call (returning to 0x826D8C9C) it runs for him too. Other callers (the menu's close,
-// sub_826DA320, for its owner) stay as they are.
+// 2026-12-05). After the second call (returning to 0x826D8C9C) it runs for him too, or after the first (returning to
+// 0x826D8C70) when there is no player 2: the game skips the second call then (beq to loc_826D8C9C when
+// sub_82821220(1) finds nobody; second code review 2026-12-05). Other callers (the menu's close, sub_826DA320, for its
+// owner) stay as they are.
 extern "C" void __imp__sub_82824068(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82824068) {
-  const bool second_at_open = uint32_t(ctx.lr) == 0x826D8C9C;
+  const uint32_t lr = uint32_t(ctx.lr);
+  const bool at_open = lr == 0x826D8C9C || (lr == 0x826D8C70 && PlayerOfUser(base, 1) == 0);
   __imp__sub_82824068(ctx, base);
-  if (!second_at_open || !On() || !g_player3) return;
+  if (!at_open || !On() || !g_player3) return;
   const uint32_t third = PlayerThree(base);
   if (!third || UserIndex(base, third) < 2) return;
   const uint64_t saved_r3 = ctx.r3.u64;
@@ -1184,6 +1198,9 @@ bool ExtraPlayersKeyLock(PPCRegister& r28) {
 // The level manager's current level hash (0x82CA3700 + 12, where_hook.cpp: zlib's CRC-32 of the name as rom\gamedata.lxb
 // spells it) against the nine arenas there, PvP_Level_001..010 without 005 (hashes from Python's zlib.crc32). Read only.
 constexpr uint32_t kCurrentLevelHash = 0x82CA3700 + 12;
+// The game's state word: 2 while it runs, 1 once a level is asked for, 0 while one loads (the dev kit logs every
+// change of it next to the level hash; seen at every level change and chapter restart there). Read only.
+constexpr uint32_t kGameState = 0x82AA602C;
 constexpr uint32_t kArenaHashes[] = {0xEF5B26D3, 0x76527769, 0x015547FF, 0x9F31D25C, 0x713FB370,
                                      0x063883E6, 0x96879E77, 0xE180AEE1, 0x81472704};
 
@@ -1247,7 +1264,10 @@ void EndThirdRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr)
   QueueThirdRemoved(ctx, base, mgr, n);
   g_third_resting = true;
   g_rest_level = Word(base, kCurrentLevelHash);
+  g_rest_reload = false;
+  g_rest_p1 = PlayerOfUser(base, 0);
   DeletePlayerThree(ctx, base);
+  ForgetView();
   REXLOG_INFO("Extra players: the game's needs-rest screen for player 3 ended at once; he rests until his figure leaves");
 }
 
@@ -1261,6 +1281,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const bool third_now = third != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
   g_third_present = third_now;
+  // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests, or player
+  // 1's object replaced (the game spawns players anew after a load), ends the rest too (code review 2026-12-05).
+  if (g_third_resting && !g_rest_reload) {
+    const uint32_t p1 = PlayerOfUser(base, 0);
+    if (Word(base, kGameState) != 2 || (p1 != 0 && p1 != g_rest_p1)) g_rest_reload = true;
+  }
   EndThirdRestScreen(ctx, base, mgr);
   UpdateThirdHud(base, mgr, third);
   // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
@@ -1275,10 +1301,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
     return state == 1 || state == 3;
   };
   auto leave = [&](uint32_t n) {  // player 3's figure left the portal
-    QueueThirdRemoved(ctx, base, mgr, n);
+    // Not a second removal event while the screen we ended still shows (its event waits a frame in the queue).
+    if (!g_rest_screen_ended) QueueThirdRemoved(ctx, base, mgr, n);
     g_given[n] = 0;
     DeletePlayerThree(ctx, base);
     SetExtraCharacter(3, 0);
+    ForgetView();
     g_third_seen = false;
     g_player3 = false;
     g_third_resting = false;
@@ -1286,8 +1314,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
   };
   // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
   // first: that went unseen, code review 2026-12-04); at a level load player 3 isn't in the list yet, so the records
-  // the game hasn't filled yet don't count as a leave.
-  if (third_now) {
+  // the game hasn't filled yet don't count as a leave. While he rests he isn't in the world either; then it counts
+  // while the game runs (state 2), so his figure lifted with a player slot empty isn't missed (code review 2026-12-05).
+  if (third_now || (g_third_resting && Word(base, kGameState) == 2)) {
     for (uint32_t n = 0; n < 4; ++n) {
       if (g_given[n] && !present(mgr + 4 + 88 * n)) leave(n);
     }
@@ -1306,8 +1335,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
     // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level.
     if (g_third_resting) {
-      if (Word(base, kCurrentLevelHash) == g_rest_level) continue;
+      if (Word(base, kCurrentLevelHash) == g_rest_level && !g_rest_reload) continue;
       g_third_resting = false;
+      g_rest_reload = false;
     }
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
@@ -1393,9 +1423,15 @@ REX_HOOK_RAW(sub_827E8D08) {
     __imp__sub_827E8D08(ctx, base);
     return;
   }
+  // Once per death: a second call while he rests does nothing (code review 2026-12-05: each would queue another
+  // deletion of the same object).
+  if (g_third_resting) return;
   g_third_resting = true;
   g_rest_level = Word(base, kCurrentLevelHash);
+  g_rest_reload = false;
+  g_rest_p1 = PlayerOfUser(base, 0);
   DeletePlayerThree(ctx, base);
+  ForgetView();
   REXLOG_INFO("Extra players: player 3's Skylander is out of health; he rests until his figure leaves the portal");
 }
 
@@ -1423,6 +1459,10 @@ REX_HOOK_RAW(sub_827E0700) {
   for (uint32_t& given : g_given) given = 0;
   g_player3 = false;
   g_third_resting = false;
+  g_rest_reload = false;
+  g_rest_screen_ended = false;
+  g_given_character = 0;
+  ForgetView();
   g_third_seen = false;
   g_third_present = false;
   g_hold_next = false;
