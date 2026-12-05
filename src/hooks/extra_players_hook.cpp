@@ -239,8 +239,8 @@ bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 
 std::atomic<bool> g_player3{false};
 bool g_third_resting = false;  // 18.: player 3's Skylander is out of health; he is out of the world until it leaves
 uint32_t g_rest_level = 0;     // 18.: the level he rests in (a new level brings him back)
-bool g_rest_reload = false;    // 18.: a load (or player 1's new object) seen while he rests: the same level reloaded
-uint32_t g_rest_p1 = 0;        // 18.: player 1's object when he started resting
+bool g_rest_reload = false;    // 18.: a load seen while he rests (the same level reloaded: a chapter restart)
+std::chrono::steady_clock::time_point g_rest_load_at{};  // 18.: the last frame of that load
 uint32_t g_given_character = 0;  // 18.: the character of player 3's last give
 
 uint32_t HashBlock(uint8_t* base) {
@@ -1265,7 +1265,6 @@ void EndThirdRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr)
   g_third_resting = true;
   g_rest_level = Word(base, kCurrentLevelHash);
   g_rest_reload = false;
-  g_rest_p1 = PlayerOfUser(base, 0);
   DeletePlayerThree(ctx, base);
   ForgetView();
   REXLOG_INFO("Extra players: the game's needs-rest screen for player 3 ended at once; he rests until his figure leaves");
@@ -1281,11 +1280,13 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const bool third_now = third != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
   g_third_present = third_now;
-  // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests, or player
-  // 1's object replaced (the game spawns players anew after a load), ends the rest too (code review 2026-12-05).
-  if (g_third_resting && !g_rest_reload) {
-    const uint32_t p1 = PlayerOfUser(base, 0);
-    if (Word(base, kGameState) != 2 || (p1 != 0 && p1 != g_rest_p1)) g_rest_reload = true;
+  // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
+  // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player 1
+  // is still there, and a give then was lost and came twice (kit run ssa_reload1: the state goes 1, 2 with the old
+  // level for about a second, 0, then 2).
+  if (g_third_resting && Word(base, kGameState) != 2) {
+    g_rest_reload = true;
+    g_rest_load_at = now;
   }
   EndThirdRestScreen(ctx, base, mgr);
   UpdateThirdHud(base, mgr, third);
@@ -1335,7 +1336,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
     if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
     // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level.
     if (g_third_resting) {
-      if (Word(base, kCurrentLevelHash) == g_rest_level && !g_rest_reload) continue;
+      const bool reloaded = g_rest_reload && now - g_rest_load_at > std::chrono::seconds(3);
+      if (Word(base, kCurrentLevelHash) == g_rest_level && !reloaded) continue;
       g_third_resting = false;
       g_rest_reload = false;
     }
@@ -1429,7 +1431,6 @@ REX_HOOK_RAW(sub_827E8D08) {
   g_third_resting = true;
   g_rest_level = Word(base, kCurrentLevelHash);
   g_rest_reload = false;
-  g_rest_p1 = PlayerOfUser(base, 0);
   DeletePlayerThree(ctx, base);
   ForgetView();
   REXLOG_INFO("Extra players: player 3's Skylander is out of health; he rests until his figure leaves the portal");
