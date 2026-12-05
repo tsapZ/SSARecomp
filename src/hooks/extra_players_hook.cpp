@@ -1225,6 +1225,16 @@ bool InArena(uint8_t* base) {
   return false;
 }
 
+// The main menu has no player 3 either: Battle Mode's figure screen is part of it. Its level hash is that of
+// "FrontEnd" (zlib.crc32 0x0D2A3A2A, the name where_hook.cpp gives it). SSA #60 (p1vanfs, 2026-12-05, 0.9.0-beta.2):
+// back from a story level to the main menu, the "again after a level load" give below came after the hash had changed
+// to the FrontEnd (his log: the give 7 s before the first FrontEnd Where line), then Battle Mode with three figures
+// stayed black with player 3's HUD up, and his figure lifted there crashed the game's session update (sub_827F2758, a
+// read of 0x10, right after leave() below). No give there, as in the arenas; the next level gives him again. Read only.
+constexpr uint32_t kFrontEndHash = 0x0D2A3A2A;
+
+bool InFrontEnd(uint8_t* base) { return Word(base, kCurrentLevelHash) == kFrontEndHash; }
+
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
 // state: 1 / 3 on the portal) looked at: only while both player slots (+5032 / +5036) hold toys on the portal, a
 // character toy without a slot (its waiting field mgr + 5060 + 4 * n is 32) is given to player 3.
@@ -1340,7 +1350,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
   // looked at before the game fills them.
   if (!present(slot0) || !present(slot1)) return;
-  if (InArena(base)) return;  // no player 3 in arena battles (above)
+  if (InArena(base) || InFrontEnd(base)) return;  // no player 3 in arena battles or the main menu (above)
   for (uint32_t n = 0; n < 4; ++n) {
     const uint32_t rec = mgr + 4 + 88 * n;
     if (!present(rec)) {
