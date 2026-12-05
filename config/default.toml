@@ -1305,7 +1305,7 @@ address = 0x827EF020
 name = "ExtraPlayersLineFade"
 registers = ["f18"]
 
-# Extra players 16. (player 3 pauses): sub_826D8448, the HUD's input poll, loops over the pads (r24 = 0x82BC8DE8 +
+# Extra players 16 (CoL #183, player 3 pauses): sub_826D8448, the HUD's input poll, loops over the pads (r24 = 0x82BC8DE8 +
 # 148 + 252 * pad, the pad's pressed buttons) and ends at base + 652, set by the addi at 0x826D89CC: pads 0 and 1.
 # Found by reading its loop (loc_826D8580 .. loc_826D89C0); each pad's player comes from sub_82821220(pad), which
 # skips a pad without one. The hook runs before the cmpw at 0x826D89D0 and raises the bound r10 by two pads while
@@ -1325,3 +1325,14 @@ address = 0x82730E30
 name = "ExtraPlayersKeyLock"
 registers = ["r28"]
 jump_address_on_true = 0x82730B4C
+
+# Extra players 16 (CoL #183, code review 2026-12-05): before Back opens the stats, sub_826D8448 checks that no player
+# is busy (loc_826D8828: sub_82821220(r31) for r31 < 2, the player's +400 component type against five hashes;
+# 0x826D88F4 addi r31,r31,1 / 0x826D88F8 cmpwi cr6,r31,2 / blt back to 0x826D8828). Runs before the cmpwi: with
+# player 3 in, index 2 becomes his index and the loop runs once more, so his busy state counts like players 1 and 2's.
+# r31 is set again before it is read after the loop. Found by the code review, checked in the recompiled loop.
+[[midasm_hook]]
+address = 0x826D88F8
+name = "ExtraPlayersBusyCheck"
+registers = ["r31"]
+jump_address_on_true = 0x826D8828

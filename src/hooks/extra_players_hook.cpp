@@ -1010,6 +1010,39 @@ void ExtraPlayersPausePads(PPCRegister& bound) {
   if (On() && g_player3) bound.u32 += 2 * 252;
 }
 
+// Back opens the stats only while no player is busy: the loop at loc_826D8828 takes the players by sub_82821220(r31) for
+// r31 < 2 and refuses when one's component at +400 (its +24 -> +8) is one of five types (the hashes in r15, r19..r22).
+// Player 3 wasn't looked at, so he could open the stats where players 1 and 2 can't (code review 2026-12-05). With him
+// in, the loop runs once more for his index (runs before the cmpwi at 0x826D88F8, after the increment; true goes back
+// to 0x826D8828). r31 is written again before its next read (mr r31,r14 before the loop, addi r31,r30,424 after
+// it), so its end value doesn't matter.
+bool ExtraPlayersBusyCheck(PPCRegister& r31) {
+  if (r31.u32 != 2 || !On() || !g_player3) return false;
+  uint8_t* base = Base();
+  const uint32_t third = PlayerThree(base);
+  const int i3 = third ? UserIndex(base, third) : -1;
+  if (i3 < 2) return false;
+  r31.u64 = uint32_t(i3);
+  return true;
+}
+
+// When the menu opens (0x826D8C4C..0x826D8C98) the game calls sub_82824068(player) for players 0 and 1 (it goes through
+// the player's +824 list and stops the entries of type 0x5C528214 by sub_826632C0); player 3 got nothing (code review
+// 2026-12-05). After the second call (returning to 0x826D8C9C) it runs for him too. Other callers (the menu's close,
+// sub_826DA320, for its owner) stay as they are.
+extern "C" void __imp__sub_82824068(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82824068) {
+  const bool second_at_open = uint32_t(ctx.lr) == 0x826D8C9C;
+  __imp__sub_82824068(ctx, base);
+  if (!second_at_open || !On() || !g_player3) return;
+  const uint32_t third = PlayerThree(base);
+  if (!third || UserIndex(base, third) < 2) return;
+  const uint64_t saved_r3 = ctx.r3.u64;
+  ctx.r3.u64 = third;
+  __imp__sub_82824068(ctx, base);
+  ctx.r3.u64 = saved_r3;
+}
+
 // The line function ends (loc_827EF01C, which every path reaches) by handing its fade f18 to the shared line effects
 // at 0x82C4D8D4 (+0 and +8, sub_82145DB0(effect, f18)): 0 up to the player's +412 distance, rising to 1 at +416
 // (827EEBF8..827EEC18). The last pass's value wins, so player 3's pass would decide it for players 1 and 2 too: the
@@ -1057,10 +1090,15 @@ REX_HOOK_RAW(sub_8272FD38) {
 // sub_8272F478) becomes its user (+120 = r28, 0x82730DE4) and the key goes in. Player 3 was never asked. With him in
 // the world the loop goes on from index 2 to his index once (runs before the cmpwi at 0x82730E30, after the increment;
 // true goes back to the loop's start at 0x82730B4C), then ends as the game's does; the rest of the update reads +120
-// through sub_8272F518 / sub_82821220 too.
+// through sub_8272F518 / sub_82821220 too. His index comes from the same lookup as the pickup's holder above (code
+// review 2026-12-05: a fixed 3 would miss a player 3 found with another control user).
 bool ExtraPlayersKeyLock(PPCRegister& r28) {
   if (r28.u32 != 2 || !On() || !g_player3) return false;
-  r28.u64 = kThirdUser;
+  uint8_t* base = Base();
+  const uint32_t third = PlayerThree(base);
+  const int i3 = third ? UserIndex(base, third) : -1;
+  if (i3 < 2) return false;
+  r28.u64 = uint32_t(i3);
   return true;
 }
 
