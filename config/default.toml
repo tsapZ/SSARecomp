@@ -1282,3 +1282,15 @@ address = 0x8275BF48
 name = "ExtraPlayersSaveIndex_8275BF48"
 registers = ["r29"]
 jump_address_on_true = 0x8275BF4C
+
+# Extra players 13, one more search (code review 2026-12-05): sub_82766FF8 looks up the character's player the same
+# way (session +40, two entries, fallback "li r31,0") and then reads the toy's serial record (bytes 20-27, via
+# sub_82645800) into the character's stats: player 1's for player 3 until now. The same hook; every search of this
+# shape that feeds one of the five toy lookups is mapped now (sub_8225EBA0 / EC90 look for an empty player slot
+# instead, sub_827E2768 takes the player's number). Safe as the ones above.
+# 82767090 li r31,0: sub_82766FF8's search found no player.
+[[midasm_hook]]
+address = 0x82767090
+name = "ExtraPlayersLoadIndex_82767090"
+registers = ["r31"]
+jump_address_on_true = 0x82767094

@@ -612,14 +612,14 @@ int32_t StatValue(uint8_t* base, uint32_t stat) {
       return int32_t(WordFloat(base, at + 4));
     case 9: {
       const uint32_t p = Word(base, at + 4);
-      return HeapPointer(p) ? int32_t(Word(base, p)) : 0;
+      return HeapPointer(p) ? int32_t(Word(base, p)) : -1;
     }
     case 10: {
       const uint32_t p = Word(base, at + 4);
-      return HeapPointer(p) ? int32_t(WordFloat(base, p)) : 0;
+      return HeapPointer(p) ? int32_t(WordFloat(base, p)) : -1;
     }
     default:
-      return 0;
+      return -1;  // not known: the panel leaves that part out rather than show 0 (code review 2026-12-05)
   }
 }
 
@@ -635,10 +635,15 @@ int SsaLevel(int32_t xp) {
 }
 
 void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
+  // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
+  // (code review 2026-12-05, the hot-path rule).
+  static bool shown = false;
   if (!third || base[kHudShown] == 0) {
-    skylanders::ClearExtraPlayerHud(3);
+    if (shown) skylanders::ClearExtraPlayerHud(3);
+    shown = false;
     return;
   }
+  shown = true;
   skylanders::ExtraPlayerHud hud;
   hud.figure_id = g_hud_toy;
   hud.health = WordFloat(base, third + 688);
@@ -660,7 +665,9 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
     }
   }
   // ultrawide_hook.cpp keeps the game's HUD in the middle 16:9 of a wider window: the panel goes with it.
-  hud.hud_in_middle_16_9 = REXCVAR_GET(ultrawide_fov) && REXCVAR_GET(ultrawide_hud);
+  // Without ultrawide_fov the whole picture is 16:9 with black bars, so the HUD is in the middle 16:9 too (code review
+  // 2026-12-05: the panel sat out in the bar).
+  hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
@@ -698,7 +705,8 @@ void DeletePlayerThree(PPCContext& __restrict ctx, uint8_t* base) {
 // 4 * index). For player 3 (control user 3) that was player 1's toy: player 3 played with player 1's level and gold,
 // and his saves stopped at the serial check (found 2026-12-04 with a write watch on a portal slot's state; mapping only
 // the save wrote Chop Chop's XP and gold into Eruptor). Here user 3 is player index 2 at every search's "not found"
-// (5 in the load, 3 in the save), and the lookups run for index 2 with player 3's given record in slot 0 for the
+// (13 in all: 7 in the loading, 5 in the saving, 1 in sub_82766FF8; the list at the hooks below), and the five
+// lookups run for index 2 with player 3's given record in slot 0 for the
 // call's length (as index 0), so the game's own code does the rest with the right toy.
 constexpr uint32_t kThirdUser = 3;  // player 3's control user (PlayerOfUser)
 
@@ -744,7 +752,10 @@ void WithThirdInSlot0(PPCContext& ctx, uint8_t* base, void (*imp)(PPCContext&, u
 }
 }  // namespace
 
-// The searches' "not found" ("mr r31,r25", index 0): five in the load, three in the save (13.).
+// The searches' "not found" (index 0): sub_8275B3B0's five, sub_8275AC68's three, then the save object's others and
+// sub_82766FF8's below (13.). All searches of this shape that feed a toy lookup, found 2026-12-05 by every
+// "cmpwi cr6,rX,2" with one of the five lookups right after it; sub_8225EBA0 / EC90 look for an empty player slot
+// instead (another question), sub_827E2768 takes the player's number directly.
 bool ExtraPlayersLoadIndex_8275B448(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275B448); }
 bool ExtraPlayersLoadIndex_8275B504(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275B504); }
 bool ExtraPlayersLoadIndex_8275BC94(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275BC94); }
@@ -764,6 +775,9 @@ bool ExtraPlayersLoadIndex_8275A960(PPCRegister& r31, PPCRegister& r29) {
 bool ExtraPlayersLoadIndex_8275AA0C(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275AA0C); }
 bool ExtraPlayersSaveIndex_8275D65C(PPCRegister& r30) { return ThirdIndex(r30, false, 0x8275D65C); }
 bool ExtraPlayersSaveIndex_8275BF48(PPCRegister& r29) { return ThirdIndex(r29, false, 0x8275BF48); }
+// 82767090 "li r31,0": sub_82766FF8's search (then the toy's serial record, bytes 20-27, into the character's stats;
+// found by the code review 2026-12-05).
+bool ExtraPlayersLoadIndex_82767090(PPCRegister& r31) { return ThirdIndex(r31, true, 0x82767090); }
 
 // The five toy lookups by player index (13.): index 2 with player 3's toy.
 extern "C" void __imp__sub_82645800(PPCContext& __restrict ctx, uint8_t* base);
@@ -816,10 +830,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
   if (!On()) return;
   const uint64_t saved_r3 = ctx.r3.u64;
   const HandClock::time_point now = HandClock::now();
-  const bool third_now = PlayerThree(base) != 0;
+  const uint32_t third = PlayerThree(base);  // once a frame (code review 2026-12-05: it walks the player list)
+  const bool third_now = third != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
   g_third_present = third_now;
-  UpdateThirdHud(base, mgr, third_now ? PlayerThree(base) : 0);
+  UpdateThirdHud(base, mgr, third);
   // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
   // a few frames, and a "seen" from then made the next give look like one after a level load (a second give and
   // spawn, 2026-12-04 port test: players 1 and 2 were gone after it).
