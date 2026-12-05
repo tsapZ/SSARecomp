@@ -989,7 +989,7 @@ REX_HOOK_RAW(sub_827EEA08) {
   if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3's line on the ground (index {} to {})", i3, in);
   const uint64_t saved_r3 = ctx.r3.u64;
   {
-    RemapScope remap(uint32_t(i3), uint32_t(in));
+    RemapScope remap{uint32_t(i3), uint32_t(in)};
     g_line_second = true;
     ctx.r3.u64 = self;
     __imp__sub_827EEA08(ctx, base);
