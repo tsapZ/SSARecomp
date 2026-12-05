@@ -606,6 +606,11 @@ constexpr uint32_t kHudShown = 0x82C577B4 + 0x1C;
 // panel still there). The game's own "in a cutscene": the byte the Lua native Game_InCinematic returns (sub_82244558:
 // 0x82BB49F6 != 0), the same one sub_827F0540 hides the players' lines and markers by. Read only.
 constexpr uint32_t kInCinematic = 0x82BB49F6;
+// Nor while the game hides the players' panels for a part of its own, like Perilous Pastures' gate cannon (kit run
+// ssa_l021, 2026-12-05: players 1 and 2's panels gone, player 3's still drawn over the cannon view). The HUD menu
+// object's byte +0x85: the one word of the object that changed when player 1 got into the cannon (+0x84 01000000 ->
+// 01010000, runs/l021_hud_diff.py in kit run ssa_l021b; the cannon's own state +0x3C went 2 -> 9 with it). Read only.
+constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;
 // Nor does it drop for the figure sequence (the game asking a player for a Skylander, then bringing one in), where the
 // game's HUD makes way for the portal screen (Toadbros2000 on #183, 2026-12-05: the panel stayed during the magic
 // moment): portal_prompt_watch's poll of the game's prompt object (its mode not 0), an atomic read.
@@ -719,7 +724,8 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   static bool shown = false;
   static skylanders::ExtraPlayerHud last;  // his panel as last shown, for while he rests (18.)
   const bool resting = !third && g_third_resting;
-  if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || ssarecomp::PortalPromptActive()) {
+  if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
+      ssarecomp::PortalPromptActive()) {
     if (shown) skylanders::ClearExtraPlayerHud(3);
     shown = false;
     return;
