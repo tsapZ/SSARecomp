@@ -1315,7 +1315,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // 15 s after the last one (a queued node may wait for player 1: two gives then queued two, code review 2026-12-04).
     const bool gone_long = !third_now && now - g_third_gone_since > std::chrono::seconds(3);
     const bool retry = g_again_at != HandClock::time_point{} && now - g_again_at > std::chrono::seconds(15);
-    const bool again = g_given[n] && gone_long && (g_third_seen || retry);
+    // And only with player 1 in the world: back from an arena battle (player 3 long gone) the give came the moment the
+    // level hash changed, in the middle of the load, and that spawn was lost until the retry (kit run ssa_arena1).
+    const bool again = g_given[n] && gone_long && (g_third_seen || retry) && PlayerOfUser(base, 0) != 0;
     if (!again && (g_given[n] || field != 32)) continue;
     bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
     for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
