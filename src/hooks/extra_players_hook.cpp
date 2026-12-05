@@ -594,6 +594,7 @@ using HandClock = std::chrono::steady_clock;
 uint32_t g_given[4] = {};           // the portal manager's toy records given to player 3 (one at a time)
 uint32_t g_settled_level = 0;       // the level hash running (state 2) since g_settled_since, 0 while not running
 HandClock::time_point g_settled_since{};
+uint32_t g_settled_frames = 0;      // frames since then (the hook runs once a frame)
 uint16_t g_hud_toy = 0;             // player 3's figure id (its picture on our HUD panel), set at the give
 
 // Player 3's panel (lib extra_player_hud.h: the game's HUD has two players): the figure's picture and the health as
@@ -1308,14 +1309,18 @@ REX_HOOK_RAW(sub_8264A2D0) {
   if (!third_now && g_third_present) g_third_gone_since = now;
   if (third_now && !g_third_present) g_third_present_since = now;
   g_third_present = third_now;
-  // How long the same level has run (state 2): a first give waits for 2 s of it (below). Before the early returns,
-  // so every frame of a load or a level change resets it.
+  // How long the same level has run (state 2): a first give waits for 2 s and 120 frames of it (below; the window
+  // before a load was about 1 s at 60 FPS, and the game may count it in frames, code review 2026-12-05). Before the
+  // early returns, so every frame of a load or a level change resets it.
   const uint32_t level_now = Word(base, kGameState) == 2 ? Word(base, kCurrentLevelHash) : 0;
   if (level_now != g_settled_level) {
     g_settled_level = level_now;
     g_settled_since = now;
+    g_settled_frames = 0;
+  } else if (g_settled_frames < 1000) {
+    ++g_settled_frames;
   }
-  const bool settled = level_now != 0 && now - g_settled_since > std::chrono::seconds(2);
+  const bool settled = level_now != 0 && g_settled_frames >= 120 && now - g_settled_since > std::chrono::seconds(2);
   // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
   // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player 1
   // is still there, and a give then was lost and came twice (kit run ssa_reload1: the state goes 1, 2 with the old
@@ -1393,10 +1398,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // And only with player 1 in the world: back from an arena battle (player 3 long gone) the give came the moment the
     // level hash changed, in the middle of the load, and that spawn was lost until the retry (kit run ssa_arena1).
     const bool again = g_given[n] && gone_long && (g_third_seen || retry) && PlayerOfUser(base, 0) != 0;
-    // A first give only once the level has run 2 s: a figure put on in the main menu waits there (above) and was
-    // given the moment the story asked for the hub (hash already the hub's, state still 2 for about a second before
-    // the load), and the game's join flow went into the load: no player 3 in the hub, no retry (kit runs
-    // ssa60_menujoin3/4, 2026-12-05). The same holds for a chapter restart's second with the old level.
+    // A first give only once the level has run 2 s and 120 frames: a figure put on in the main menu waits there
+    // (above) and was given the moment the story asked for the hub (hash already the hub's, state still 2 for about
+    // a second before the load), and the game's join flow went into the load: no player 3 in the hub, no retry (kit
+    // runs ssa60_menujoin3/4, 2026-12-05; with the rule: menujoin5). The same holds for a chapter restart's second
+    // with the old level.
     if (!again && (g_given[n] || field != 32 || !settled)) continue;
     bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
     for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
