@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -580,7 +581,6 @@ extern "C" void sub_827E2768(PPCContext& __restrict ctx, uint8_t* base);  // giv
 extern "C" void sub_827F3080(PPCContext& __restrict ctx, uint8_t* base);  // queue a spawn(manager, player, matrix*, 0, 0)
 extern "C" void sub_82856AA8(PPCContext& __restrict ctx, uint8_t* base);  // the object manager
 extern "C" void sub_82855DE8(PPCContext& __restrict ctx, uint8_t* base);  // queue a deletion(manager, &object)
-
 namespace {
 using HandClock = std::chrono::steady_clock;
 uint32_t g_given[4] = {};           // the portal manager's toy records given to player 3 (one at a time)
@@ -825,6 +825,140 @@ REX_HOOK_RAW(sub_82649D58) {
   }
 }
 
+// ---- 14. Player 3's line on the ground ------------------------------------------------------------------------------
+// The game draws a line on the ground between the two players every frame (the owner: "the lines beneath the player
+// when they go too far apart"): sub_827EEA08, from the player manager's frame (sub_827F3060), takes players 0 and 1
+// by sub_82821220(out, index) (the player whose index is that, see UserIndex) and draws a band of the asset
+// PlayerDistanceLine.PlayerLinkLine (0x82BB49EC) between them (sub_82903290, the vertices written into its buffers).
+// Player 3 had none (2026-12-04). While he is in the world it runs a second time, with index 0 read as player 3's
+// index and 1 as the nearer player's: a remap in sub_82821220 that is only on during that call (the first call and
+// every other caller see the indices unchanged). Found 2026-12-05: the asset ID is read only there; the
+// PlayerLink_%d_Instance instances of sub_827F15F8 can't be had for a third player (the line manager's template table
+// holds one entry per player, used up by the game's own spawn).
+namespace {
+// The remap of sub_82821220 below (14. and 15.): thread-local, so another thread's calls stay unchanged.
+thread_local bool g_line_remap = false;
+thread_local uint32_t g_line_index[2] = {0, 1};
+
+// The index sub_82821220(out, index) finds a player by: sub_828210D8 walks the player list and compares it with each
+// object's control component (object +396) vtable[13], the user at +0x1C (player 1: 0, player 2: 1, player 3: 3), not
+// the list position (a remap to list position 2 found nobody: kit 2026-12-05, Flynn's trigger never saw player 3). -1
+// without one.
+int UserIndex(uint8_t* base, uint32_t object) {
+  const uint32_t control = HeapPointer(object) ? Word(base, object + 396) : 0;
+  return HeapPointer(control) ? int(Word(base, control + 0x1C)) : -1;
+}
+
+float DistanceSq(uint8_t* base, uint32_t a, uint32_t b) {
+  const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
+  if (!HeapPointer(ta) || !HeapPointer(tb)) return 3.4e38f;
+  const float dx = WordFloat(base, ta + 52) - WordFloat(base, tb + 52);
+  const float dy = WordFloat(base, ta + 56) - WordFloat(base, tb + 56);
+  const float dz = WordFloat(base, ta + 60) - WordFloat(base, tb + 60);
+  return dx * dx + dy * dy + dz * dz;
+}
+}  // namespace
+
+extern "C" void __imp__sub_82821220(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82821220) {
+  if (g_line_remap && ctx.r4.u32 < 2) ctx.r4.u64 = g_line_index[ctx.r4.u32];
+  __imp__sub_82821220(ctx, base);
+}
+
+// ---- 15. Player 3 uses the game's button triggers -------------------------------------------------------------------
+// lux::ActionButtonTrigger (vtable 820AE734: the cannon at level 1's gate, levers, ...) is a small state machine in
+// sub_8278AFD0(this, dt) (state +192, the next one +196). Its four loops 'for i < 2' take the player list's first two
+// entries by sub_82821220: state 2 waits for the nearest within +116 (-1: none needed), states 3 and 5 for the nearest
+// within +112 (triggers for everyone, +128 set: the farthest) and then show the prompt (state 4), state 4 for one of
+// them within +112 who presses the action button (sub_8281F378(player): player +396 -> his pad; mask 0x82C4DB80, Y),
+// state 6 fires. Player 3 (list position 2) was in none of them (#183). While he is in the world the logic runs with
+// player 3 in place of the farther of players 1 and 2 when he is nearer than that one (for everyone's triggers in
+// states 3 and 5: in place of the nearer when he is farther), by the remap above, on only during the call. Kit
+// 2026-12-05: with player 1 by Flynn the hub's talk trigger (452DF150, +116 -1) went 3 -> 4, his Y 4 -> 6 (the talk).
+// The trigger's position as the game reads it, sub_8214D680(out, this) (its node +12 / +20 -> the world matrix's
+// translation), on a scratch frame; ctx is restored after it.
+extern "C" void __imp__sub_8278AFD0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_8214D680(PPCContext& __restrict ctx, uint8_t* base);  // a node's world position(out, object)
+REX_HOOK_RAW(sub_8278AFD0) {
+  const uint32_t third = (On() && g_player3) ? PlayerThree(base) : 0;
+  const int i3 = third ? UserIndex(base, third) : -1;
+  const uint32_t first = PlayerOfUser(base, 0), second = PlayerOfUser(base, 1);  // the game's indices 0 and 1
+  if (i3 < 2 || !first || !second || !HeapPointer(Word(base, third + 12))) {  // no player 3, or the game sees him
+    __imp__sub_8278AFD0(ctx, base);
+    return;
+  }
+  float at[3];
+  {
+    const PPCContext saved = ctx;
+    const uint32_t out = ctx.r1.u32 - 256;
+    ctx.r1.u64 = ctx.r1.u64 - 512;
+    ctx.r4.u64 = ctx.r3.u64;
+    ctx.r3.u64 = out;
+    sub_8214D680(ctx, base);
+    for (int k = 0; k < 3; ++k) at[k] = WordFloat(base, out + 4 * k);
+    ctx = saved;
+  }
+  auto distance_sq = [&](uint32_t object) {
+    const uint32_t t = Word(base, object + 12);
+    if (!HeapPointer(t)) return 3.4e38f;
+    const float dx = WordFloat(base, t + 52) - at[0], dy = WordFloat(base, t + 56) - at[1],
+                dz = WordFloat(base, t + 60) - at[2];
+    return dx * dx + dy * dy + dz * dz;
+  };
+  const float d0 = distance_sq(first), d1 = distance_sq(second), d3 = distance_sq(third);
+  // Triggers for everyone (+128 set) ask in states 3 and 5 whether the farthest of the two is in range: there the two
+  // farthest count, so all three must come; everywhere else the two nearest.
+  // (a pending change at +196 is made first, by sub_8278ACE8 at the logic's start)
+  const uint32_t pending = Word(base, ctx.r3.u32 + 196);
+  const uint32_t state = pending ? pending : Word(base, ctx.r3.u32 + 192);
+  const bool everyone = base[ctx.r3.u32 + 128] != 0 && (state == 3 || state == 5);
+  int replaced;  // the index (0 or 1) player 3 takes, or -1
+  if (everyone) {
+    const int nearer = d0 <= d1 ? 0 : 1;
+    replaced = d3 > (nearer == 0 ? d0 : d1) ? nearer : -1;
+  } else {
+    const int farther = d0 >= d1 ? 0 : 1;
+    replaced = d3 < (farther == 0 ? d0 : d1) ? farther : -1;
+  }
+  if (replaced < 0) {  // the game's two are the right ones
+    __imp__sub_8278AFD0(ctx, base);
+    return;
+  }
+  static std::atomic<bool> told{false};
+  if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3 counted at a button trigger (as list {})", replaced);
+  const bool was = g_line_remap;
+  const uint32_t was0 = g_line_index[0], was1 = g_line_index[1];
+  g_line_index[0] = replaced == 0 ? uint32_t(i3) : 0;
+  g_line_index[1] = replaced == 1 ? uint32_t(i3) : 1;
+  g_line_remap = true;
+  __imp__sub_8278AFD0(ctx, base);
+  g_line_remap = was;
+  g_line_index[0] = was0, g_line_index[1] = was1;
+}
+
+extern "C" void __imp__sub_827EEA08(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827EEA08) {
+  const uint64_t self = ctx.r3.u64;
+  __imp__sub_827EEA08(ctx, base);
+  if (!On() || !g_player3) return;
+  const uint32_t third = PlayerThree(base);
+  const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
+  if (!third || (!one && !two)) return;
+  const uint32_t nearer = !two ? one : !one ? two : DistanceSq(base, third, one) <= DistanceSq(base, third, two) ? one : two;
+  const int i3 = UserIndex(base, third), in = UserIndex(base, nearer);
+  if (i3 < 0 || in < 0) return;
+  static std::atomic<bool> told{false};
+  if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3's line on the ground (index {} to {})", i3, in);
+  const uint64_t saved_r3 = ctx.r3.u64;
+  g_line_index[0] = uint32_t(i3);
+  g_line_index[1] = uint32_t(in);
+  g_line_remap = true;
+  ctx.r3.u64 = self;
+  __imp__sub_827EEA08(ctx, base);
+  g_line_remap = false;
+  ctx.r3.u64 = saved_r3;
+}
+
 // The portal manager's update as the game has it, then its toy records (mgr + 4 + 88 * n, the holder's first word the
 // state: 1 / 3 on the portal) looked at: only while both player slots (+5032 / +5036) hold toys on the portal, a
 // character toy without a slot (its waiting field mgr + 5060 + 4 * n is 32) is given to player 3.
@@ -970,3 +1104,4 @@ REX_HOOK_RAW(sub_827E0700) {
   g_again_at = {};
   REXLOG_INFO("Extra players: a new session; player 3's state cleared");
 }
+
