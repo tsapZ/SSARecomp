@@ -672,6 +672,22 @@ constexpr uint32_t kViewProjection = 432;
 // The game's P1 / P2 ring's radius in world units: 0.9 matched the width of player 2's ring in a 1080p kit picture
 // (about 100 pixels across at the hub's camera distance, debug/kit/ring_size.py).
 constexpr float kRingRadius = 0.9f;
+// The scene ring's height above the player's origin (+60 is up: the line measures distance on +52/+56). Kit runs
+// ssa_ring_* (2026-12-06): at 0.05 the ring sank into the ground (only a short arc showed), at 0.3 it lies on it.
+constexpr float kRingLift = 0.3f;
+
+// Section 14 draws the ring in the scene (DrawThirdRingInScene), where rocks and feet hide it as they hide the game's
+// own rings. While it did so lately the lib adds only the "P3" badge; when it didn't (the game skipped its line pass,
+// the dynamic mesh had no room) the lib's overlay ring stands in.
+// Counted in HUD updates (frames), not time: a pause or a long frame mustn't bring the overlay ring back (code review
+// 2026-12-06).
+std::atomic<uint32_t> g_hud_frames{0};        // UpdateThirdHud's calls
+std::atomic<uint32_t> g_scene_ring_frame{0};  // g_hud_frames + 1 when the ring was last drawn in the scene, 0 = never
+constexpr uint32_t kSceneRingFrames = 8;
+bool SceneRingLately() {
+  const uint32_t at = g_scene_ring_frame.load(std::memory_order_relaxed);
+  return at != 0 && g_hud_frames.load(std::memory_order_relaxed) + 1 - at <= kSceneRingFrames;
+}
 std::mutex g_view_mutex;
 float g_view_projection[16] = {};
 bool g_have_view = false;
@@ -717,8 +733,10 @@ bool ThirdRing(uint8_t* base, uint32_t third, skylanders::ExtraPlayerHud& hud) {
     out[1] = 0.5f - 0.5f * cy / cw;
     return std::isfinite(out[0]) && std::isfinite(out[1]);
   };
-  return project(x, y, z, hud.ring_centre) && project(x + kRingRadius, y, z, hud.ring_a) &&
-         project(x, y + kRingRadius, z, hud.ring_b);
+  // At the scene ring's height, so the lib's badge sits on its front (code review 2026-12-06).
+  const float h = z + kRingLift;
+  return project(x, y, h, hud.ring_centre) && project(x + kRingRadius, y, h, hud.ring_a) &&
+         project(x, y + kRingRadius, h, hud.ring_b);
 }
 
 void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
@@ -765,7 +783,9 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // Without ultrawide_fov the whole picture is 16:9 with black bars, so the HUD is in the middle 16:9 too (code review
   // 2026-12-05: the panel sat out in the bar).
   hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
+  g_hud_frames.fetch_add(1, std::memory_order_relaxed);
   hud.ring = ThirdRing(base, third, hud);
+  hud.ring_badge_only = SceneRingLately();
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
   last = hud;
   skylanders::SetExtraPlayerHud(3, hud);
@@ -1077,6 +1097,108 @@ REX_HOOK_RAW(sub_8278AFD0) {
   __imp__sub_8278AFD0(ctx, base);
 }
 
+// Player 3's ring in the scene (Core of Light #183: the lib's overlay ring drew over rocks and feet), with the
+// dynamic mesh the line function draws its band with (research notes, "PLAYER 3'S RING IN THE
+// SCENE"): sub_82903290(mesh, material [0x82BB49EC], 19 = the line's vertex format, vertices, indices, 0) begins it;
+// per vertex the colour (4 floats) and uv (2 floats) go to [[mesh + 112] + 132] and [[mesh + 112] + 120] plus the
+// slot at mesh + 124, then sub_82147EB0(mesh, &xyz) takes the position and moves on; the u16 indices go to
+// [mesh + 128], 2 * [mesh + 160] bytes apart, and [mesh + 128] past them; sub_82903910(mesh) hands it on. The game's
+// line writes white (1,1,1,fade) and leaves the colour to its green texture; so does the ring (kit run ssa_ring_white:
+// player 3's own green only darkened it). Called from
+// the line function's hook once its own pass is drawn; nothing is drawn in cutscenes or while the game hides the
+// players' panels. Kit runs ssa_ring_* (2026-12-06): at 0.05 above the origin the ring sank into the ground (only a
+// short arc showed), at kRingLift it lies on it, hidden by rocks and feet in front of it.
+extern "C" void sub_82903290(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_82147EB0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_82903910(PPCContext& __restrict ctx, uint8_t* base);
+namespace {
+constexpr uint32_t kLineMaterial = 0x82BB49EC;
+constexpr int kRingSegments = 24;
+constexpr float kRingBand = 0.24f;  // the band's width in world units, inward from kRingRadius
+
+void PutWord(uint8_t* base, uint32_t address, uint32_t value) { rex::memory::store_and_swap<uint32_t>(base + address, value); }
+void PutFloat(uint8_t* base, uint32_t address, float value) {
+  uint32_t bits;
+  std::memcpy(&bits, &value, 4);
+  PutWord(base, address, bits);
+}
+
+void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t third) {
+  // Hidden whenever player 3's panel is (UpdateThirdHud): the HUD off, a cutscene, the players' panels hidden, the
+  // portal prompt (code review 2026-12-06).
+  if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
+      ssarecomp::PortalPromptActive()) {
+    return;
+  }
+  const uint32_t entity = Word(base, third + 12);
+  const uint32_t material = Word(base, kLineMaterial);
+  if (!HeapPointer(entity) || material == 0) return;
+  const float cx = WordFloat(base, entity + 52), cy = WordFloat(base, entity + 56), cz = WordFloat(base, entity + 60);
+  static std::atomic<bool> told{false};
+  if (!told.exchange(true)) {
+    REXLOG_INFO("Extra players: player 3's ring in the scene (material {:08X}, at {:.1f} {:.1f} {:.1f})", material, cx,
+                cy, cz);
+  }
+  const uint64_t r1 = ctx.r1.u64;
+  const uint32_t frame = uint32_t((r1 - 1024) & ~uint64_t(15));
+  const uint32_t mesh = frame + 512, pos = frame + 896;  // above the calls' own frames, below the caller's
+  ctx.r1.u64 = frame;
+  ctx.r3.u64 = mesh;
+  ctx.r4.u64 = material;
+  ctx.r5.u64 = 19;
+  ctx.r6.u64 = 2 * (kRingSegments + 1);
+  ctx.r7.u64 = 6 * kRingSegments;
+  ctx.r8.u64 = 0;
+  sub_82903290(ctx, base);
+  // No room (the begin's failure path: flag +156 and vertex buffer +116 zeroed, a fallback descriptor at +112): no
+  // vertices, the end skips such a mesh itself, and no timestamp, so the lib's own ring stands in.
+  if (base[mesh + 156] == 0 || Word(base, mesh + 116) == 0) {
+    ctx.r3.u64 = mesh;
+    sub_82903910(ctx, base);
+    ctx.r1.u64 = r1;
+    return;
+  }
+  const uint32_t desc = Word(base, mesh + 112);
+  // kRingSegments + 1 columns: the last is the first again with u = 1, so the closing segment isn't the whole texture
+  // backwards (code review 2026-12-06).
+  for (int k = 0; k <= kRingSegments; ++k) {
+    const float t = 6.2831853f * float(k) / float(kRingSegments);
+    for (int edge = 0; edge < 2; ++edge) {
+      const float r = edge ? kRingRadius : kRingRadius - kRingBand;
+      const uint32_t slot = Word(base, mesh + 124);
+      const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
+      PutFloat(base, colour + 0, 1.0f);
+      PutFloat(base, colour + 4, 1.0f);
+      PutFloat(base, colour + 8, 1.0f);
+      PutFloat(base, colour + 12, 1.0f);
+      PutFloat(base, uv + 0, float(k) / float(kRingSegments));
+      PutFloat(base, uv + 4, float(edge));
+      PutFloat(base, pos + 0, cx + r * std::cos(t));
+      PutFloat(base, pos + 4, cy + r * std::sin(t));
+      PutFloat(base, pos + 8, cz + kRingLift);
+      ctx.r3.u64 = mesh;
+      ctx.r4.u64 = pos;
+      sub_82147EB0(ctx, base);
+    }
+  }
+  const uint32_t stride = 2 * Word(base, mesh + 160);
+  uint32_t at = Word(base, mesh + 128);
+  for (int k = 0; k < kRingSegments; ++k) {
+    const uint16_t i0 = uint16_t(2 * k), o0 = uint16_t(2 * k + 1);
+    const uint16_t i1 = uint16_t(2 * (k + 1)), o1 = uint16_t(i1 + 1);
+    for (const uint16_t index : {i0, i1, o0, o0, i1, o1}) {
+      rex::memory::store_and_swap<uint16_t>(base + at, index);
+      at += stride;
+    }
+  }
+  PutWord(base, mesh + 128, at);
+  ctx.r3.u64 = mesh;
+  sub_82903910(ctx, base);
+  ctx.r1.u64 = r1;
+  g_scene_ring_frame.store(g_hud_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+}
+}  // namespace
+
 extern "C" void __imp__sub_827EEA08(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827EEA08) {
   const uint64_t self = ctx.r3.u64;
@@ -1099,6 +1221,7 @@ REX_HOOK_RAW(sub_827EEA08) {
     __imp__sub_827EEA08(ctx, base);
     g_line_second = false;
   }
+  DrawThirdRingInScene(ctx, base, third);
   ctx.r3.u64 = saved_r3;
 }
 
