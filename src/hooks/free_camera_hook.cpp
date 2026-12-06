@@ -1070,7 +1070,10 @@ RayHit CollisionRay(PPCContext& ctx, uint8_t* base, V3 from, V3 to, uint32_t ign
   r.fraction = AsFloat(Load32(base, result + 28));
   r.object = Load32(base, result + 32);
   r.material = Load32(base, result + 24);
+  // The registers back, and the game's floating-point mode on the host too: ctx = saved alone puts back only the
+  // cached copy of it, so the game's next switch of the flush mode could be skipped (code review 2026-12-06).
   ctx = saved;
+  ctx.fpscr.restoreGuestBits(saved.fpscr.csr);
   // The fraction field (+28) isn't a 0..1 fraction for every kind of shape (2026-11-21: with mask
   // 16 it read 1.0 for walls hit 1.5 into a 17 long ray), the hit point is: the fraction from it.
   const V3 way = to - from;

@@ -1052,6 +1052,7 @@ REX_HOOK_RAW(sub_8278AFD0) {
       sub_8214D680(ctx, base);
       for (int k = 0; k < 3; ++k) at[k] = WordFloat(base, out + 4 * k);
       ctx = saved;
+      ctx.fpscr.restoreGuestBits(saved.fpscr.csr);  // the FP mode on the host too, not only its cached copy
     }
     auto distance_sq = [&](uint32_t object) {
       const uint32_t t = Word(base, object + 12);
