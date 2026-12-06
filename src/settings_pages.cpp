@@ -513,6 +513,18 @@ SettingsPage ControlsPage() {
        {"", "Off", "Aus"}}));
   // The player menu from here too (its buttons can be switched off).
   page.settings.push_back(skylanders::PlayerMenuSetting());
+  // hooks/gather_hook.cpp (Core of Light #183): listed only with a third player, the only time it acts.
+  {
+    Setting gather = ButtonSetting(
+        "gather_buttons", "Gather players", "Spieler sammeln",
+        "Brings the other players to the one who presses it, e.g. when player 3 got left behind. Only with a "
+        "third player.",
+        "Holt die anderen Spieler zu dem, der es dr\xC3\xBC" "ckt, z. B. wenn Spieler 3 zur\xC3\xBC" "ckgeblieben "
+        "ist. Nur mit einem dritten Spieler.",
+        {{"back+ls", "Back+L3", "Back+L3"}, {"", "Off", "Aus"}});
+    gather.shown_by = "extra_players";
+    page.settings.push_back(std::move(gather));
+  }
   page.settings.push_back(ButtonSetting(
       "settings_menu_buttons", "Settings", "Einstellungen",
       "Opens this menu (keyboard: F4).", "\xC3\x96" "ffnet dieses Men\xC3\xBC (Tastatur: F4).",

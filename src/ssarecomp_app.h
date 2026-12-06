@@ -29,6 +29,7 @@
 #include "game/game_fonts.h"
 #include "hooks/ultrawide_hook.h"
 #include "hooks/free_camera_hook.h"
+#include "hooks/gather_hook.h"
 #include "hooks/where_hook.h"
 #include "game/game_text.h"
 #include "game/hats.h"
@@ -370,6 +371,8 @@ class SsarecompApp : public rex::ReXApp {
     // A third player plays with guest user 3: the menu gets his column (Core of Light #183: a third
     // controller sat in "Not playing", the slot no one plays, with no way to player 3).
     skylanders::SetPlayerMenuThirdPlayer(REXCVAR_GET(extra_players));
+    // Back + L3: the other players to the one who pressed it (Core of Light #183; with a third player only).
+    ssarecomp::InstallGather();
     // The settings menu takes F4 (and Back + RB); the SDK's full list of every setting moves to
     // F10 and stays reachable from the menu's last page.
     SetDefault("bind_settings", "F10");

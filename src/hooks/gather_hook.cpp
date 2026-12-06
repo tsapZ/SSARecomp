@@ -1,0 +1,188 @@
+// Gather (Core of Light #183, a player's wish 2026-12-06 for playing with three): a button entry (gather_buttons,
+// Back + left stick press by default) brings every other player to the one who pressed it, like the game's own co-op
+// teleport but to whoever pressed it. Only with a third player (extra_players): the game's two players stay together
+// through its camera, player 3 can be left far behind. Only in a level or the hub, not in a cutscene (the game puts
+// the players back there anyway).
+//
+// The move goes through the game's own Lua, the way its level scripts move objects. player_obj(n) is the player whose
+// controller has control index n (sub_82938C18 -> sub_82718790 -> sub_828210D8 walks the player list at 82AB9C94 for
+// the controller whose +396, a virtual call, is n; found 2026-10-28). Player 3's controller has index 3, so the guest
+// user the lib hands the handler (0, 1 or 3) is that index. position() gives x, y, z (z up), position(x, y, z) sets
+// them like a teleport. Each player_obj call runs in its own pcall: a player without a Skylander is nil or an error,
+// never a stop.
+//
+// The chunk runs at the start of the game's per-frame update (where_hook.cpp's hook of sub_8280A008), on the game's
+// own thread, where no script runs. The game's Lua 5.1 (found 2026-10-28 from luaB_loadstring and luaB_pcall):
+// lua_load = sub_82111460(L, reader, data, chunk name), with lauxlib's string reader getS (82112FB0, its data
+// {text, length}); luaD_pcall = sub_8211B578(L, f_call 82111450, {func, nresults}, func - stack base [L+32], 0). A
+// stack slot (TValue) is 16 bytes: the value at +0, its type at +8; the top is [L+8]. L is the main thread of the
+// state that loaded a chunk last (G(L) at L+16, its main thread at G+112): the first state seen is often an object
+// script's coroutine, which the game collects later. The text and the two structs sit on the game thread's stack
+// 16 KB below its frame, and the calls run below them.
+
+#include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
+#include <rex/cvar.h>
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <rex/ppc/context.h>
+
+#include "hooks/gather_hook.h"
+#include "hooks/where_hook.h"
+#include "portal_rex/portal_menu_input.h"
+
+REXCVAR_DECLARE(bool, extra_players);  // extra_players_hook.cpp
+
+REXCVAR_DEFINE_STRING(gather_buttons, "back+ls", "Portal",
+                      "Controller buttons that bring every other player to the one who pressed them (with a third "
+                      "player, extra_players); same format as portal_menu_open_buttons, empty for none");
+
+extern "C" void __imp__sub_82111460(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __imp__sub_8211B578(PPCContext& __restrict ctx, uint8_t* base);
+
+#if defined(SKYLANDERS_DEVKIT)
+// The developer kit (a private test build only) hooks lua_load itself and keeps the same state.
+uint32_t DevKitLuaMainState();
+#endif
+
+namespace ssarecomp {
+namespace {
+
+constexpr uint32_t kGetS = 0x82112FB0;   // lauxlib's getS: luaL_loadbuffer's reader
+constexpr uint32_t kFCall = 0x82111450;  // lapi's f_call: lua_pcall's protected function
+constexpr uint32_t kSlot = 16;           // sizeof(TValue)
+constexpr uint32_t kMaxCode = 0x600;
+// The game's "in a cutscene" byte (extra_players_hook.cpp: what the Lua native Game_InCinematic returns). Read only.
+constexpr uint32_t kInCinematic = 0x82BB49F6;
+
+std::atomic<uint32_t> g_main_state{0};
+std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
+
+uint32_t Load32(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
+void Store32(uint8_t* base, uint32_t address, uint32_t value) {
+  rex::memory::store_and_swap<uint32_t>(base + address, value);
+}
+
+uint32_t MainState() {
+#if defined(SKYLANDERS_DEVKIT)
+  return DevKitLuaMainState();
+#else
+  return g_main_state.load(std::memory_order_relaxed);
+#endif
+}
+
+// A string or number result as text, for the log; anything else by its type number.
+std::string SlotText(uint8_t* base, uint32_t slot) {
+  const uint32_t type = Load32(base, slot + 8);
+  if (type == 3) {
+    const uint64_t bits = rex::memory::load_and_swap<uint64_t>(base + slot);
+    double d;
+    std::memcpy(&d, &bits, sizeof(d));
+    return fmt::format("{}", d);
+  }
+  if (type == 4) {
+    const uint32_t ts = Load32(base, slot);  // TString: its length at +12, the characters from +16
+    const uint32_t len = std::min<uint32_t>(Load32(base, ts + 12), 512);
+    return std::string(reinterpret_cast<const char*>(base + ts + 16), len);
+  }
+  return fmt::format("(Lua type {})", type);
+}
+
+// Runs `code` as a chunk in the game's Lua, on the game thread; its one result, or the error, as text.
+std::string RunChunk(PPCContext& ctx, uint8_t* base, const std::string& code) {
+  const uint32_t L = MainState();
+  if (!L) return "no Lua state yet";
+  if (code.size() > kMaxCode) return "chunk too long";
+  PPCContext saved = ctx;
+  const uint32_t sp = (ctx.r1.u32 - 0x4000 - 0x800) & ~0xFu;
+  const uint32_t loads = sp + 0x100, name = sp + 0x110, calls = sp + 0x120, text = sp + 0x200;
+  std::memcpy(base + text, code.data(), code.size());
+  Store32(base, loads, text);
+  Store32(base, loads + 4, uint32_t(code.size()));
+  std::memcpy(base + name, "=gather", 8);
+  ctx.r1.u64 = sp;
+  ctx.r3.u64 = L;
+  ctx.r4.u64 = kGetS;
+  ctx.r5.u64 = loads;
+  ctx.r6.u64 = name;
+  __imp__sub_82111460(ctx, base);
+  int status = ctx.r3.s32;
+  if (status == 0) {
+    // lua_pcall(L, 0, 1, 0): the chunk is on top.
+    const uint32_t func = Load32(base, L + 8) - kSlot;
+    Store32(base, calls, func);
+    Store32(base, calls + 4, 1);
+    ctx.r1.u64 = sp;
+    ctx.r3.u64 = L;
+    ctx.r4.u64 = kFCall;
+    ctx.r5.u64 = calls;
+    ctx.r6.u64 = func - Load32(base, L + 32);
+    ctx.r7.u64 = 0;
+    __imp__sub_8211B578(ctx, base);
+    status = ctx.r3.s32;
+  }
+  // The result or the error message is on top either way: read, then popped.
+  const uint32_t top = Load32(base, L + 8);
+  std::string result = (status ? fmt::format("error {}: ", status) : std::string()) + SlotText(base, top - kSlot);
+  Store32(base, L + 8, top - kSlot);
+  ctx = saved;
+  return result;
+}
+
+uint32_t PlayerNumber(uint32_t user) { return user == 3 ? 3 : user + 1; }
+
+}  // namespace
+
+void InstallGather() {
+  using skylanders::menu_input::ButtonAction;
+  // No entries without a third player, so Back and L3 aren't kept back from the game for it then.
+  skylanders::menu_input::SetButtonEntries(ButtonAction::kGather, [] {
+    return REXCVAR_GET(extra_players) ? std::string(REXCVAR_GET(gather_buttons)) : std::string();
+  });
+  skylanders::menu_input::SetButtonHandler(ButtonAction::kGather, [](rex::input::DeviceId, uint32_t user) {
+    if (user == 2 || user > 3) return;  // guest user 2 is the slot no one plays
+    g_pending.store(user + 1, std::memory_order_relaxed);
+  });
+}
+
+void GatherFrame(PPCContext& ctx, uint8_t* base) {
+  if (g_pending.load(std::memory_order_relaxed) == 0) return;  // every frame: a plain read
+  const uint32_t pending = g_pending.exchange(0, std::memory_order_relaxed);
+  if (!pending) return;
+  const uint32_t user = pending - 1;
+  if (!InLevel(base) || base[kInCinematic] != 0) {
+    REXLOG_INFO("Gather: player {} pressed it outside play (a cutscene or a menu); nobody moved", PlayerNumber(user));
+    return;
+  }
+  const std::string code = fmt::format(
+      "local ok, me = pcall(player_obj, {0}) "
+      "if not ok or not me then return 'no Skylander for that player' end "
+      "local x, y, z = me.position() "
+      "local moved = 0 "
+      "for i = 0, 3 do "
+      "  if i ~= 2 and i ~= {0} then "
+      "    local got, p = pcall(player_obj, i) "
+      "    if got and p then p.position(x, y, z) moved = moved + 1 end "
+      "  end "
+      "end "
+      "return string.format('%d moved to %.2f %.2f %.2f', moved, x, y, z)",
+      user);
+  REXLOG_INFO("Gather: player {} pressed it: {}", PlayerNumber(user), RunChunk(ctx, base, code));
+}
+
+}  // namespace ssarecomp
+
+#if !defined(SKYLANDERS_DEVKIT)
+// lua_load: remembers the loading state's main thread, each time (a level load makes a new state). Runs when a script
+// is loaded, not every frame.
+REX_HOOK_RAW(sub_82111460) {
+  const uint32_t global = ssarecomp::Load32(base, ctx.r3.u32 + 16);
+  ssarecomp::g_main_state.store(ssarecomp::Load32(base, global + 112), std::memory_order_relaxed);
+  __imp__sub_82111460(ctx, base);
+}
+#endif

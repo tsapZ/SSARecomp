@@ -74,6 +74,7 @@ set(SSARECOMP_SOURCES
     src/hooks/unused_lines_hook.cpp
     src/hooks/ultrawide_hook.cpp
     src/hooks/free_camera_hook.cpp
+    src/hooks/gather_hook.cpp
     src/hooks/where_hook.cpp
     src/hooks/anim_race_guard_hook.cpp
     src/hooks/challenge_treasure_hook.cpp

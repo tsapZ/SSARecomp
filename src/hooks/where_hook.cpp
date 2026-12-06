@@ -31,6 +31,7 @@
 #include "dev/where.h"
 #include "hooks/extras.h"
 #include "hooks/free_camera_hook.h"
+#include "hooks/gather_hook.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
 #include "portal_rex/portal_menu.h"
@@ -215,6 +216,8 @@ REX_HOOK_RAW(sub_8280A008) {
     skylanders::dev::ReportPlace(level, x != 0 || y != 0 || z != 0, x, y, z);
     // The Extras page's cheats, at the same safe point of the frame (extras.cpp).
     ssarecomp::ApplyExtras(base);
+    // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp).
+    ssarecomp::GatherFrame(ctx, base);
   }
 #if defined(SKYLANDERS_DEVKIT)
   // The developer kit (a private test build only) does its per-frame work here as well.
