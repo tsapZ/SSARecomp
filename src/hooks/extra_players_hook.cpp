@@ -801,6 +801,8 @@ bool g_coop_pending = false;  // 20.: player 3 is apart from both others and the
 HandClock::time_point g_third_gone_since{};  // since when it isn't (by time: frames were 0.6 s uncapped, code review)
 HandClock::time_point g_again_at{};  // the last give after a level load
 bool g_third_seen = false;          // player 3 has been in the world since its last give
+HandClock::time_point g_fresh_give_at{};  // the last fresh give (a join), for its retry while he never came
+int g_fresh_retries = 0;                  // retries of that give so far
 
 // Player 3's object: the one user 3 plays; else the list's third object if neither player 1 nor 2 plays it.
 uint32_t PlayerThree(uint8_t* base) {
@@ -1375,6 +1377,24 @@ bool InFrontEnd(uint8_t* base) { return Word(base, kCurrentLevelHash) == kFrontE
 // it for player index 3 while that screen is up, and only then; the screen's reads of the pad and per-player tables
 // for player index 3 are already ours (827EB028, 827EB034, 827EB05C, 827EB084), so the game's own code ends it.
 extern "C" void sub_827E24E8(PPCContext& __restrict ctx, uint8_t* base);  // queue a portal event (see above)
+
+// No join of player 3 under way: no session screen (+52 0, +72 -1), no portal prompt, no event of user 3 waiting in
+// the session's list (head the session itself, node +4 next, +8 user: sub_827E2768 walks it so), no spawn of user 3
+// in the spawn manager's queue (kSpawnMgr +124, the same node layout: sub_827F3080). A join as the game does it (kit
+// run ssa_join_a, 2026-12-06, with a temporary log): the give, the prompt 0.03 s later, the screen (+52 1, then 2, then 0) 0.4 s
+// later, a queue node of user 3 for 0.1 s, player 3 in the world 0.5 s after the give.
+bool ThirdJoinIdle(uint8_t* base) {
+  if (Word(base, kSession + 52) != 0 || Word(base, kSession + 72) != 0xFFFFFFFFu) return false;
+  if (ssarecomp::PortalPromptActive()) return false;
+  auto has_third = [&](uint32_t head) {
+    uint32_t node = Word(base, head + 4);
+    for (int i = 0; i < 64 && node && node != head; ++i, node = Word(base, node + 4)) {
+      if (Word(base, node + 8) == kThirdUser) return true;
+    }
+    return false;
+  };
+  return !has_third(kSession) && !has_third(kSpawnMgr + 124);
+}
 void QueueThirdRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, uint32_t n) {
   if (Word(base, kSession + 52) != 4 || Word(base, kSession + 72) != kThirdUser) return;
   const uint64_t old_r1 = ctx.r1.u64;
@@ -1537,7 +1557,17 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // a second before the load), and the game's join flow went into the load: no player 3 in the hub, no retry (kit
     // runs ssa60_menujoin3/4, 2026-12-05; with the rule: menujoin5). The same holds for a chapter restart's second
     // with the old level.
-    if (!again && (g_given[n] || field != 32 || !settled)) continue;
+    // A first give the game's join flow never took (it went into a load: kit run ssa_join_b, 2026-12-06, with the
+    // join call left out once, player 3 never came and nothing retried) is given once more as a join, 15 s after the
+    // last try, at most three times, in a settled level with player 1 in it and no join of player 3 under way
+    // (ThirdJoinIdle). A slow join isn't doubled by it: the join call drops a waiting event of the same user,
+    // character and toy before it queues its own (sub_827E2768, while no session screen is up, which ThirdJoinIdle
+    // checks), and the spawn queue keeps one node per user (sub_827F3080).
+    const bool fresh_retry = g_given[n] && !g_third_seen && !third_now &&
+                             g_fresh_give_at != HandClock::time_point{} &&
+                             now - g_fresh_give_at > std::chrono::seconds(15) && g_fresh_retries < 3 && settled &&
+                             PlayerOfUser(base, 0) != 0 && ThirdJoinIdle(base);
+    if (!again && !fresh_retry && (g_given[n] || field != 32 || !settled)) continue;
     bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
     for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
     if (other) continue;
@@ -1576,6 +1606,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
       g_third_seen = false;  // counts from this give on
       g_third_gone_since = now;
       if (!again) g_again_at = HandClock::time_point{};
+      g_fresh_give_at = again ? HandClock::time_point{} : now;
+      g_fresh_retries = fresh_retry ? g_fresh_retries + 1 : 0;
       if (again) {
         g_again_at = now;
         if (PlayerOneMatrix(base, buf + 64)) {  // queued as the join flow does (no flag: a node in the queue)
@@ -1588,7 +1620,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
         }
       }
       REXLOG_INFO("Extra players: toy {} plays as player 3 (character {:08X}){}", toy, character,
-                  again ? ", again after a level load" : "");
+                  again         ? ", again after a level load"
+                  : fresh_retry ? fmt::format(", once more ({}): he never came into the world", g_fresh_retries)
+                                : std::string());
     }
     ctx.r1.u64 = old_r1;
   }
@@ -1655,6 +1689,8 @@ REX_HOOK_RAW(sub_827E0700) {
   g_third_present = false;
   g_hold_next = false;
   g_again_at = {};
+  g_fresh_give_at = {};
+  g_fresh_retries = 0;
   for (int& target : g_leash_target) target = -1;
   REXLOG_INFO("Extra players: a new session; player 3's state cleared");
 }
