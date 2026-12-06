@@ -803,6 +803,7 @@ HandClock::time_point g_again_at{};  // the last give after a level load
 bool g_third_seen = false;          // player 3 has been in the world since its last give
 HandClock::time_point g_fresh_give_at{};  // the last fresh give (a join), for its retry while he never came
 int g_fresh_retries = 0;                  // retries of that give so far
+HandClock::time_point g_join_idle_since{};  // since when no join of player 3 is under way (ThirdJoinIdle)
 
 // Player 3's object: the one user 3 plays; else the list's third object if neither player 1 nor 2 plays it.
 uint32_t PlayerThree(uint8_t* base) {
@@ -1378,13 +1379,15 @@ bool InFrontEnd(uint8_t* base) { return Word(base, kCurrentLevelHash) == kFrontE
 // for player index 3 are already ours (827EB028, 827EB034, 827EB05C, 827EB084), so the game's own code ends it.
 extern "C" void sub_827E24E8(PPCContext& __restrict ctx, uint8_t* base);  // queue a portal event (see above)
 
-// No join of player 3 under way: no session screen (+52 0, +72 -1), no portal prompt, no event of user 3 waiting in
-// the session's list (head the session itself, node +4 next, +8 user: sub_827E2768 walks it so), no spawn of user 3
-// in the spawn manager's queue (kSpawnMgr +124, the same node layout: sub_827F3080). A join as the game does it (kit
+// No join of player 3 under way: no session screen (+52 0), no portal prompt, no event of user 3 waiting in the
+// session's list (head the session itself, node +4 next, +8 user: sub_827E2768 walks it so), no spawn of user 3 in the
+// spawn manager's queue (kSpawnMgr +124, the same node layout: sub_827F3080). Not +72 (the screen's user, -1 for
+// none): sub_827E9780 puts +52 back to 0 on several paths but +72 back to -1 on one only (code review on 25459f7), so
+// it can stay set after a screen. A join as the game does it (kit
 // run ssa_join_a, 2026-12-06, with a temporary log): the give, the prompt 0.03 s later, the screen (+52 1, then 2, then 0) 0.4 s
 // later, a queue node of user 3 for 0.1 s, player 3 in the world 0.5 s after the give.
 bool ThirdJoinIdle(uint8_t* base) {
-  if (Word(base, kSession + 52) != 0 || Word(base, kSession + 72) != 0xFFFFFFFFu) return false;
+  if (Word(base, kSession + 52) != 0) return false;
   if (ssarecomp::PortalPromptActive()) return false;
   auto has_third = [&](uint32_t head) {
     uint32_t node = Word(base, head + 4);
@@ -1465,6 +1468,13 @@ REX_HOOK_RAW(sub_8264A2D0) {
     ++g_settled_frames;
   }
   const bool settled = level_now != 0 && g_settled_frames >= 120 && now - g_settled_since > std::chrono::seconds(2);
+  // A fresh give's retry (below) waits for 2 s in a row with no join of player 3 under way (code review on 25459f7: a
+  // frame between the game taking his event and showing its prompt would pass ThirdJoinIdle once); a load breaks it.
+  // Looked at only while such a give waits for him.
+  if (g_fresh_give_at == HandClock::time_point{} || g_third_seen || Word(base, kGameState) != 2 ||
+      !ThirdJoinIdle(base)) {
+    g_join_idle_since = now;
+  }
   // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
   // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player 1
   // is still there, and a give then was lost and came twice (kit run ssa_reload1: the state goes 1, 2 with the old
@@ -1480,7 +1490,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // spawn, 2026-12-04 port test: players 1 and 2 were gone after it).
   bool given = false;
   for (uint32_t k = 0; k < 4; ++k) given = given || g_given[k] != 0;
-  if (third_now && given) g_third_seen = true;
+  if (third_now && given) {
+    g_third_seen = true;
+    g_fresh_give_at = HandClock::time_point{};  // he came: no retry of that give (code review on 25459f7)
+    g_fresh_retries = 0;
+  }
   auto present = [&](uint32_t record) {
     const uint32_t holder = record ? Word(base, record) : 0;
     const uint32_t state = holder ? Word(base, holder) : 0;
@@ -1497,6 +1511,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
     g_player3 = false;
     g_third_resting = false;
     g_rest_reload = false;
+    g_fresh_give_at = HandClock::time_point{};
+    g_fresh_retries = 0;
     REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
   };
   // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
@@ -1560,13 +1576,17 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // A first give the game's join flow never took (it went into a load: kit run ssa_join_b, 2026-12-06, with the
     // join call left out once, player 3 never came and nothing retried) is given once more as a join, 15 s after the
     // last try, at most three times, in a settled level with player 1 in it and no join of player 3 under way
-    // (ThirdJoinIdle). A slow join isn't doubled by it: the join call drops a waiting event of the same user,
-    // character and toy before it queues its own (sub_827E2768, while no session screen is up, which ThirdJoinIdle
-    // checks), and the spawn queue keeps one node per user (sub_827F3080).
-    const bool fresh_retry = g_given[n] && !g_third_seen && !third_now &&
-                             g_fresh_give_at != HandClock::time_point{} &&
-                             now - g_fresh_give_at > std::chrono::seconds(15) && g_fresh_retries < 3 && settled &&
-                             PlayerOfUser(base, 0) != 0 && ThirdJoinIdle(base);
+    // (ThirdJoinIdle, for 2 s in a row). A slow join isn't doubled by it: a join waiting as an event, as its screen
+    // or as a queued spawn keeps the retry back; the join call also drops a waiting event of the same user, character
+    // and toy itself while +72 is -1 (sub_827E2768), and the spawn queue keeps one node per user (sub_827F3080).
+    const bool fresh_due = g_given[n] && !g_third_seen && !third_now && g_fresh_give_at != HandClock::time_point{} &&
+                           now - g_fresh_give_at > std::chrono::seconds(15);
+    if (fresh_due && g_fresh_retries >= 3) {  // said once, so a player's log shows it (code review on 25459f7)
+      REXLOG_WARN("Extra players: player 3 didn't come after three more tries; lift his figure and put it back");
+      g_fresh_give_at = HandClock::time_point{};
+    }
+    const bool fresh_retry = fresh_due && g_fresh_retries < 3 && settled && PlayerOfUser(base, 0) != 0 &&
+                             now - g_join_idle_since > std::chrono::seconds(2);
     if (!again && !fresh_retry && (g_given[n] || field != 32 || !settled)) continue;
     bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
     for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
