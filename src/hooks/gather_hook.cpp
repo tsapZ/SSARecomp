@@ -33,11 +33,14 @@
 #include <rex/ppc/context.h>
 
 #include "hooks/gather_hook.h"
+#include "game/portal_prompt_watch.h"
 #include "hooks/where_hook.h"
 #include "portal_rex/portal_menu_input.h"
 
 REXCVAR_DECLARE(bool, extra_players);  // extra_players_hook.cpp
 bool InArena(uint8_t* base);           // extra_players_hook.cpp: one of Battle Mode's nine arenas
+bool ThirdPlayerIn();                  // extra_players_hook.cpp: player 3 given and not left
+bool SessionScreenUp(uint8_t* base);   // extra_players_hook.cpp: a join or a needs-rest screen up
 
 REXCVAR_DEFINE_STRING(gather_buttons, "back+ls", "Portal",
                       "Controller buttons that bring every other player to the one who pressed them (with a third "
@@ -169,6 +172,17 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   const uint32_t pending = g_pending.exchange(0, std::memory_order_relaxed);
   if (!pending) return;
   const uint32_t user = pending - 1;
+  // Only with player 3 in the game, as the setting says (code review on the next41 branch: with two players it moved
+  // player 2 to player 1, and a player 3 who had just left was still in the player list for a few frames).
+  if (!ThirdPlayerIn()) {
+    REXLOG_INFO("Gather: player {} pressed it without a third player; nobody moved", PlayerNumber(user));
+    return;
+  }
+  if (PortalPromptActive() || SessionScreenUp(base)) {
+    REXLOG_INFO("Gather: player {} pressed it on the portal prompt or a join / rest screen; nobody moved",
+                PlayerNumber(user));
+    return;
+  }
   if (!InLevel(base) || base[kInCinematic] != 0 || InArena(base)) {
     REXLOG_INFO("Gather: player {} pressed it outside play (a load, a cutscene, a menu or an arena); nobody moved",
                 PlayerNumber(user));

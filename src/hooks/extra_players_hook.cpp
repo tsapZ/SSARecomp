@@ -1355,6 +1355,11 @@ bool InArena(uint8_t* base) {
   return false;
 }
 
+// For the gather button (gather_hook.cpp): player 3 given and not left, and a session screen up (a join or a
+// needs-rest screen: session +52 not 0, as ThirdJoinIdle reads it).
+bool ThirdPlayerIn() { return g_player3.load(); }
+bool SessionScreenUp(uint8_t* base) { return Word(base, kSession + 52) != 0; }
+
 // The main menu has no player 3 either: Battle Mode's figure screen is part of it. Its level hash is that of
 // "FrontEnd" (zlib.crc32 0x0D2A3A2A, the name where_hook.cpp gives it). SSA #60 (p1vanfs, 2026-12-05, 0.9.0-beta.2):
 // back from a story level to the main menu, the "again after a level load" give below came after the hash had changed
@@ -1606,6 +1611,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
     const uint32_t character = Word(base, buf);
     sub_82205D18(ctx, base);
     const uint32_t session = ctx.r3.u32;
+    if (!character && fresh_retry) {
+      // The record gave no character this time: still a try, or this would run every frame and never warn (code review
+      // on the next41 branch).
+      g_fresh_give_at = now;
+      ++g_fresh_retries;
+    }
     if (character) {
       g_player3 = true;
       // A fresh join: player 3's character slot empty, the game's own flow fills it when it spawns player 3. Its
