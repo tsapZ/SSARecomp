@@ -2,7 +2,7 @@
 // Back + left stick press by default) brings every other player to the one who pressed it, like the game's own co-op
 // teleport but to whoever pressed it. Only with a third player (extra_players): the game's two players stay together
 // through its camera, player 3 can be left far behind. Only in a level or the hub, not in a cutscene (the game puts
-// the players back there anyway).
+// the players back there anyway), not in Battle Mode's arenas (no third player there; it would pull the opponent).
 //
 // The move goes through the game's own Lua, the way its level scripts move objects. player_obj(n) is the player whose
 // controller has control index n (sub_82938C18 -> sub_82718790 -> sub_828210D8 walks the player list at 82AB9C94 for
@@ -37,6 +37,7 @@
 #include "portal_rex/portal_menu_input.h"
 
 REXCVAR_DECLARE(bool, extra_players);  // extra_players_hook.cpp
+bool InArena(uint8_t* base);           // extra_players_hook.cpp: one of Battle Mode's nine arenas
 
 REXCVAR_DEFINE_STRING(gather_buttons, "back+ls", "Portal",
                       "Controller buttons that bring every other player to the one who pressed them (with a third "
@@ -76,6 +77,15 @@ uint32_t MainState() {
 #endif
 }
 
+// The state still a Lua thread whose main thread is itself (GCObject: tt at +4, LUA_TTHREAD 8; G(L) at +16, its main
+// thread at G+112): a state the game closed since it loaded a chunk would fail this unless its memory was reused for
+// another state (code review 2026-12-06: the state is only learned from lua_load).
+bool LiveMainState(uint8_t* base, uint32_t L) {
+  if (L < 0x40000000 || L >= 0xA0000000 || base[L + 4] != 8) return false;
+  const uint32_t global = Load32(base, L + 16);
+  return global >= 0x40000000 && global < 0xA0000000 && Load32(base, global + 112) == L;
+}
+
 // A string or number result as text, for the log; anything else by its type number.
 std::string SlotText(uint8_t* base, uint32_t slot) {
   const uint32_t type = Load32(base, slot + 8);
@@ -97,6 +107,7 @@ std::string SlotText(uint8_t* base, uint32_t slot) {
 std::string RunChunk(PPCContext& ctx, uint8_t* base, const std::string& code) {
   const uint32_t L = MainState();
   if (!L) return "no Lua state yet";
+  if (!LiveMainState(base, L)) return fmt::format("the Lua state {:08X} isn't one any more", L);
   if (code.size() > kMaxCode) return "chunk too long";
   PPCContext saved = ctx;
   const uint32_t sp = (ctx.r1.u32 - 0x4000 - 0x800) & ~0xFu;
@@ -130,7 +141,10 @@ std::string RunChunk(PPCContext& ctx, uint8_t* base, const std::string& code) {
   const uint32_t top = Load32(base, L + 8);
   std::string result = (status ? fmt::format("error {}: ", status) : std::string()) + SlotText(base, top - kSlot);
   Store32(base, L + 8, top - kSlot);
+  // The registers back, and the game's floating-point mode on the host too: ctx = saved alone would only put back the
+  // cached copy of it (code review 2026-12-06; the SDK's RestoreNonVolatiles does the same).
   ctx = saved;
+  ctx.fpscr.restoreGuestBits(saved.fpscr.csr);
   return result;
 }
 
@@ -155,8 +169,9 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   const uint32_t pending = g_pending.exchange(0, std::memory_order_relaxed);
   if (!pending) return;
   const uint32_t user = pending - 1;
-  if (!InLevel(base) || base[kInCinematic] != 0) {
-    REXLOG_INFO("Gather: player {} pressed it outside play (a cutscene or a menu); nobody moved", PlayerNumber(user));
+  if (!InLevel(base) || base[kInCinematic] != 0 || InArena(base)) {
+    REXLOG_INFO("Gather: player {} pressed it outside play (a load, a cutscene, a menu or an arena); nobody moved",
+                PlayerNumber(user));
     return;
   }
   const std::string code = fmt::format(

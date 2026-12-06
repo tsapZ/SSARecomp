@@ -216,9 +216,10 @@ REX_HOOK_RAW(sub_8280A008) {
     skylanders::dev::ReportPlace(level, x != 0 || y != 0 || z != 0, x, y, z);
     // The Extras page's cheats, at the same safe point of the frame (extras.cpp).
     ssarecomp::ApplyExtras(base);
-    // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp).
-    ssarecomp::GatherFrame(ctx, base);
   }
+  // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp). Every frame, so a press outside play
+  // (a level loading) is dropped there instead of running in the next level's first frame (code review 2026-12-06).
+  ssarecomp::GatherFrame(ctx, base);
 #if defined(SKYLANDERS_DEVKIT)
   // The developer kit (a private test build only) does its per-frame work here as well.
   DevKitFrame(ctx, base);
