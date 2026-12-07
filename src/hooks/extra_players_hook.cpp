@@ -768,11 +768,14 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   const uint32_t saver = g_third_saver.load(std::memory_order_relaxed);
   uint32_t rec = 0;
   for (uint32_t k = 0; k < 4 && !rec; ++k) rec = g_given[k];
-  if (HeapPointer(saver) && rec >= mgr + 4 && (rec - mgr - 4) % 88 == 0) {
+  if (rec >= mgr + 4 && (rec - mgr - 4) % 88 == 0) {
     const uint8_t* serial = base + mgr + 356 + 32 * ((rec - mgr - 4) / 88);
     const uint32_t mine = uint32_t(serial[0]) | (uint32_t(serial[1]) << 8) | (uint32_t(serial[2]) << 16) |
                           (uint32_t(serial[3]) << 24);
-    if (Word(base, saver + 132) == mine) {
+    // The panel's nickname from his own figure (the figure's first four bytes, the same order), not the first of
+    // its kind on the portal: with player 2 on the same Skylander that was player 2's (CoL #183, 2026-12-07).
+    hud.serial = mine;
+    if (HeapPointer(saver) && Word(base, saver + 132) == mine) {
       const int32_t gold = StatValue(base, Word(base, saver + 60));
       const int32_t xp = StatValue(base, Word(base, saver + 52));
       if (gold >= 0) hud.gold = gold;
