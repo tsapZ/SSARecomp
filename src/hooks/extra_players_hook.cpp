@@ -1653,7 +1653,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
           sub_827F3080(ctx, base);
         }
       }
-      REXLOG_INFO("Extra players: toy {} plays as player 3 (character {:08X}){}", toy, character,
+      const uint8_t* sn = base + mgr + 356 + 32 * n;  // his toy's serial, as UpdateThirdHud passes it to the panel
+      REXLOG_INFO("Extra players: toy {} (serial {:08X}) plays as player 3 (character {:08X}){}", toy,
+                  uint32_t(sn[0]) | uint32_t(sn[1]) << 8 | uint32_t(sn[2]) << 16 | uint32_t(sn[3]) << 24, character,
                   again         ? ", again after a level load"
                   : fresh_retry ? fmt::format(", once more ({}): he never came into the world", g_fresh_retries)
                                 : std::string());
