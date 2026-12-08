@@ -177,7 +177,7 @@ std::vector<std::string> AllGems() {
 
 // The Soul Gems a slot holds, with no side effects (Core of Light's cache, CoL #214): per level its count of the
 // Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B", the save doesn't say which.
-std::vector<std::string> GemsInSave(std::span<const uint8_t> slot) {
+std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&, std::span<const uint8_t> slot) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
   for (const GemLevel& l : kGemLevels) {
