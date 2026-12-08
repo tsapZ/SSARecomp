@@ -39,11 +39,14 @@
 #include <optional>
 #include <thread>
 
+#include <rex/cvar.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/xmemory.h>
 
 #include "portal_rex/portal_menu.h"
+
+REXCVAR_DECLARE(bool, extra_players);
 
 namespace ssarecomp {
 namespace {
@@ -154,6 +157,10 @@ void Watch(rex::memory::Memory* memory) {
       if (now - *error_since >= kErrorDelay && (!check_shown || now - *check_shown >= kErrorRepeat)) {
         REXLOG_INFO("Portal prompt: the game shows \"too many {} on the portal\"",
                     *error == kCheckReasonTooManySkylanders ? "Skylanders" : "toys");
+        // The players the game can have: with the third player (extra_players_hook.cpp) three Skylanders
+        // aren't too many, and the check stays off the game's screen as with two (skylanders-portal
+        // ShowPortalCheck: that screen is also the one a player joins from).
+        skylanders::SetPortalCheckPlayers(REXCVAR_GET(extra_players) ? 3 : 2);
         skylanders::ShowPortalCheck(*error);
         check_shown = now;
       }
