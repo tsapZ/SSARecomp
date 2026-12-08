@@ -741,7 +741,7 @@ bool ThirdRing(uint8_t* base, uint32_t third, skylanders::ExtraPlayerHud& hud) {
          project(x, y + kRingRadius, h, hud.ring_b);
 }
 
-bool GameHudForThird();  // 21.: the game's own HUD shows player 3's panel, the lib draws only his ring badge
+bool GameHudForThird();  // 22.: the game's own HUD shows player 3's panel, the lib draws only his ring (badge)
 
 void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
@@ -1952,7 +1952,7 @@ REX_HOOK_RAW(sub_827EF120) {
   sub_82205E20(ctx, base);
 }
 
-// ---- 21. Player 3's panel from the game's own HUD ---------------------------------------------------------------
+// ---- 22. Player 3's panel from the game's own HUD ---------------------------------------------------------------
 // The owner's wish (2026-12-08: "obv from the game, would look much more natural"): player 3's panel is one of the
 // game's own HUD, above player 1's, in place of the lib's drawn one (which keeps only his ring badge). Found 2026-12-08
 // (research/p3-hud-from-game.md):
@@ -1969,14 +1969,19 @@ REX_HOOK_RAW(sub_827EF120) {
 //   0)) and 186 items (sub_8267A4C0, same arguments): each 0 there becomes 8. Then the loader with id 8 reads the HUD's
 //   file as id 8. The binds ran before the load and found nothing, so they are noted and resolved after it
 //   (sub_82678188 finds a page, sub_82678120 an item: 201 of 229, the HUD's own misses the same ones). Built once, at
-//   the first HUD update that finds record 0.
+//   the first HUD update with player 3 in the world and the game running (kGameState 2: no level load, whose loading
+//   thread walks the same UI lists), on the main thread like the game's own menus.
 // - Each frame after the HUD's own update (sub_826D4788, from 0x826B8ADC) the second's runs while player 3 is in the
 //   world, with users 3/4 read for 0/1 (RemapScope, 14.) and the name's player index +3 (sub_827F24D8: player 3's name
-//   is index 3, index 2 the companion's scratch; +2 copied a name without an end). Record 8 takes record 0's flags
-//   +4..+11 every frame (the HUD's: hidden in talks and cutscenes).
+//   is index 3, index 2 the companion's scratch; +2 copied a name without an end). Record 8 takes record 0's byte flags
+//   +4..+8 every frame (the record constructor sub_82682E10 sets them 0, 0, 0, 0, 1; +5 is "drawn", and with them
+//   record 8 hides in talks and cutscenes as the HUD does; +12 on is the record's own list heads).
 // - Record 8 draws only player 3's page (HUDpage_P1, its panel 0; player 4's would be HUDpage_P2) and only while he is
-//   there (or rests, 18.), moved up by kSecondHudRise with its page matrix during that draw; items below the screen stay
-//   out (the join prompt the game parks there would slide into view).
+//   there or rests (18.: removed after his death animation, so the panel stays on its last frame, the bar at 0), moved
+//   up by kSecondHudRise with its page matrix during that draw; items below the screen stay out (the join prompt the
+//   game parks there would slide into view).
+// - Record 8 stayed the same through kit runs over many level changes (2026-12-08, one build each run); should it ever
+//   change, the second HUD is dropped and the lib's panel comes back rather than writing into a freed record.
 // If the second HUD can't be made, the lib's panel stays.
 namespace {
 constexpr uint32_t kUiSystem = 0x82C590B0u;
@@ -1985,9 +1990,11 @@ constexpr uint32_t kSecondRecord = 8;
 constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
 constexpr float kSecondHudRise = 120.0f;    // layout units (the screen is 480 high, y up): player 1's panel height
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
+constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
 uint32_t g_hud2 = 0;                        // the second UIHUDMenu, 0 until made
+uint32_t g_hud2_record = 0;                 // its record (UI record 8) as loaded
 bool g_hud2_failed = false;
-bool g_hud2_building = false;               // its constructor and load run (main thread)
+thread_local bool g_hud2_building = false;  // its constructor and load run on this thread
 thread_local bool g_hud2_names = false;     // its update runs: sub_827F24D8's player index +3
 thread_local bool g_hud2_drawing = false;   // record 8 is drawn on this thread
 struct Hud2Bind {
@@ -2082,10 +2089,11 @@ bool BuildSecondHud(PPCContext& ctx, uint8_t* base) {
     rex::memory::store_and_swap<uint32_t>(base + b.slot, ctx.r3.u32);
     if (ctx.r3.u32) ++found;
   }
-  std::memcpy(base + record + 4, base + record0 + 4, 8);
+  std::memcpy(base + record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
   REXLOG_INFO("Extra players: player 3's panel from the game's HUD (record {}, {} of {} parts found)", kSecondRecord,
               found, g_hud2_binds.size());
   g_hud2_binds.clear();
+  g_hud2_record = record;
   g_hud2 = hud2;
   return true;
 }
@@ -2097,13 +2105,19 @@ REX_HOOK_RAW(sub_826D4788) {
   const double dt = ctx.f1.f64;
   __imp__sub_826D4788(ctx, base);
   if (hud != kHudMenu || g_hud2_failed || !On()) return;
+  if (!g_hud2 && (!g_third_present || Word(base, kGameState) != 2)) return;  // built once he is there, in play
   const uint64_t r3 = ctx.r3.u64;
   const double f1 = ctx.f1.f64;
-  if (g_hud2 || BuildSecondHud(ctx, base)) {
-    const uint32_t record0 = UiRecord(base, 0), record = UiRecord(base, kSecondRecord);
-    if (HeapPointer(record0) && HeapPointer(record)) std::memcpy(base + record + 4, base + record0 + 4, 8);
+  if (g_hud2 && UiRecord(base, kSecondRecord) != g_hud2_record) {
+    REXLOG_WARN("Extra players: the HUD's second scene went away; player 3 gets the drawn panel again");
+    g_hud2 = 0;
+    g_hud2_failed = true;
+  } else if (g_hud2 || BuildSecondHud(ctx, base)) {
+    const uint32_t record0 = UiRecord(base, 0);
+    if (HeapPointer(record0))
+      std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
     if (g_third_present) {
-      RemapScope remap(3, 4);
+      RemapScope remap(kThirdUser, kThirdUser + 1);
       g_hud2_names = true;
       ctx.r3.u64 = g_hud2;
       ctx.f1.f64 = dt;
@@ -2122,6 +2136,12 @@ REX_HOOK_RAW(sub_826807F0) {
     return;
   }
   if (!g_third_present && !g_third_resting) return;  // no player 3: no panel (it would show his last state)
+  // The pause menu, a cutscene, the cannon view and the portal prompt hide players 1 and 2's panels by the HUD's own
+  // bytes (kHudShown, kHudPlayersHidden) and the game's cutscene byte, which the second HUD doesn't get: his panel goes
+  // with them (as the lib's did, 2026-12-05).
+  if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
+      ssarecomp::PortalPromptActive())
+    return;
   g_hud2_drawing = true;
   __imp__sub_826807F0(ctx, base);
   g_hud2_drawing = false;
