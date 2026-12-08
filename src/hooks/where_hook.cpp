@@ -162,6 +162,42 @@ std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<con
   return out;
 }
 
+// The game's Soul Gem Skylanders in its level order, for Core of Light's overview (CoL #214).
+std::vector<std::string> AllGems() {
+  std::vector<std::string> out;
+  for (const GemLevel& l : kGemLevels) {
+    for (const int toy : l.toys) {
+      if (toy < 0) continue;
+      std::string name = skylanders::SkylanderWithId(static_cast<uint16_t>(toy));
+      if (!name.empty()) out.push_back(std::move(name));
+    }
+  }
+  return out;
+}
+
+// The Soul Gems a slot holds, with no side effects (Core of Light's cache, CoL #214): per level its count of the
+// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B", the save doesn't say which.
+std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&, std::span<const uint8_t> slot) {
+  using namespace skylanders::portal;
+  std::vector<std::string> out;
+  for (const GemLevel& l : kGemLevels) {
+    const uint32_t count = GroupItem(slot, NameCrc32(l.level), kSsaSoulGemItem);
+    if (count == 0) continue;
+    const std::string a = l.toys[0] >= 0 ? skylanders::SkylanderWithId(static_cast<uint16_t>(l.toys[0])) : "";
+    const std::string b = l.toys[1] >= 0 ? skylanders::SkylanderWithId(static_cast<uint16_t>(l.toys[1])) : "";
+    if (a.empty()) continue;
+    if (b.empty()) {
+      out.push_back(a);
+    } else if (count >= 2) {
+      out.push_back(a);
+      out.push_back(b);
+    } else {
+      out.push_back(a + "|" + b);
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 namespace ssarecomp {
@@ -189,6 +225,8 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   }
   std::sort(g_story_levels.begin(), g_story_levels.end());
   skylanders::run::SetStoryLevels(g_story_levels);
+  // Core of Light's Soul Gem overview reads this file beside the SDK's achievements\ (CoL #214).
+  skylanders::CacheSoulGems(user_data_root / "soul_gems" / "415608AB.txt", AllGems(), &GemsInSave);
   skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds);
 }
 
