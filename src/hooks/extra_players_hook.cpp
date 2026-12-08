@@ -741,6 +741,8 @@ bool ThirdRing(uint8_t* base, uint32_t third, skylanders::ExtraPlayerHud& hud) {
          project(x, y + kRingRadius, h, hud.ring_b);
 }
 
+bool GameHudForThird();  // 21.: the game's own HUD shows player 3's panel, the lib draws only his ring badge
+
 void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
   // (code review 2026-12-05, the hot-path rule).
@@ -792,6 +794,7 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   hud.ring = ThirdRing(base, third, hud);
   hud.ring_badge_only = SceneRingLately();
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
+  hud.panel = !GameHudForThird();
   last = hud;
   skylanders::SetExtraPlayerHud(3, hud);
 }
@@ -1947,4 +1950,214 @@ REX_HOOK_RAW(sub_827EF120) {
   ctx.r5.u64 = 0;
   ctx.r6.u64 = 1;
   sub_82205E20(ctx, base);
+}
+
+// ---- 21. Player 3's panel from the game's own HUD ---------------------------------------------------------------
+// The owner's wish (2026-12-08: "obv from the game, would look much more natural"): player 3's panel is one of the
+// game's own HUD, above player 1's, in place of the lib's drawn one (which keeps only his ring badge). Found 2026-12-08
+// (research/p3-hud-from-game.md):
+// - The UI system (0x82C590B0, from sub_8220CB68) keeps nine scene records at +368 + 4 * id. The HUD (UIHUDMenu at
+//   0x82C577B4, vtable 0x820B851C) is menu 0 with record 0. The UI pass sub_826828C0 (main thread) calls
+//   sub_826807F0(record) for each record with +5 set; it calls sub_82680460(page) for each page with +37 set, which
+//   draws the page's items with sub_82255C78(item, page): item +768 (its matrix, rows) times the page's matrix at +48
+//   when page +43 is set. The render thread reads the items later, so one item can't show two players in one frame
+//   (refilling the HUD for player 3 between two draws crashed the render thread at once).
+// - So a second HUD with items of its own. The scene loader sub_82684878(ui, id, flag) makes the record of each UI file
+//   whose id (sub_828793E0, the call returning to 0x8268495C) is that id; the HUD's file has id 0. Record 8 is free
+//   (the frame and the draw walk all nine). A second UIHUDMenu is built in a block of ours: its constructor
+//   sub_826898F8 calls the base sub_82688FA8(this, menu id 0) and binds 43 pages (sub_8267A538(ui, slot, hash, record
+//   0)) and 186 items (sub_8267A4C0, same arguments): each 0 there becomes 8. Then the loader with id 8 reads the HUD's
+//   file as id 8. The binds ran before the load and found nothing, so they are noted and resolved after it
+//   (sub_82678188 finds a page, sub_82678120 an item: 201 of 229, the HUD's own misses the same ones). Built once, at
+//   the first HUD update that finds record 0.
+// - Each frame after the HUD's own update (sub_826D4788, from 0x826B8ADC) the second's runs while player 3 is in the
+//   world, with users 3/4 read for 0/1 (RemapScope, 14.) and the name's player index +3 (sub_827F24D8: player 3's name
+//   is index 3, index 2 the companion's scratch; +2 copied a name without an end). Record 8 takes record 0's flags
+//   +4..+11 every frame (the HUD's: hidden in talks and cutscenes).
+// - Record 8 draws only player 3's page (HUDpage_P1, its panel 0; player 4's would be HUDpage_P2) and only while he is
+//   there (or rests, 18.), moved up by kSecondHudRise with its page matrix during that draw; items below the screen stay
+//   out (the join prompt the game parks there would slide into view).
+// If the second HUD can't be made, the lib's panel stays.
+namespace {
+constexpr uint32_t kUiSystem = 0x82C590B0u;
+constexpr uint32_t kHudMenu = 0x82C577B4u;
+constexpr uint32_t kSecondRecord = 8;
+constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
+constexpr float kSecondHudRise = 120.0f;    // layout units (the screen is 480 high, y up): player 1's panel height
+constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
+uint32_t g_hud2 = 0;                        // the second UIHUDMenu, 0 until made
+bool g_hud2_failed = false;
+bool g_hud2_building = false;               // its constructor and load run (main thread)
+thread_local bool g_hud2_names = false;     // its update runs: sub_827F24D8's player index +3
+thread_local bool g_hud2_drawing = false;   // record 8 is drawn on this thread
+struct Hud2Bind {
+  uint32_t slot, hash;
+  bool item;
+};
+std::vector<Hud2Bind> g_hud2_binds;
+
+uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
+bool GameHudForThird() { return g_hud2 != 0; }
+}  // namespace
+
+extern "C" void sub_826898F8(PPCContext& __restrict ctx, uint8_t* base);  // UIHUDMenu's constructor (this)
+extern "C" void sub_82684878(PPCContext& __restrict ctx, uint8_t* base);  // the scene loader (ui, id, flag)
+extern "C" void sub_82678188(PPCContext& __restrict ctx, uint8_t* base);  // a record's page by name hash (record, hash)
+extern "C" void sub_82678120(PPCContext& __restrict ctx, uint8_t* base);  // a record's item by name hash (record, hash)
+extern "C" void sub_826D4788(PPCContext& __restrict ctx, uint8_t* base);  // UIHUDMenu's update (this, f1 = dt)
+
+extern "C" void __imp__sub_82688FA8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82688FA8) {
+  if (g_hud2_building && ctx.r4.u32 == 0) ctx.r4.u64 = kSecondRecord;
+  __imp__sub_82688FA8(ctx, base);
+}
+extern "C" void __imp__sub_8267A538(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8267A538) {
+  if (g_hud2_building && ctx.r6.u32 == 0) {
+    ctx.r6.u64 = kSecondRecord;
+    g_hud2_binds.push_back({ctx.r4.u32, ctx.r5.u32, false});
+  }
+  __imp__sub_8267A538(ctx, base);
+}
+extern "C" void __imp__sub_8267A4C0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8267A4C0) {
+  if (g_hud2_building && ctx.r6.u32 == 0) {
+    ctx.r6.u64 = kSecondRecord;
+    g_hud2_binds.push_back({ctx.r4.u32, ctx.r5.u32, true});
+  }
+  __imp__sub_8267A4C0(ctx, base);
+}
+extern "C" void __imp__sub_828793E0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_828793E0) {
+  const uint64_t lr = ctx.lr;
+  __imp__sub_828793E0(ctx, base);
+  if (g_hud2_building && lr == 0x8268495Cu && ctx.r3.u32 == 0) ctx.r3.u64 = kSecondRecord;
+}
+extern "C" void __imp__sub_827F24D8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827F24D8) {
+  if (g_hud2_names && ctx.r4.u32 < 2) ctx.r4.u64 = ctx.r4.u32 + 3;
+  __imp__sub_827F24D8(ctx, base);
+}
+
+namespace {
+// The second HUD, once: built, its record loaded, its binds resolved. False if any of it failed (logged once).
+bool BuildSecondHud(PPCContext& ctx, uint8_t* base) {
+  const uint32_t record0 = UiRecord(base, 0);
+  if (!HeapPointer(record0)) return false;  // not yet: tried again at the next update
+  if (UiRecord(base, kSecondRecord) != 0) {
+    REXLOG_WARN("Extra players: UI record {} is taken; player 3 keeps the drawn panel", kSecondRecord);
+    g_hud2_failed = true;
+    return false;
+  }
+  static uint32_t block = 0;
+  const uint32_t hud2 = LazyBlock(block, 4096);
+  if (!hud2) {
+    g_hud2_failed = true;
+    return false;
+  }
+  g_hud2_binds.clear();
+  g_hud2_building = true;
+  ctx.r3.u64 = hud2;
+  sub_826898F8(ctx, base);
+  ctx.r3.u64 = kUiSystem;
+  ctx.r4.u64 = kSecondRecord;
+  ctx.r5.u64 = 0;
+  sub_82684878(ctx, base);
+  g_hud2_building = false;
+  const uint32_t record = UiRecord(base, kSecondRecord);
+  if (!HeapPointer(record)) {
+    REXLOG_WARN("Extra players: the HUD's second scene didn't load; player 3 keeps the drawn panel");
+    g_hud2_failed = true;
+    return false;
+  }
+  rex::memory::store_and_swap<uint32_t>(base + hud2 + 44, record);  // its scene, as the base constructor would have
+  int found = 0;
+  for (const Hud2Bind& b : g_hud2_binds) {
+    ctx.r3.u64 = record;
+    ctx.r4.u64 = b.hash;
+    if (b.item)
+      sub_82678120(ctx, base);
+    else
+      sub_82678188(ctx, base);
+    rex::memory::store_and_swap<uint32_t>(base + b.slot, ctx.r3.u32);
+    if (ctx.r3.u32) ++found;
+  }
+  std::memcpy(base + record + 4, base + record0 + 4, 8);
+  REXLOG_INFO("Extra players: player 3's panel from the game's HUD (record {}, {} of {} parts found)", kSecondRecord,
+              found, g_hud2_binds.size());
+  g_hud2_binds.clear();
+  g_hud2 = hud2;
+  return true;
+}
+}  // namespace
+
+extern "C" void __imp__sub_826D4788(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826D4788) {
+  const uint32_t hud = ctx.r3.u32;
+  const double dt = ctx.f1.f64;
+  __imp__sub_826D4788(ctx, base);
+  if (hud != kHudMenu || g_hud2_failed || !On()) return;
+  const uint64_t r3 = ctx.r3.u64;
+  const double f1 = ctx.f1.f64;
+  if (g_hud2 || BuildSecondHud(ctx, base)) {
+    const uint32_t record0 = UiRecord(base, 0), record = UiRecord(base, kSecondRecord);
+    if (HeapPointer(record0) && HeapPointer(record)) std::memcpy(base + record + 4, base + record0 + 4, 8);
+    if (g_third_present) {
+      RemapScope remap(3, 4);
+      g_hud2_names = true;
+      ctx.r3.u64 = g_hud2;
+      ctx.f1.f64 = dt;
+      sub_826D4788(ctx, base);
+      g_hud2_names = false;
+    }
+  }
+  ctx.r3.u64 = r3;
+  ctx.f1.f64 = f1;
+}
+
+extern "C" void __imp__sub_826807F0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826807F0) {
+  if (!g_hud2 || ctx.r3.u32 != UiRecord(base, kSecondRecord)) {
+    __imp__sub_826807F0(ctx, base);
+    return;
+  }
+  if (!g_third_present && !g_third_resting) return;  // no player 3: no panel (it would show his last state)
+  g_hud2_drawing = true;
+  __imp__sub_826807F0(ctx, base);
+  g_hud2_drawing = false;
+}
+
+// A page of record 8: player 3's only, its matrix moved up for this draw and put back after.
+extern "C" void __imp__sub_82680460(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82680460) {
+  if (!g_hud2_drawing) {
+    __imp__sub_82680460(ctx, base);
+    return;
+  }
+  const uint32_t page = ctx.r3.u32;
+  if (!HeapPointer(page) || Word(base, page + 0x20) != kPageP1) return;
+  uint8_t saved[65];
+  saved[0] = base[page + 43];
+  std::memcpy(saved + 1, base + page + 48, 64);
+  auto get = [&](uint32_t off) { return rex::memory::load_and_swap<float>(base + page + off); };
+  auto set = [&](uint32_t off, float v) { rex::memory::store_and_swap<float>(base + page + off, v); };
+  if (base[page + 43] == 0) {
+    for (uint32_t i = 0; i < 16; ++i) set(48 + 4 * i, i % 5 == 0 ? 1.0f : 0.0f);
+    base[page + 43] = 1;
+  }
+  for (uint32_t row = 0; row < 4; ++row) {  // times a move up (row vectors: each row's y gains its w times the rise)
+    const uint32_t r = 48 + 16 * row;
+    set(r + 4, get(r + 4) + get(r + 12) * kSecondHudRise);
+  }
+  __imp__sub_82680460(ctx, base);
+  base[page + 43] = saved[0];
+  std::memcpy(base + page + 48, saved + 1, 64);
+}
+
+extern "C" void __imp__sub_82255C78(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82255C78) {
+  if (g_hud2_drawing && HeapPointer(ctx.r3.u32) &&
+      rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 820) < kScreenBottom)
+    return;
+  __imp__sub_82255C78(ctx, base);
 }
