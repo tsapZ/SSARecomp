@@ -912,3 +912,7 @@ above and docs/roadmap.md.
 ## 2026-12-07: shared libraries
 
 - no game input while the name box is open; less CPU at a frame cap on Windows; the FPS and GPU wait lines for the whole run
+
+## 2026-12-08: shared libraries
+
+- player 3's own nickname; no portal check over the game's join screen
