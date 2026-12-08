@@ -53,6 +53,8 @@
 
 #include "game/portal_prompt_watch.h"
 #include "portal_rex/extra_player_hud.h"
+#include "portal_rex/portal_menu.h"
+#include "portal_rex/portal_menu_input.h"
 
 REXCVAR_DECLARE(bool, ultrawide_fov);
 REXCVAR_DECLARE(bool, ultrawide_hud);
@@ -807,6 +809,14 @@ bool g_third_seen = false;          // player 3 has been in the world since its 
 HandClock::time_point g_fresh_give_at{};  // the last fresh give (a join), for its retry while he never came
 int g_fresh_retries = 0;                  // retries of that give so far
 HandClock::time_point g_join_idle_since{};  // since when no join of player 3 is under way (ThirdJoinIdle)
+// 21. (the hand-over, below): player 3 joins with A on his controller, as player 2 does on the game's screen, and
+// leaves with B while no figure of his is on the portal, as player 2 leaves on the game's "place a Skylander" screen
+// (Toadbros2000, Core of Light #183). The game reads user 3's controller only while player 3 is in (7.), so his
+// presses come from the portal menu's input layer (TakeUserPresses), which sees every controller.
+bool g_third_joined = false;             // he pressed A: a figure of his comes in without it until he leaves with B
+uint32_t g_join_wait_rec = 0;            // the toy record whose figure waits for his A (0: none)
+HandClock::time_point g_join_hint_at{};  // the last "press A to join" hint
+uint16_t g_third_presses = 0;            // his controller's new presses this frame (taken once a frame)
 
 // Player 3's object: the one user 3 plays; else the list's third object if neither player 1 nor 2 plays it.
 uint32_t PlayerThree(uint8_t* base) {
@@ -1459,6 +1469,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
   if (!On()) return;
   const uint64_t saved_r3 = ctx.r3.u64;
   const HandClock::time_point now = HandClock::now();
+  // 21.: taken every frame, so a press from long before a join is due doesn't count then.
+  g_third_presses = skylanders::menu_input::TakeUserPresses(kThirdUser);
   const uint32_t third = PlayerThree(base);  // once a frame (code review 2026-12-05: it walks the player list)
   const bool third_now = third != 0;
   if (!third_now && g_third_present) g_third_gone_since = now;
@@ -1522,6 +1534,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
     g_fresh_give_at = HandClock::time_point{};
     g_fresh_retries = 0;
     REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
+    // 21.: still joined: his next figure comes in without A, or B leaves.
+    if (g_third_joined) {
+      skylanders::PostPortalToast("Player 3: put a Skylander on the portal, or press B to leave.",
+                                  "Spieler 3: Setze einen Skylander auf das Portal oder dr\xC3\xBC"
+                                  "cke B zum Verlassen.");
+    }
   };
   // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
   // first: that went unseen, code review 2026-12-04); at a level load player 3 isn't in the list yet, so the records
@@ -1534,6 +1552,15 @@ REX_HOOK_RAW(sub_8264A2D0) {
       if (g_given[n] && !present(mgr + 4 + 88 * n)) leave(n);
     }
   }
+  // 21.: joined with no figure of his given (it left, or he was never given in this level) and not in the world: B on
+  // his controller leaves; his next figure waits for A again.
+  bool given_now = false;
+  for (uint32_t k = 0; k < 4; ++k) given_now = given_now || g_given[k] != 0;
+  if (g_third_joined && !given_now && !g_player3 && (g_third_presses & rex::input::X_INPUT_GAMEPAD_B) != 0) {
+    g_third_joined = false;
+    skylanders::PostPortalToast("Player 3 left the game.", "Spieler 3 hat das Spiel verlassen.");
+    REXLOG_INFO("Extra players: player 3 pressed B with no figure of his on the portal; he left the game");
+  }
   const uint32_t slot0 = Word(base, mgr + 5032), slot1 = Word(base, mgr + 5036);
   // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
   // looked at before the game fills them.
@@ -1545,10 +1572,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // flags stayed set in the menu after his figure left).
   if (InArena(base) || Word(base, kGameState) != 2) return;
   const bool menu = InFrontEnd(base);
+  bool join_looked = false;  // 21.: one figure at a time waits for his A (the first one), so the wait stays on it
   for (uint32_t n = 0; n < 4; ++n) {
     const uint32_t rec = mgr + 4 + 88 * n;
     if (!present(rec)) {
       if (g_given[n]) leave(n);
+      if (g_join_wait_rec == rec) g_join_wait_rec = 0;
       continue;
     }
     if (menu) continue;
@@ -1602,6 +1631,30 @@ REX_HOOK_RAW(sub_8264A2D0) {
     const uint32_t variant = (uint32_t(base[mgr + 375 + 32 * n]) << 8) | base[mgr + 374 + 32 * n];
     const uint32_t toy = (uint32_t(base[mgr + 373 + 32 * n]) << 8) | base[mgr + 372 + 32 * n];
     if (variant != 0) continue;
+    // 21.: a first give waits for his A, as player 2's join waits on the game's "too many Skylanders" screen (which the
+    // game shows meanwhile: for it his figure is one too many). Not after a level load or as a retry: he joined then
+    // already; and not once he joined, until he leaves with B (above).
+    if (!again && !fresh_retry && !g_third_joined) {
+      if (join_looked) continue;
+      join_looked = true;
+      const bool pressed = g_join_wait_rec == rec && (g_third_presses & rex::input::X_INPUT_GAMEPAD_A) != 0;
+      if (g_join_wait_rec != rec) {
+        g_join_wait_rec = rec;
+        g_join_hint_at = HandClock::time_point{};
+        REXLOG_INFO("Extra players: a third Skylander is on the portal; it waits for player 3's A");
+      }
+      if (!pressed) {
+        if (now - g_join_hint_at > std::chrono::seconds(6)) {
+          skylanders::PostPortalToast("Player 3: press A to join.", "Spieler 3: Dr\xC3\xBC"
+                                                                    "cke A zum Mitspielen.");
+          g_join_hint_at = now;
+        }
+        continue;
+      }
+      g_third_joined = true;
+      g_join_wait_rec = 0;
+      REXLOG_INFO("Extra players: player 3 pressed A to join");
+    }
     // Guest calls on a stack below the caller's: a scratch area at old r1 - 256, their frames below r1 - 512.
     const uint64_t old_r1 = ctx.r1.u64;
     const uint32_t buf = ctx.r1.u32 - 256;
@@ -1727,6 +1780,8 @@ REX_HOOK_RAW(sub_827E0700) {
   g_again_at = {};
   g_fresh_give_at = {};
   g_fresh_retries = 0;
+  g_third_joined = false;  // 21.: a new session, a new join (as player 2's)
+  g_join_wait_rec = 0;
   for (int& target : g_leash_target) target = -1;
   REXLOG_INFO("Extra players: a new session; player 3's state cleared");
 }
