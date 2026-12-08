@@ -916,3 +916,7 @@ above and docs/roadmap.md.
 ## 2026-12-08: shared libraries
 
 - player 3's own nickname; no portal check over the game's join screen
+
+## 2026-12-08: shared libraries
+
+- player 3 joins with A (SSA); Soul Gems for Core of Light
