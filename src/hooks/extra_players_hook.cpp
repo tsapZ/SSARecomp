@@ -2414,6 +2414,52 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
   if (best >= 0) index.u64 = uint32_t(best);
 }
 
+// ---- 19b. The leash around the group's middle ------------------------------------------------------------------------
+// The owner (2026-12-09): with players 1 and 2 close, players 3 and 4 could walk to the screen's corner. The camera
+// aims at the middle of all players from a fixed distance (kit run ssa_cam_p3walk: its look-at is the mean of all
+// three in every phase, the eye 18.9 from it, no zoom), so the game's leash, which keeps two players within L of each
+// other, keeps each within L/2 of the aim. Part 19 holds a player within L of the farthest other: with players 1 and 2
+// together that let player 3 stand 2L/3 from the aim (four players: 3L/4). The move code loads the mover's ground
+// position (f31/f30) and the other's (f29/f28) right before 0x826ED168 and uses the other's only as mover - other,
+// for the leash test (tuning +380/+384) and the pull's direction. Runs there: with three or more players counted, the
+// other's position becomes the mover's mirror through their middle C (2C - M), so the game's own test holds him
+// within L/2 of C and pulls him straight towards it. Counted like part 19's targets: players 1 and 2, an extra player
+// in, not resting, settled after his give and not due for the co-op teleport (20.); nobody the game's leash skips
+// (+424 0x40000000, +428 bit 0). The mover must be one of them, so other objects with this move code keep the game's
+// result. Two players: C is their midpoint and 2C - M the other player, so the hook returns before changing anything.
+void ExtraPlayersLeashCentre(PPCRegister& r17, PPCRegister& f28, PPCRegister& f29, PPCRegister& f30,
+                             PPCRegister& f31) {
+  if (!On() || !AnyExtraPlaying()) return;
+  uint8_t* base = Base();
+  const uint32_t mover = r17.u32;
+  if (!HeapPointer(mover)) return;
+  const auto now = HandClock::now();
+  double sx = 0.0, sy = 0.0;
+  int count = 0;
+  bool mover_counted = false;
+  for (const uint32_t user : {0u, 1u, kExtraUser[0], kExtraUser[1]}) {
+    if (user != 0 && user != 1) {
+      const int slot = SlotOfUser(user);
+      if (slot < 0) continue;
+      const ExtraPlayer& extra = g_extras[slot];
+      if (!extra.player || extra.resting || extra.coop_pending) continue;
+      if (!extra.present || now - extra.present_since < kThirdSettle) continue;
+    }
+    const uint32_t object = PlayerOfUser(base, user);
+    if (!HeapPointer(object)) continue;
+    if ((Word(base, object + 424) & 0x40000000u) || (Word(base, object + 428) & 1u)) continue;
+    const uint32_t transform = Word(base, object + 12);
+    if (!HeapPointer(transform)) continue;
+    sx += WordFloat(base, transform + 52);
+    sy += WordFloat(base, transform + 56);
+    ++count;
+    if (object == mover) mover_counted = true;
+  }
+  if (count < 3 || !mover_counted) return;
+  f29.f64 = double(float(2.0 * sx / count - f31.f64));
+  f28.f64 = double(float(2.0 * sy / count - f30.f64));
+}
+
 // ---- 20. The co-op teleport for player 3 -----------------------------------------------------------------------------
 // The game's teleporters and its moves after a skipped talk take players 1 and 2 along, and player 3 stayed in the old
 // section (Core of Light #183: Shattered Island's Chompy pit talk, the teleporter behind the Water gate). The game

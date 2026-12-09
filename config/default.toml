@@ -1356,6 +1356,19 @@ address = 0x826ED054
 name = "ExtraPlayersLeashOther"
 registers = ["r4", "r17"]
 
+# Extra players 19b (owner 2026-12-09, kit run ssa_cam_p3walk): the co-op leash around the group's middle. The camera
+# aims at the mean of all players from a fixed distance, and the leash above let player 3 or 4 stand past the screen's
+# edge while players 1 and 2 stood together. The move code sub_826EC840 loads the mover's ground position into f31/f30
+# (0x826ED158/0x826ED15C) and the other player's into f29/f28 (0x826ED160/0x826ED164), and uses the other's only as
+# mover - other: the distance tested against the leash (0x82C4DAA8 + 380/384) and the pull's direction. Before
+# 0x826ED168 (bl 0x82146918; no branch in the function goes to it): with three or more players, f29/f28 become the
+# mover's mirror through the group's middle, so the game's own test holds each player within half the leash of the
+# camera's aim, as it does with two (extra_players_hook.cpp 19b.). Two players: the hook returns, nothing changes.
+[[midasm_hook]]
+address = 0x826ED168
+name = "ExtraPlayersLeashCentre"
+registers = ["r17", "f28", "f29", "f30", "f31"]
+
 # Extra players 23 (SSARecomp #62, kit matrix run 6 2026-12-09): elemental gates. The gate's update sub_82754D20 asks
 # players 0 and 1 only (unrolled sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element (+764
 # through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. Runs before 0x82754F70
