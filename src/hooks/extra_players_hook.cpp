@@ -65,6 +65,10 @@ REXCVAR_DECLARE(bool, ultrawide_hud);
 REXCVAR_DEFINE_BOOL(extra_players, false, "Gameplay",
                     "Experimental: a third Skylander figure on the portal plays as player 3, with the fourth "
                     "controller and a small panel of its own above player 1's HUD");
+#if defined(SKYLANDERS_DEVKIT)
+// Dev kit only (the four-player work, research/ssa-4p-code-map.md): a fourth figure can join as player 4.
+REXCVAR_DEFINE_BOOL(extra_players_four, false, "Gameplay", "Dev kit: with extra_players, a fourth figure plays as player 4");
+#endif
 
 namespace {
 
@@ -74,6 +78,19 @@ bool On() {
   static const bool on = REXCVAR_GET(extra_players);
   return on;
 }
+
+// The extra players a figure can be given to: player 3 only until player 4's input, HUD page and spawn place are done
+// (research/ssa-4p-code-map.md); player 4's slot runs nowhere before. A dev kit build can let a fourth figure in for
+// its test runs (--extra_players_four=true); a release build has no such setting. Read at first use, after the
+// command line (as On()).
+#if defined(SKYLANDERS_DEVKIT)
+int PlayableExtras() {
+  static const int n = (On() && REXCVAR_GET(extra_players_four)) ? 2 : 1;
+  return n;
+}
+#else
+constexpr int PlayableExtras() { return 1; }
+#endif
 
 uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
 
@@ -157,9 +174,12 @@ constexpr uint32_t kMgr = 0x82C59660;
 constexpr uint32_t kRecords = 17120;
 constexpr uint32_t kBytes = 17184;
 constexpr uint32_t kCurrentPad = 17116;
-constexpr uint32_t kFirstExtraPad = 3;
-constexpr uint32_t kExtraPads = 3;  // pads 3, 4, 5
+constexpr uint32_t kFirstExtraPad = 2;
+constexpr uint32_t kExtraPads = 4;  // pads 2 (player 4's, 3.), 3 (player 3's), 4, 5
 uint32_t g_block = 0;               // kExtraPads records of 32 bytes, then 8 pad bytes (index = pad)
+// The first pad of ours: 3 with player 3 alone (pad 2 then stays the game's, as it was), 2 while a fourth figure can
+// play (his pad, see kExtraUser).
+uint32_t FirstOwnPad() { return PlayableExtras() > 1 ? 2 : 3; }
 
 uint32_t Block(uint8_t* base) {
   bool fresh = false;
@@ -193,7 +213,7 @@ void MgrBase(int kind, PPCRegister& a, PPCRegister& b, PPCRegister& out, uint32_
     mgr = a.u32;
     if (mgr == kMgr) pad = rex::memory::load_and_swap<uint32_t>(base + kMgr + kCurrentPad);
   }
-  if (mgr != kMgr || pad < kFirstExtraPad || pad >= kFirstExtraPad + kExtraPads) return;
+  if (mgr != kMgr || pad < FirstOwnPad() || pad >= kFirstExtraPad + kExtraPads) return;
   const uint32_t block = Block(base);
   if (!block) return;
   const uint32_t rec = block + 32 * (pad - kFirstExtraPad);
@@ -221,7 +241,7 @@ void ResetExtraPads(PPCContext& __restrict ctx, uint8_t* base) {
   if (!On() || !g_block || ctx.r3.u32 != kMgr) return;
   const uint64_t r1 = ctx.r1.u64, r3 = ctx.r3.u64, r4 = ctx.r4.u64;
   ctx.r1.u64 = r1 - 512;  // the calls' frames below the caller's
-  for (uint32_t pad = kFirstExtraPad; pad < kFirstExtraPad + kExtraPads; ++pad) {
+  for (uint32_t pad = FirstOwnPad(); pad < kFirstExtraPad + kExtraPads; ++pad) {
     ctx.r3.u64 = kMgr;
     ctx.r4.u64 = pad;
     sub_828F3FD0(ctx, base);
@@ -289,20 +309,31 @@ struct ExtraPlayer {
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
-// Each extra player's control user, which is also his player index in the game's session and spawn code and the number
-// the screen shows: player 3 is user 3, player 4 user 4 (research/ssa-4p-code-map.md, "player 4's numbers").
-constexpr uint32_t kExtraUser[kExtras] = {3, 4};
+// Each extra player's player index: the game's session, spawn queue, character slots and events take it, and it is
+// the number the screen shows (player 3, player 4).
+constexpr uint32_t kExtraPlayer[kExtras] = {3, 4};
+// His control user: the user his control component (object +396, +0x1C) answers with, so PlayerOfUser, the game's
+// sub_82821220 and his pad (0x82BC8DE8 + 252 * user, the controller of that port) go by it, and the needs-rest screen
+// (session +72). Player 3's is 3; player 4's is 2: the game keeps four pad states, and no player of its own uses the
+// third (players 1 and 2 are on 0 and 1, its join swaps ports instead, 30.). It is his pad word (session block +36).
+constexpr uint32_t kExtraUser[kExtras] = {3, 2};
+// The index the game's toy lookups get for him (13.): the searches' "not found" hands it to them.
+constexpr uint32_t kLookupIndex[kExtras] = {2, 4};
+// The extra slot whose control user that is, -1 for none.
+int SlotOfUser(uint32_t user) {
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (kExtraUser[slot] == user) return slot;
+  }
+  return -1;
+}
 bool AnyExtra() { return g_extras[0].player || g_extras[1].player; }
 // An extra player in the world and not resting (the parts that skip a resting one).
 bool AnyExtraPlaying() {
   return (g_extras[0].player && !g_extras[0].resting) || (g_extras[1].player && !g_extras[1].resting);
 }
-// Each extra player's controller (the lib's input user): player 3 the fourth (30.), player 4 the third, which no player
-// of the game reads (its pad poll knows four users; research/ssa-4p-code-map.md, "player 4's numbers"). The game's pad
-// state (0x82BC8DE8 + 252 * n, four of them) an extra player's buttons are in: his user's while it is one of the four
-// (player 3: 3), else his controller's (player 4: user 2's).
-constexpr uint32_t kExtraInput[kExtras] = {3, 2};
-uint32_t ExtraPadIndex(int slot, int user) { return user >= 0 && user < 4 ? uint32_t(user) : kExtraInput[slot]; }
+// Each extra player's controller (the lib's input user) is his control user's port: player 3 the fourth (30.),
+// player 4 the third. The game's pad state (0x82BC8DE8 + 252 * n, four of them) his buttons are in: his user's.
+uint32_t ExtraPadIndex(int slot, int user) { return user >= 0 && user < 4 ? uint32_t(user) : kExtraUser[slot]; }
 
 uint32_t HashBlock(uint8_t* base) {
   (void)base;
@@ -458,6 +489,10 @@ REX_HOOK_RAW(sub_827EE4B8) {
     ctx.r3.u64 = 1;
     return;
   }
+  if (ctx.r4.u32 == 2 && PlayableExtras() > 1 && (g_extras[1].player || ExtraCharacter(base, 4) != 0)) {
+    ctx.r3.u64 = 1;  // player 4's pad
+    return;
+  }
   __imp__sub_827EE4B8(ctx, base);
 }
 
@@ -472,7 +507,7 @@ uint32_t g_session_block = 0;
 // The pad table's word for player 3 starts as pad 3 (layer 1's answer before): loads read it, stores change it.
 void SeedSessionBlock(uint8_t* base, uint32_t block) {
   rex::memory::store_and_swap<uint32_t>(base + block + 32, 3);
-  rex::memory::store_and_swap<uint32_t>(base + block + 36, 4);  // player 4's: pad 4 (read from user 2's)
+  rex::memory::store_and_swap<uint32_t>(base + block + 36, 2);  // player 4's: pad 2 (kExtraUser)
 }
 uint32_t SessionBlock(uint8_t* base) {
   bool fresh = false;
@@ -641,6 +676,7 @@ extern "C" void __imp__sub_827F6218(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827F6218) {
   __imp__sub_827F6218(ctx, base);
   if (On() && ExtraCharacter(base, 3) != 0) base[0x82B8082Bu] = 1;
+  if (PlayableExtras() > 1 && ExtraCharacter(base, 4) != 0) base[0x82B8082Au] = 1;  // player 4's pad 2
 }
 
 // ---- 8. The hand-over ------------------------------------------------------------------------------------------------
@@ -815,7 +851,7 @@ uint32_t ExtraRecord(int slot);  // 13.: the toy record given to that extra play
 // An extra player's panel (slot 0 player 3, 1 player 4); `third` is his object, 0 while he isn't in the world.
 void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
   ExtraPlayer& extra = g_extras[slot];
-  const int number = int(kExtraUser[slot]);  // the lib's player number (3 or 4)
+  const int number = int(kExtraPlayer[slot]);  // the lib's player number (3 or 4)
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
   // (code review 2026-12-05, the hot-path rule).
   static bool shown_by_slot[kExtras] = {};
@@ -938,20 +974,21 @@ uint32_t ExtraRecord(int slot) {
   return 0;
 }
 
-// Player 3 (user 3) is searched as index 2, player 4 (user 4) as index 3: the searches' callers only hand the index
-// to the five toy lookups below, which take it back as the extra slot (index - 2). Index 3 was read safe in
-// sub_8275B3B0 and sub_8275AC68 (research/ssa-4p-code-map.md, design notes); the other sites are to be read before
-// player 4 is switched on (until then no extra slot 1 is ever in).
+// Player 3 is searched as index 2, player 4 as index 4 (kLookupIndex): the searches' callers only hand the index to
+// the five toy lookups below, which take it back as the extra slot. Not 3 for player 4: sub_827E2768 (the join) hands
+// its player index straight to sub_82645800, and 3 is player 3's there; 4 is player 4's own join too. Any index was
+// read safe in sub_8275B3B0 and sub_8275AC68 (research/ssa-4p-code-map.md, design notes); the other sites are to be
+// read before player 4 is switched on.
 bool ExtraIndex(PPCRegister& r31, bool load, uint32_t site) {
   if (!On() || !AnyExtra()) return false;
   for (int slot = 0; slot < kExtras; ++slot) {
     if (r31.u32 != kExtraUser[slot] || !g_extras[slot].player) continue;
     static std::atomic<bool> told_load[kExtras] = {}, told_save[kExtras] = {};
     if (!(load ? told_load : told_save)[slot].exchange(true)) {
-      REXLOG_INFO("Extra players: player {}'s figure {} his own toy", kExtraUser[slot],
+      REXLOG_INFO("Extra players: player {}'s figure {} his own toy", kExtraPlayer[slot],
                   load ? "loaded from" : "saved to");
     }
-    r31.u64 = 2 + slot;
+    r31.u64 = kLookupIndex[slot];
     return true;  // past "mr r31,r25" (index 0)
   }
   static std::atomic<bool> told{false};
@@ -962,14 +999,16 @@ bool ExtraIndex(PPCRegister& r31, bool load, uint32_t site) {
   return false;
 }
 
-// Which extra slot a toy lookup's player index asks for (2 player 3, 3 player 4), -1 when none of ours.
+// Which extra slot a toy lookup's player index asks for (kLookupIndex: 2 player 3, 4 player 4), -1 when none of ours.
 int LookupSlot(uint32_t index) {
-  if (index < 2 || index >= 2 + kExtras || !On()) return -1;
-  const int slot = int(index - 2);
-  return g_extras[slot].player ? slot : -1;
+  if (index < 2 || !On()) return -1;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (kLookupIndex[slot] == index) return g_extras[slot].player ? slot : -1;
+  }
+  return -1;
 }
 
-// A lookup by player index run for index 2 or 3: that extra player's given record in slot 0 (manager +5032) and index
+// A lookup by player index run for kLookupIndex: that extra player's given record in slot 0 (manager +5032) and index
 // 0, then slot 0 gets its own record back. All on the game thread (the load, the save and the portal manager's update
 // run there).
 void WithExtraInSlot0(PPCContext& ctx, uint8_t* base, void (*imp)(PPCContext&, uint8_t*), int extra_slot) {
@@ -1004,7 +1043,8 @@ bool ExtraPlayersSaveIndex_8275B0EC(PPCRegister& r31) { return ExtraIndex(r31, f
 // 8275A960 also keeps the extra player's save object (r29, the load step's this) for his panel's gold and level.
 bool ExtraPlayersLoadIndex_8275A960(PPCRegister& r31, PPCRegister& r29) {
   if (!ExtraIndex(r31, true, 0x8275A960)) return false;
-  g_extras[r31.u32 - 2].saver.store(r29.u32, std::memory_order_relaxed);  // ExtraIndex set 2 + his slot
+  const int slot = LookupSlot(r31.u32);  // ExtraIndex set his kLookupIndex
+  if (slot >= 0) g_extras[slot].saver.store(r29.u32, std::memory_order_relaxed);
   return true;
 }
 bool ExtraPlayersLoadIndex_8275AA0C(PPCRegister& r31) { return ExtraIndex(r31, true, 0x8275AA0C); }
@@ -1379,11 +1419,11 @@ uint32_t ExtraRingMaterial(PPCContext& __restrict ctx, uint8_t* base, int slot) 
                                                               skylanders::alchemy::Dxt::kDxt5, tiled);
     if (!p1_image) return 0;
     const auto p3 = skylanders::portal::MakePlayerRing(
-        skylanders::portal::RingImage{int(kRingSize), int(kRingSize), p1_image->pixels}, int(kExtraUser[slot]));
+        skylanders::portal::RingImage{int(kRingSize), int(kRingSize), p1_image->pixels}, int(kExtraPlayer[slot]));
     if (!p3) {
       static bool told = false;  // tried again every second: said once
       if (!told) REXLOG_WARN("Extra players: player 1's ring texture doesn't look like a ring; player {} keeps the band",
-                             kExtraUser[slot]);
+                             kExtraPlayer[slot]);
       told = true;
       return 0;
     }
@@ -1403,7 +1443,7 @@ uint32_t ExtraRingMaterial(PPCContext& __restrict ctx, uint8_t* base, int slot) 
     std::memcpy(memory->TranslatePhysical(physical), bytes.data(), bytes.size());
     extra.ring_pixels = physical;
     REXLOG_INFO("Extra players: player {}'s ring made from player 1's (texture {:08X}, physical {:08X})",
-                kExtraUser[slot], block, physical);
+                kExtraPlayer[slot], block, physical);
   }
   // The material copy, then the list {1, record}, the record, the texture object copy (16-aligned each).
   const uint32_t list_at = 0x40 + 16 * kMaxRecords, record_at = list_at + 16, tex_at = record_at + 32;
@@ -1423,7 +1463,7 @@ uint32_t ExtraRingMaterial(PPCContext& __restrict ctx, uint8_t* base, int slot) 
   PutWord(base, mytex + kTexFetch + 20, Word(base, fc + 20) & 0xFFFu);
   extra.ring_material = mat;
   extra.ring_run = run;
-  REXLOG_INFO("Extra players: player {}'s ring material {:08X} (from {:08X}, texture object {:08X})", kExtraUser[slot],
+  REXLOG_INFO("Extra players: player {}'s ring material {:08X} (from {:08X}, texture object {:08X})", kExtraPlayer[slot],
               mat, p1, tex);
   return mat;
 }
@@ -1447,7 +1487,7 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   static std::atomic<bool> told[kExtras] = {};
   if (!told[slot].exchange(true)) {
     REXLOG_INFO("Extra players: player {}'s ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f})",
-                kExtraUser[slot], quad ? "the game's look" : "band", material, cx, cy, cz);
+                kExtraPlayer[slot], quad ? "the game's look" : "band", material, cx, cy, cz);
   }
   const uint64_t r1 = ctx.r1.u64;
   const uint32_t frame = uint32_t((r1 - 1024) & ~uint64_t(15));
@@ -1544,7 +1584,7 @@ REX_HOOK_RAW(sub_827EEA08) {
     if (i3 < 0 || in < 0) continue;
     static std::atomic<bool> told[kExtras] = {};
     if (!told[slot].exchange(true)) {
-      REXLOG_INFO("Extra players: player {}'s line on the ground (index {} to {})", kExtraUser[slot], i3, in);
+      REXLOG_INFO("Extra players: player {}'s line on the ground (index {} to {})", kExtraPlayer[slot], i3, in);
     }
     {
       RemapScope remap{uint32_t(i3), uint32_t(in)};
@@ -1647,7 +1687,7 @@ REX_HOOK_RAW(sub_8272FD38) {
     }
     if (ctx.r3.s32 == 0 || ctx.r3.s32 == 1) {
       static std::atomic<bool> told[kExtras] = {};
-      if (!told[slot].exchange(true)) REXLOG_INFO("Extra players: player {} picked up an item", kExtraUser[slot]);
+      if (!told[slot].exchange(true)) REXLOG_INFO("Extra players: player {} picked up an item", kExtraPlayer[slot]);
       ctx.r3.u64 = uint32_t(i3);
       return;
     }
@@ -1726,7 +1766,7 @@ extern "C" void sub_827E24E8(PPCContext& __restrict ctx, uint8_t* base);  // que
 bool ExtraJoinIdle(uint8_t* base, int slot) {
   if (Word(base, kSession + 52) != 0) return false;
   if (ssarecomp::PortalPromptActive()) return false;
-  const uint32_t user = kExtraUser[slot];
+  const uint32_t user = kExtraPlayer[slot];  // node +8: the player index (sub_827E2768's r4, sub_827F3080's)
   auto has_user = [&](uint32_t head) {
     uint32_t node = Word(base, head + 4);
     for (int i = 0; i < 64 && node && node != head; ++i, node = Word(base, node + 4)) {
@@ -1748,13 +1788,13 @@ void QueueExtraRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, 
     std::memset(base + buf, 0, 4);
   }
   ctx.r3.u64 = kSession;
-  ctx.r4.u64 = kExtraUser[slot];  // his player index (1.: player 3's is 3)
+  ctx.r4.u64 = kExtraPlayer[slot];  // his player index (1.: player 3's is 3)
   ctx.r5.u64 = g_extras[slot].given_character;
   ctx.r6.u64 = buf;
   sub_827E24E8(ctx, base);
   ctx.r1.u64 = old_r1;
   REXLOG_INFO("Extra players: player {}'s figure left during his needs-rest screen; its removal goes to the game",
-              kExtraUser[slot]);
+              kExtraPlayer[slot]);
 }
 
 // 18. (below): the screen also comes when a Skylander that rests in this level is put back on for player 3
@@ -1783,7 +1823,7 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
   DeleteExtra(ctx, base, slot);
   ForgetViewUnlessOther(slot);
   REXLOG_INFO("Extra players: the game's needs-rest screen for player {} ended at once; he rests until his figure "
-              "leaves", kExtraUser[slot]);
+              "leaves", kExtraPlayer[slot]);
 }
 
 // 30. The game reads each player slot's pad (its four pad states, 252 bytes each at 0x82BC8DE8, sub_828989E0) from
@@ -1847,21 +1887,17 @@ void KeepThirdPort(uint8_t* base) {
               other + 1, to_third.size());
 }
 
-// The extra players a figure can be given to: player 3 only until player 4's input, HUD page and spawn place are done
-// (research/ssa-4p-code-map.md); player 4's slot runs nowhere before.
-constexpr int kPlayableExtras = 1;
-// Each extra player's controller: kExtraInput (with ExtraPadIndex, at the top).
-
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   __imp__sub_8264A2D0(ctx, base);
   if (!On()) return;
   const uint64_t saved_r3 = ctx.r3.u64;
   const HandClock::time_point now = HandClock::now();
+  const int playable = PlayableExtras();
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepThirdPort(base);  // 30.: before player 3's presses are taken
-  for (int slot = 0; slot < kPlayableExtras; ++slot) {
-    g_extras[slot].presses = skylanders::menu_input::TakeUserPresses(kExtraInput[slot]);
+  for (int slot = 0; slot < playable; ++slot) {
+    g_extras[slot].presses = skylanders::menu_input::TakeUserPresses(kExtraUser[slot]);
   }
   // How long the same level has run (state 2): a first give waits for 2 s and 120 frames of it (below; the window
   // before a load was about 1 s at 60 FPS, and the game may count it in frames, code review 2026-12-05). Before the
@@ -1884,7 +1920,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   auto leave = [&](uint32_t n) {  // an extra player's figure (record n, his) left the portal
     const int slot = g_given_slot[n];
     ExtraPlayer& extra = g_extras[slot];
-    const uint32_t number = kExtraUser[slot];
+    const uint32_t number = kExtraPlayer[slot];
     // Not a second removal event while the screen we ended still shows (its event waits a frame in the queue).
     if (!extra.rest_screen_ended) QueueExtraRemoved(ctx, base, mgr, n, slot);
     g_given[n] = 0;
@@ -1907,9 +1943,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
   };
   uint32_t objects[kExtras] = {};  // each extra player's object this frame, 0 while he isn't in the world
-  for (int slot = 0; slot < kPlayableExtras; ++slot) {
+  for (int slot = 0; slot < playable; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
-    const uint32_t number = kExtraUser[slot];
+    const uint32_t number = kExtraPlayer[slot];
     const uint32_t object = ExtraObject(base, slot);  // once a frame (code review 2026-12-05: it walks the player list)
     objects[slot] = object;
     const bool in_world = object != 0;
@@ -1987,12 +2023,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // Whose: the extra player it was given to, else the first one with no figure of his (player 3 first). With
     // every extra player given one it stays "too many" as in the game.
     int slot = g_given[n] ? g_given_slot[n] : -1;
-    for (int s = 0; s < kPlayableExtras && slot < 0; ++s) {
+    for (int s = 0; s < playable && slot < 0; ++s) {
       if (ExtraRecord(s) == 0) slot = s;
     }
     if (slot < 0) continue;
     ExtraPlayer& extra = g_extras[slot];
-    const uint32_t number = kExtraUser[slot];
+    const uint32_t number = kExtraPlayer[slot];
     const bool in_world = objects[slot] != 0;
     // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level. His rest ends once
     // that level has settled and player 1 is in it, give or not (the give below can follow in the same frame): ended
@@ -2166,7 +2202,7 @@ REX_HOOK_RAW(sub_827E8D08) {
   DeleteExtra(ctx, base, slot);
   ForgetViewUnlessOther(slot);
   REXLOG_INFO("Extra players: player {}'s Skylander is out of health; he rests until his figure leaves the portal",
-              kExtraUser[slot]);
+              kExtraPlayer[slot]);
 }
 
 // ---- 12. The session's full reset -----------------------------------------------------------------------------------
@@ -2240,8 +2276,10 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
   int best = -1, kept = -1;
   float best_d2 = -1.f, kept_d2 = -1.f;
   for (const uint32_t user : {0u, 1u, kExtraUser[0], kExtraUser[1]}) {
-    if (user >= 2) {
-      const ExtraPlayer& extra = g_extras[user - kExtraUser[0]];
+    if (user != 0 && user != 1) {
+      const int slot = SlotOfUser(user);
+      if (slot < 0) continue;
+      const ExtraPlayer& extra = g_extras[slot];
       if (!extra.player || extra.resting) continue;
       if (!extra.present || now - extra.present_since < kThirdSettle) continue;
       // 20.: an extra player the game moved away from (a teleporter, a skipped talk) holds nobody while the co-op
@@ -2379,7 +2417,7 @@ REX_HOOK_RAW(sub_827EF120) {
   const auto now = HandClock::now();
   for (int slot = 0; slot < kExtras; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
-    const uint32_t number = kExtraUser[slot];
+    const uint32_t number = kExtraPlayer[slot];
     extra.coop_pending = false;
     if (!On() || !extra.player || extra.resting) {
       extra.cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
@@ -2389,7 +2427,7 @@ REX_HOOK_RAW(sub_827EF120) {
       extra.cut_apart_since = {};
       continue;
     }
-    const uint32_t third = PlayerOfUser(base, number);
+    const uint32_t third = PlayerOfUser(base, kExtraUser[slot]);
     if (HeapPointer(third) && base[kInCinematic] != 0) {
       CutsceneFollow(base, slot, third, now);  // 29.
     } else {
