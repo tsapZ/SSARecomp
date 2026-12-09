@@ -1167,10 +1167,11 @@ void PutFloat(uint8_t* base, uint32_t address, float value) {
 
 // A loaded material by its name hash: sub_8262C720(name object) searches the package tables' skip lists, sorted by the
 // material's +4 = its name hash and compared by that hash only (research p3-hud-from-game.md, "materials by name"), so
-// {an empty text, hash} finds it. Asked once per level run (g_level_runs: the level's materials are new each time it loads).
+// {an empty text, hash} finds it. Found once per level run (g_level_runs: the level's materials are new each time it
+// loads); a miss is asked again at the next try.
 uint32_t g_ringmat_block = 0, g_ringmat_run = 0, g_ringmat = 0;
 uint32_t RingMaterialByHash(PPCContext& __restrict ctx, uint8_t* base, uint32_t hash, uint32_t run) {
-  if (run == g_ringmat_run) return g_ringmat;
+  if (run == g_ringmat_run && g_ringmat) return g_ringmat;
   const uint32_t block = LazyBlock(g_ringmat_block, 16);
   if (!block) return 0;
   rex::memory::store_and_swap<uint32_t>(base + block + 0, block + 8);  // the name's text: empty (block + 8 is zero)
@@ -1215,8 +1216,12 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
   // Made once per level run; before the first one is counted (run 0, g_ring3_run's start) the band stands in.
   const uint32_t run = g_level_runs.load(std::memory_order_relaxed);
   if (run == g_ring3_run) return g_ring3_material;
-  g_ring3_run = run;
-  g_ring3_material = 0;
+  // Only a made material ends the tries of a level run; a failed one is tried again a second later (code review
+  // 2026-12-09: one miss right after a load kept the band for the whole level). Until then the band stands in.
+  static HandClock::time_point next_try{};
+  const HandClock::time_point now = HandClock::now();
+  if (now < next_try) return 0;
+  next_try = now + std::chrono::seconds(1);
   const uint32_t p1 = RingMaterialByHash(ctx, base, kRingMaterialP1, run);
   if (!HeapPointer(p1)) return 0;
   const uint32_t count = Word(base, p1 + 0x20);
@@ -1247,7 +1252,9 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
     const auto p3 = skylanders::portal::MakePlayerRing(
         skylanders::portal::RingImage{int(kRingSize), int(kRingSize), p1_image->pixels}, 3);
     if (!p3) {
-      REXLOG_WARN("Extra players: player 1's ring texture doesn't look like a ring; player 3 keeps the band");
+      static bool told = false;  // tried again every second: said once
+      if (!told) REXLOG_WARN("Extra players: player 1's ring texture doesn't look like a ring; player 3 keeps the band");
+      told = true;
       return 0;
     }
     const std::vector<uint8_t> bytes = skylanders::alchemy::EncodeXenosDxt5(
@@ -1285,6 +1292,7 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
   PutWord(base, mytex + kTexFetch + 16, Word(base, fc + 16) & ~(0xFu << 6));
   PutWord(base, mytex + kTexFetch + 20, Word(base, fc + 20) & 0xFFFu);
   g_ring3_material = mat;
+  g_ring3_run = run;
   REXLOG_INFO("Extra players: player 3's ring material {:08X} (from {:08X}, texture object {:08X})", mat, p1, tex);
   return mat;
 }
@@ -2264,6 +2272,9 @@ constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte f
 uint32_t g_hud2 = 0;                        // the second UIHUDMenu, 0 until made
 uint32_t g_hud2_record = 0;                 // its record (UI record 8) as loaded
 bool g_hud2_failed = false;
+// Set when the second HUD is dropped (its record changed): record 8 is then never drawn, so a record left there can't
+// show every page of a HUD over the game's own (code review 2026-12-09; the game itself doesn't use id 8).
+bool g_hud2_dropped = false;
 thread_local bool g_hud2_building = false;  // its constructor and load run on this thread
 thread_local bool g_hud2_names = false;     // its update runs: sub_827F24D8's player index +3
 thread_local bool g_hud2_drawing = false;   // record 8 is drawn on this thread
@@ -2382,6 +2393,7 @@ REX_HOOK_RAW(sub_826D4788) {
     REXLOG_WARN("Extra players: the HUD's second scene went away; player 3 gets the drawn panel again");
     g_hud2 = 0;
     g_hud2_failed = true;
+    g_hud2_dropped = true;
   } else if (g_hud2 || BuildSecondHud(ctx, base)) {
     const uint32_t record0 = UiRecord(base, 0);
     if (HeapPointer(record0))
@@ -2391,7 +2403,9 @@ REX_HOOK_RAW(sub_826D4788) {
       // reaches only its own HUD: cleared here when his gold changes, so the text follows it.
       static int32_t shown_gold = -2;
       const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
-      if (gold != shown_gold) {
+      // -1 (no confirmed save object this frame) keeps what the panel shows: cleared, the HUD would read the bag's 0
+      // (code review 2026-12-09).
+      if (gold >= 0 && gold != shown_gold) {
         base[g_hud2 + kHudGoldLatch] = 0;
         shown_gold = gold;
       }
@@ -2410,6 +2424,7 @@ REX_HOOK_RAW(sub_826D4788) {
 extern "C" void __imp__sub_826807F0(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_826807F0) {
   if (!g_hud2 || ctx.r3.u32 != UiRecord(base, kSecondRecord)) {
+    if (g_hud2_dropped && ctx.r3.u32 == UiRecord(base, kSecondRecord)) return;
     __imp__sub_826807F0(ctx, base);
     return;
   }

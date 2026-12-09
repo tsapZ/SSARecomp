@@ -89,7 +89,9 @@ constexpr const char* kSeePlayerThree =
     "local c = three() "
     "if c and type(pos) == 'table' then "
     "local ok, cd, cd2 = pcall(dist, e, c, pos) "
-    "if ok and cd and (not p or cd < d) then return c, cd, cd2 end "
+    // d is a number whenever p is (every entity.lua copy; nil, math.huge without one), but a compare with anything else
+    // would end the object's script: then the game's own answer stands (code review 2026-12-09).
+    "if ok and cd and (not p or (type(d) == 'number' and cd < d)) then return c, cd, cd2 end "
     "end "
     "return p, d, d2 "
     "end "
@@ -289,11 +291,15 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "local got, p = pcall(player_obj, 3) "
         "if not got or not p then return 'no player 3' end "
         "local x, y, z = a.position() "
+        // Not placed (no number, or 0,0,0 as in the wrapper chunk's placed()): no move to the world's origin (code review
+        // 2026-12-09); player 2 the same before he counts for the midpoint.
+        "if type(x) ~= 'number' or (x == 0 and y == 0 and z == 0) then return 'player 1 not placed' end "
         "local mid = false "
         "local hb, b = pcall(player_obj, 1) "
         "if hb and b then "
         "  local bx, by, bz = b.position() "
-        "  local dx, dy = bx - x, by - y "
+        "  local placed = type(bx) == 'number' and (bx ~= 0 or by ~= 0 or bz ~= 0) "
+        "  local dx, dy = placed and bx - x or 99, placed and by - y or 99 "
         "  if dx * dx + dy * dy < 36 then "
         "    x, y = (x + bx) / 2, (y + by) / 2 "
         "    if bz > z then z = bz end "
