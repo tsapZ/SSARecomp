@@ -924,3 +924,7 @@ above and docs/roadmap.md.
 ## 2026-12-09: shared libraries
 
 - Soul Gems page in the game's achievements list
+
+## 2026-12-09: shared libraries
+
+- Player 3's panel and ring in the game's own look
