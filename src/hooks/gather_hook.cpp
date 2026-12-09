@@ -63,6 +63,52 @@ constexpr uint32_t kSlot = 16;           // sizeof(TValue)
 constexpr uint32_t kMaxCode = 0x600;
 // The game's "in a cutscene" byte (extra_players_hook.cpp: what the Lua native Game_InCinematic returns). Read only.
 constexpr uint32_t kInCinematic = 0x82BB49F6;
+// 31. (GatherFrame): wraps every object script's getNearestPlayer and isThereAPlayer (entity.lua's, one copy per
+// script) so they see player 3 too, and sets __p3_on, the wrappers' switch; returns how many helpers it wrapped this
+// time. Everything about player 3 runs under pcall (player_obj, alive, position, the distances): an error in a
+// wrapper would end that object's script. A position that isn't a number, or 0,0,0 (a Skylander not placed yet,
+// where_hook.cpp), doesn't count.
+constexpr const char* kSeePlayerThree =
+    "if not __p3_env then "
+    "local ours = setmetatable({}, {__mode = 'k'}) "
+    "local function three() if not __p3_on then return nil end "
+    "local ok, c = pcall(player_obj, 3) if ok then return c end end "
+    "local function placed(c) local x, y, z = c.position() "
+    "if type(x) == 'number' and (x ~= 0 or y ~= 0 or z ~= 0) then return {x, y, z} end end "
+    "local function dist(e, c, pos) if not (c.alive and c.alive()) then return nil end "
+    "local cp = placed(c) if cp then return e.getDistance(cp, pos), e.getDistance2D(cp, pos) end end "
+    "__p3_env = function() "
+    "local n = 0 "
+    "for _, v in pairs(debug.getregistry()) do if type(v) == 'thread' then "
+    "local e = debug.getfenv(v) "
+    "if type(e) == 'table' then "
+    "local near = rawget(e, 'getNearestPlayer') "
+    "if type(near) == 'function' and not ours[near] then "
+    "local f = function(pos) "
+    "local p, d, d2 = near(pos) "
+    "local c = three() "
+    "if c and type(pos) == 'table' then "
+    "local ok, cd, cd2 = pcall(dist, e, c, pos) "
+    "if ok and cd and (not p or cd < d) then return c, cd, cd2 end "
+    "end "
+    "return p, d, d2 "
+    "end "
+    "ours[f] = true rawset(e, 'getNearestPlayer', f) n = n + 1 "
+    "end "
+    "local any = rawget(e, 'isThereAPlayer') "
+    "if type(any) == 'function' and not ours[any] then "
+    "local g = function() local ok, p = any() if ok then return ok, p end "
+    "local c = three() if c then local fine, cp = pcall(placed, c) if fine and cp then return true, c end end "
+    "return false, nil end "
+    "ours[g] = true rawset(e, 'isThereAPlayer', g) n = n + 1 "
+    "end "
+    "end "
+    "end end "
+    "return n "
+    "end "
+    "end "
+    "__p3_on = true "
+    "return tostring(__p3_env())";
 
 std::atomic<uint32_t> g_main_state{0};
 std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
@@ -171,6 +217,61 @@ void InstallGather() {
 void RequestThirdToFirst() { g_follow.store(true, std::memory_order_relaxed); }
 
 void GatherFrame(PPCContext& ctx, uint8_t* base) {
+  // 31. The object scripts' entity.lua helpers getNearestPlayer and isThereAPlayer look at player_obj(0) and (1)
+  // only (the text in every level archive; 26 levels call getNearestPlayer: the hub's cutscene triggers and NPCs,
+  // Shattered Island, chapter 4's floating barrels that a player bumps ...), so those objects never reacted to player
+  // 3. Every script has its own copy of both (74 in the hub, their metatable falls back to _G: kit run
+  // ssa_lua_env_probe_1, 2026-12-09), and scripts come and go with the level, so while player 3 is in play each copy
+  // not yet wrapped is wrapped (kSeePlayerThree): at once on entering a level or on a new Lua state, then every 60th
+  // frame (no clock read here), a failed pass again after 10. The original runs as before, with its side effects and
+  // its answer for players 1 and 2, and player 3 (player_obj(3), alive and placed) is taken when he is nearer or the
+  // only one, as the original weighs players 1 and 2 (isThereAPlayer, like the original, without the alive test).
+  // When he leaves, __p3_on = false turns the wrappers into the originals again, in play only and until it worked.
+  // No chunk outside play: a level loading or an arena only resets the pass (as Gather, where_hook.cpp). A pass
+  // costs about 0.35 ms on the game thread, at worst 0.67 ms, once a second (hub 74 scripts, Shattered Island 66: a
+  // timed TEMP DIAG, 2026-12-09). Two code reviews (2026-12-09).
+  static uint32_t wait = 0;       // frames to the next pass
+  static uint32_t tried = 0;      // the Lua state the pass last ran on, 0 none
+  static bool switched = false;   // __p3_on may be true there
+  static std::string failed;      // the last failure message, logged once
+  auto failure = [](const std::string& what, const std::string& result) {
+    if (result == failed) return;
+    failed = result;
+    REXLOG_WARN("Extra players: {} failed: {}", what, result);
+  };
+  if (!InLevel(base) || InArena(base)) {
+    tried = 0;
+    wait = 0;
+  } else if (ThirdPlayerIn()) {
+    const uint32_t state = MainState();
+    if (state != tried) {
+      tried = state;
+      wait = 0;
+    }
+    if (wait > 0) {
+      --wait;
+    } else {
+      const std::string wrapped = RunChunk(ctx, base, kSeePlayerThree);
+      if (!wrapped.empty() && wrapped.find_first_not_of("0123456789") == std::string::npos) {
+        wait = 59;
+        switched = true;
+        failed.clear();
+        if (wrapped != "0") REXLOG_INFO("Extra players: {} more of the object scripts' helpers see player 3", wrapped);
+      } else {
+        wait = 9;
+        failure("the object scripts' player 3 pass", wrapped);
+      }
+    }
+  } else if (switched) {
+    const std::string off = RunChunk(ctx, base, "__p3_on = false return 'off'");
+    if (off == "off") {
+      switched = false;
+      tried = 0;  // a player 3 who comes back gets a pass at once
+      failed.clear();
+    } else {
+      failure("turning the object scripts' player 3 wrappers off", off);
+    }
+  }
   // Part 29's move (extra_players_hook.cpp): only player 3, also in a cutscene (Gather's own press below stays out
   // of them). Halfway between players 1 and 2 when they stand within 6 of each other (a spot between two standing
   // players; at player 1's own spot he stood inside him, kit run ssa_p3_fall_p29b), else 1.5 beside player 1; 0.5
