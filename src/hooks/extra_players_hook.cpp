@@ -1464,6 +1464,67 @@ void EndThirdRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr)
   REXLOG_INFO("Extra players: the game's needs-rest screen for player 3 ended at once; he rests until his figure leaves");
 }
 
+// 30. The game reads each player slot's pad (its four pad states, 252 bytes each at 0x82BC8DE8, sub_828989E0) from
+// the controller port in the state's +4 (sub_82854A20 hands it to XInputGetState). Its own join of player 2 takes A
+// from any controller and, from the fourth one, swaps the ports of slots 1 and 3: slot 3, player 3, then read the
+// second controller, while the lib still counted the fourth as player 3's (his A to join, B to leave, the gather
+// button, the menus); player 3's figure moved with the second controller and his gather pulled everyone to player 2
+// (CoL #183; kit runs ssa_p3_join_swap_base and _diag with a temporary log of the pad states, 2026-12-09: pad 4's A
+// showed in slot 1's state, pad 2's in slot 3's; the session's pad table kept 0 1 2). When port 3 and another slot's
+// port have changed places, the ports go back and the controllers of the two users change places in the lib's input
+// map instead (as the Players screen moves them): the one who pressed A stays player 2, the other controller is
+// player 3's, and the game, the lib and player 3's code agree on it. Any other order of the ports is left alone.
+// The read (sub_82854A20) takes the port from +4 at each call, for the state, the capabilities and the call at
+// +188 (sub_82853F40); the session's pad table stayed 0 1 2 through the join. The swap's own frame still read the
+// old ports (the pads are read before this hook).
+constexpr uint32_t kGamePads = 0x82BC8DE8;
+constexpr uint32_t kGamePadSize = 252;
+constexpr uint32_t kGamePadPort = 4;
+void KeepThirdPort(uint8_t* base) {
+  uint32_t ports[4];
+  for (uint32_t s = 0; s < 4; ++s) ports[s] = Word(base, kGamePads + kGamePadSize * s + kGamePadPort);
+  if (ports[kThirdUser] == kThirdUser) return;
+  const uint32_t other = ports[kThirdUser];
+  if (other >= kThirdUser || ports[other] != kThirdUser) {
+    // Before the game sets its pad states up they read 0 0 0 0: only an order of all four ports gets a line.
+    uint32_t seen = 0;
+    for (const uint32_t port : ports) seen |= port < 4 ? 1u << port : 0x10u;
+    static uint32_t logged = 0xFFFFFFFFu;
+    const uint32_t key = ports[0] | ports[1] << 8 | ports[2] << 16 | ports[3] << 24;
+    if (seen == 0xFu && key != logged) {
+      logged = key;
+      REXLOG_INFO("Extra players: the game's controller ports are {} {} {} {}; not a swap with player 3's, left alone",
+                  ports[0], ports[1], ports[2], ports[3]);
+    }
+    return;
+  }
+  // Controllers only: the keyboard keeps its player (keyboard_player), and so does the co-op guest's network pad
+  // (skylanders-portal network_pad.cpp, device "NPAD", always player 2). A device moved to its own connection slot
+  // follows that slot again (nullopt), as on the Players screen.
+  constexpr uint64_t kNetworkPad = 0x4E504144;
+  std::vector<skylanders::menu_input::ConnectedDevice> to_other, to_third;
+  for (const skylanders::menu_input::ConnectedDevice& device : skylanders::menu_input::ConnectedDevices()) {
+    if (device.keyboard || uint64_t(device.id) == kNetworkPad) continue;
+    if (device.user == kThirdUser) to_other.push_back(device);
+    else if (device.user == other) to_third.push_back(device);
+  }
+  auto move = [](const skylanders::menu_input::ConnectedDevice& device, uint32_t user) {
+    skylanders::menu_input::SetDevicePlayer(device.id,
+                                            device.natural_user == user ? std::optional<uint32_t>() : user);
+  };
+  for (const skylanders::menu_input::ConnectedDevice& device : to_other) move(device, other);
+  for (const skylanders::menu_input::ConnectedDevice& device : to_third) move(device, kThirdUser);
+  rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * other + kGamePadPort, other);
+  rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * kThirdUser + kGamePadPort, kThirdUser);
+  // The A that made the game swap is still counted for the user its controller had then (TakeUserPresses): thrown
+  // away for both users, so player 3's code doesn't take player 2's join press for his (code review).
+  skylanders::menu_input::TakeUserPresses(kThirdUser);
+  skylanders::menu_input::TakeUserPresses(other);
+  REXLOG_INFO("Extra players: the game gave player {} the fourth controller's port; the controllers changed places "
+              "instead ({} to player {}, {} to player 3), player 3 keeps the fourth port", other + 1, to_other.size(),
+              other + 1, to_third.size());
+}
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   __imp__sub_8264A2D0(ctx, base);
@@ -1471,6 +1532,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const uint64_t saved_r3 = ctx.r3.u64;
   const HandClock::time_point now = HandClock::now();
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
+  KeepThirdPort(base);  // 30.: before player 3's presses are taken
   g_third_presses = skylanders::menu_input::TakeUserPresses(kThirdUser);
   const uint32_t third = PlayerThree(base);  // once a frame (code review 2026-12-05: it walks the player list)
   const bool third_now = third != 0;
