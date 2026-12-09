@@ -1371,3 +1371,15 @@ registers = ["r1", "r27", "r30", "r31", "f29"]
 address = 0x826C1B28
 name = "ExtraPlayersTalkButtons"
 registers = ["r24", "r25", "r31"]
+
+# Extra players 25 (CoL #183, 2026-12-09): pickups fly to player 3. sub_82736280 picks the player a pickup (gold,
+# food) flies to: the nearest one within its radius, over sub_82821220(r30) for r30 = 0 and 1 (the control users of
+# players 1 and 2). Before 0x827363C0 (cmpwi cr6,r30,2) r30 = 2 becomes 3 while player 3 is in, and the loop's top
+# 0x827362D0 runs once more for control user 3; r30 = 4 then ends it through the game's own compare. Found by reading
+# the loot class's call tree (vtable 0x820B07C0; debug tool class_player_lookups.py). Safe: the lookup, the distance
+# test and the handle copy are the game's own; with no player 3 (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x827363C0
+name = "ExtraPlayersPickupTarget"
+registers = ["r30"]
+jump_address_on_true = 0x827362D0
