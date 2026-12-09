@@ -52,6 +52,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "game/portal_prompt_watch.h"
+#include "hooks/gather_hook.h"
 #include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
@@ -1910,15 +1911,58 @@ bool CoopStateAllows(PPCContext& __restrict ctx, uint8_t* base) {
   sub_82204058(ctx, base);
   return (Word(base, ctx.r3.u32 + 4) & 1u) == 0;
 }
+
+// 29. In a cutscene the co-op teleport stays off (the game's own does too), and a level's opening one moves players 1
+// and 2 on without player 3 (CoL #183: chapter 4, he came a couple of seconds late and fell into the void). Kit run
+// ssa_p3_fall_ssa-3p (2026-12-09): at Shattered Island's start players 1/2 stood at a spot before the start, player 3
+// was placed beside it 2 s after the load, 9 s in the game moved them about 100 units on during Hugo's talk, and he
+// stayed and sank out of the level (z 0.7 to -34 in 30 s). Holding his spawn during the cutscene instead kept the game
+// in its portal effect (the opening waits for the queued spawns). So: apart from both (the same test as above) for
+// 0.5 s in a cutscene, he is put by player 1 (between players 1 and 2 when they stand close) through the game's Lua
+// like Gather (gather_hook.cpp), at most every 3 s; not in an arena or the front end, nor while the game holds him.
+// A held-back player 1 or 2 counts as near, as in the co-op teleport below (his place may be a placeholder then).
+// Player 1 is always there in a level, so player 3 follows him.
+HandClock::time_point g_cut_apart_since{};
+HandClock::time_point g_cut_follow_sent{};
+
+void CutsceneFollow(uint8_t* base, uint32_t third, HandClock::time_point now) {
+  const uint32_t first = PlayerOfUser(base, 0);
+  if (InArena(base) || InFrontEnd(base) || HeldBack(base, third) || !HeapPointer(first) || first == third ||
+      HeldBack(base, first) || !Apart(base, third, first)) {
+    g_cut_apart_since = {};
+    return;
+  }
+  const uint32_t second = PlayerOfUser(base, 1);
+  if (HeapPointer(second) && second != third && (HeldBack(base, second) || !Apart(base, third, second))) {
+    g_cut_apart_since = {};
+    return;
+  }
+  if (g_cut_apart_since == HandClock::time_point{}) g_cut_apart_since = now;
+  if (now - g_cut_apart_since < kApartFor || now - g_cut_follow_sent < kCoopTeleportGap) return;
+  g_cut_follow_sent = now;
+  REXLOG_INFO("Extra players: a cutscene left player 3 behind; asking to move him to player 1");
+  ssarecomp::RequestThirdToFirst();
+}
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
   g_coop_pending = false;
-  if (!On() || !g_player3 || g_third_resting) return;
+  if (!On() || !g_player3 || g_third_resting) {
+    g_cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
+    return;
+  }
   const auto now = HandClock::now();
-  if (!g_third_present || now - g_third_present_since < kThirdSettle) return;
+  if (!g_third_present || now - g_third_present_since < kThirdSettle) {
+    g_cut_apart_since = {};
+    return;
+  }
   const uint32_t third = PlayerOfUser(base, 3);
+  if (HeapPointer(third) && base[kInCinematic] != 0) {
+    CutsceneFollow(base, third, now);  // 29.
+  } else {
+    g_cut_apart_since = {};
+  }
   if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
       InFrontEnd(base) || HeldBack(base, third)) {
     g_apart_since = {};

@@ -15,4 +15,8 @@ void InstallGather();
 // per-frame update, on the game thread; an atomic read when nothing was pressed.
 void GatherFrame(PPCContext& ctx, uint8_t* base);
 
+// Player 3 to player 1 (GatherFrame says where), at the next frame's GatherFrame, also in a cutscene
+// (extra_players_hook.cpp part 29: a cutscene moved players 1 and 2 on without him). From the game thread.
+void RequestThirdToFirst();
+
 }  // namespace ssarecomp
