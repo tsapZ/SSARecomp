@@ -1383,3 +1383,13 @@ address = 0x827363C0
 name = "ExtraPlayersPickupTarget"
 registers = ["r30"]
 jump_address_on_true = 0x827362D0
+
+# Extra players 28 (CoL #183, 2026-12-09): player 3's game-HUD panel shows his gold. The HUD update sub_826D4788 stores
+# panel 0's gold at 0x826D5248 (stw r3,1096(r31)) from the player's +300 property bag; for our second HUD (player 3's
+# panel) that bag isn't his save object and reads 0 (kit runs with a TEMP DIAG, 2026-12-09). The hook puts in the gold
+# of his save object (what the lib panel shows), for the second HUD only; the code also clears that HUD's +1066 latch
+# when his gold changes. Safe: r3 feeds only that panel's gold field; the game's own HUD is untouched.
+[[midasm_hook]]
+address = 0x826D5248
+name = "ExtraPlayersSecondHudGold"
+registers = ["r3", "r31"]

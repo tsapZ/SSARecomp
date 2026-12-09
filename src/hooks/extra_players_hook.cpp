@@ -637,6 +637,8 @@ constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;
 // integer at +4, 2 a float at +4, 9 a pointer at +4 to an integer, 10 one to a float). Used only while the object
 // still remembers player 3's toy serial (+132), so a freed one from before a level load is never read.
 std::atomic<uint32_t> g_third_saver{0};
+std::atomic<int32_t> g_third_gold{-1};  // the gold UpdateThirdHud last read for his panel (28.), -1 none
+constexpr uint32_t kHudGoldLatch = 1066;  // a HUD's byte: panel 0's gold text is set (28.)
 
 int32_t StatValue(uint8_t* base, uint32_t stat) {
   if (!HeapPointer(stat)) return -1;
@@ -813,6 +815,7 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
   hud.panel = !GameHudForThird();
   last = hud;
+  g_third_gold.store(hud.gold, std::memory_order_relaxed);
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
@@ -2278,6 +2281,14 @@ REX_HOOK_RAW(sub_826D4788) {
     if (HeapPointer(record0))
       std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
     if (g_third_present) {
+      // 28.: the panel's gold text is set once, then +1066 skips it until the game's gold event clears that, which
+      // reaches only its own HUD: cleared here when his gold changes, so the text follows it.
+      static int32_t shown_gold = -2;
+      const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
+      if (gold != shown_gold) {
+        base[g_hud2 + kHudGoldLatch] = 0;
+        shown_gold = gold;
+      }
       RemapScope remap(kThirdUser, kThirdUser + 1);
       g_hud2_names = true;
       ctx.r3.u64 = g_hud2;
@@ -2424,4 +2435,22 @@ bool ExtraPlayersPickupTarget(PPCRegister& r30) {
   if (!On() || !g_player3 || g_third_resting || r30.u32 != 2) return false;
   r30.u64 = 3;
   return true;
+}
+
+// ---- 28. Gold on player 3's game-HUD panel --------------------------------------------------------------------------
+// The HUD update sub_826D4788 stores panel 0's gold at +1096 (0x826D5248, stw r3,1096(r31)): the player of user 0's
+// property bag (his +300, resolved by sub_8223b830), its gold stat (sub_82954d28, read by sub_8220C988; 826D51DC..
+// 826D5244; a missing stat gives r30). Our second UIHUDMenu runs it with users 3/4 read for 0/1 (RemapScope), so that is
+// player 3's bag, and that is not his save object: a kit TEMP DIAG 2026-12-09 (run ssa_gold_p3_diag1): the second HUD
+// read 0 from object 46C83070 while g_third_saver was 476755C0, whose gold (the lib panel's, serial-checked in
+// UpdateThirdHud) is right; the coins he takes reach his figure (part 25 runs: figure gold 60).
+// The HUD sets the text from it once and latches +1066 (826D525C..826D5280); the game's gold event clears that only
+// for its own HUD, so the second HUD's latch is cleared where its update is called, when his gold changes.
+// Runs before 0x826D5248 (loc_826D5248, where the found and the missing-stat paths join, so both pass it): for the
+// second HUD only (r31 = g_hud2), r3 becomes the gold UpdateThirdHud read for his panel, when it has one. The game's
+// own HUD (r31 = 0x82C577B4) and every other value stay as they are; r3 only goes into the panel's gold field.
+void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) {
+  if (!g_hud2 || r31.u32 != g_hud2) return;
+  const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
+  if (gold >= 0) r3.u64 = uint32_t(gold);
 }
