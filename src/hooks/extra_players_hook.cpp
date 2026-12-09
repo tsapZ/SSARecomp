@@ -56,6 +56,8 @@
 #include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
+#include "alchemy/xenos_dxt.h"
+#include "portal/player_ring.h"
 
 REXCVAR_DECLARE(bool, ultrawide_fov);
 REXCVAR_DECLARE(bool, ultrawide_hud);
@@ -74,6 +76,16 @@ bool On() {
 }
 
 uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
+
+// The level manager's current level hash (where_hook.cpp: zlib's CRC-32 of the name as rom\gamedata.lxb spells it).
+constexpr uint32_t kCurrentLevelHash = 0x82CA3700 + 12;
+// The game's state word: 2 while it runs, 1 once a level is asked for, 0 while one loads (the dev kit logs every
+// change of it next to the level hash; seen at every level change and chapter restart there). Read only.
+constexpr uint32_t kGameState = 0x82AA602C;
+// Counts the changes of "the level that runs" (the level hash in state 2, else 0), seen once a frame by the extra
+// players' update: a chapter restart loads the same level again (new materials, same hash), and this still changes.
+// What is made from one level's objects (player 3's ring material) is made again when it does.
+std::atomic<uint32_t> g_level_runs{0};
 
 // A zeroed guest block of `size` bytes in the system heap, made on first use and kept for the whole run; `fresh` says
 // whether this call made it (for a block that needs more than zeros).
@@ -626,6 +638,8 @@ constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;
 // integer at +4, 2 a float at +4, 9 a pointer at +4 to an integer, 10 one to a float). Used only while the object
 // still remembers player 3's toy serial (+132), so a freed one from before a level load is never read.
 std::atomic<uint32_t> g_third_saver{0};
+std::atomic<int32_t> g_third_gold{-1};  // the gold UpdateThirdHud last read for his panel (28.), -1 none
+constexpr uint32_t kHudGoldLatch = 1066;  // a HUD's byte: panel 0's gold text is set (28.)
 
 int32_t StatValue(uint8_t* base, uint32_t stat) {
   if (!HeapPointer(stat)) return -1;
@@ -686,6 +700,7 @@ constexpr float kRingLift = 0.3f;
 // 2026-12-06).
 std::atomic<uint32_t> g_hud_frames{0};        // UpdateThirdHud's calls
 std::atomic<uint32_t> g_scene_ring_frame{0};  // g_hud_frames + 1 when the ring was last drawn in the scene, 0 = never
+std::atomic<bool> g_scene_ring_game_look{false};  // that ring was the game's own look (its texture says "P3")
 constexpr uint32_t kSceneRingFrames = 8;
 bool SceneRingLately() {
   const uint32_t at = g_scene_ring_frame.load(std::memory_order_relaxed);
@@ -742,6 +757,8 @@ bool ThirdRing(uint8_t* base, uint32_t third, skylanders::ExtraPlayerHud& hud) {
          project(x, y + kRingRadius, h, hud.ring_b);
 }
 
+bool GameHudForThird();  // 22.: the game's own HUD shows player 3's panel, the lib draws only his ring (badge)
+
 void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // The panel's lock only on a change while there's nothing to show: this runs every frame, mostly without a player 3
   // (code review 2026-12-05, the hot-path rule).
@@ -791,9 +808,15 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
   g_hud_frames.fetch_add(1, std::memory_order_relaxed);
   hud.ring = ThirdRing(base, third, hud);
-  hud.ring_badge_only = SceneRingLately();
+  // The ring drawn in the scene lately: as the band, the lib adds the "P3" badge; in the game's own look the texture
+  // has its own "P3" and nothing comes from the lib.
+  const bool scene_ring = SceneRingLately();
+  if (scene_ring && g_scene_ring_game_look.load(std::memory_order_relaxed)) hud.ring = false;
+  hud.ring_badge_only = scene_ring;
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
+  hud.panel = !GameHudForThird();
   last = hud;
+  g_third_gold.store(hud.gold, std::memory_order_relaxed);
   skylanders::SetExtraPlayerHud(3, hud);
 }
 bool g_third_present = false;       // player 3's object is in the player list now
@@ -1129,6 +1152,7 @@ REX_HOOK_RAW(sub_8278AFD0) {
 extern "C" void sub_82903290(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_82147EB0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_82903910(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_8262C720(PPCContext& __restrict ctx, uint8_t* base);  // a material by its name hash
 namespace {
 constexpr uint32_t kLineMaterial = 0x82BB49EC;
 constexpr int kRingSegments = 24;
@@ -1141,6 +1165,138 @@ void PutFloat(uint8_t* base, uint32_t address, float value) {
   PutWord(base, address, bits);
 }
 
+// A loaded material by its name hash: sub_8262C720(name object) searches the package tables' skip lists, sorted by the
+// material's +4 = its name hash and compared by that hash only (research p3-hud-from-game.md, "materials by name"), so
+// {an empty text, hash} finds it. Found once per level run (g_level_runs: the level's materials are new each time it
+// loads); a miss is asked again at the next try.
+uint32_t g_ringmat_block = 0, g_ringmat_run = 0, g_ringmat = 0;
+uint32_t RingMaterialByHash(PPCContext& __restrict ctx, uint8_t* base, uint32_t hash, uint32_t run) {
+  if (run == g_ringmat_run && g_ringmat) return g_ringmat;
+  const uint32_t block = LazyBlock(g_ringmat_block, 16);
+  if (!block) return 0;
+  rex::memory::store_and_swap<uint32_t>(base + block + 0, block + 8);  // the name's text: empty (block + 8 is zero)
+  rex::memory::store_and_swap<uint32_t>(base + block + 4, hash);
+  const uint64_t r3 = ctx.r3.u64;
+  ctx.r3.u64 = block;
+  sub_8262C720(ctx, base);
+  g_ringmat = HeapPointer(ctx.r3.u32) ? ctx.r3.u32 : 0;
+  ctx.r3.u64 = r3;
+  g_ringmat_run = run;
+  return g_ringmat;
+}
+
+// Player 3's ring the way the game draws players 1 and 2's (Core of Light #183, owner 2026-12-08: the ring under player
+// 3 should look like theirs). Player 1's ring is the level instance PlayerIdentifier_0_Instance of the model
+// player01_icon with the material playeridentifiermtl_0 (name hash F701AF30) and the texture icon_p1_01 (128 x 128
+// DXT5, tiled, one level). Kit runs 2026-12-09: drawn on one square with uv 0..1 that material shows player 1's ring in
+// the game's look and size (ssa_ring_hash_quad); its layout (ring_mat_dump.py, ring_tex_find2.py): +0x20 the count of
+// its 16-byte parameter records, +0x24 a pointer to them (+0x40 of the material itself), +0x34 a list {count 1,
+// records} of 24-byte sampler records {name hash C5D22A50, 0, 0, texture object, 0, 1}. The texture object has the D3D
+// header at +0x14 (sub_8213A428 hands texture + 20 to the sampler setter) and so its fetch constant at +0x30; the
+// objects stand 0x120 apart. Its base address is in the 0xA0000000 view of physical memory (0xB7FF8000 there).
+// Player 3's copy: the material with +0x24 at the copy's own records and +0x34 at a list and record of our own that
+// name a copy of the texture object, whose fetch constant points at player 3's pixels. Those are player 1's, read from
+// guest memory at run time, made player 3's by the lib (MakePlayerRing: blue, "P3" in round strokes, the glow rebuilt)
+// and written back as tiled DXT5 into a block of physical memory (the GPU reads textures there; the fetch constant
+// takes the block's physical address). No picture of the game is in the code. 0 when
+// anything doesn't look as expected; the line material's band stands in then.
+constexpr uint32_t kRingMaterialP1 = 0xF701AF30;
+constexpr uint32_t kTexFetch = 0x30;   // the D3D header at +0x14, its fetch constant at +0x1C
+constexpr uint32_t kTexObject = 0x120; // the texture objects' size (41CBD9B0, the next at 41CBDAD0)
+constexpr uint32_t kRingSize = 128;
+constexpr uint32_t kRingBytes = kRingSize / 4 * kRingSize / 4 * 16;  // DXT5, 32 x 32 blocks
+constexpr uint32_t kMaxRecords = 64;
+uint32_t g_ring3_pixels = 0;   // physical address of player 3's pixels (made once)
+uint32_t g_ring3_objects = 0;  // material copy, list, record and texture object copy (filled again each level)
+uint32_t g_ring3_run = 0, g_ring3_material = 0;
+
+uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
+  // Only while a level runs: during a load the old level's objects go away, and the copy points at some of them.
+  if (Word(base, kGameState) != 2) return 0;
+  // Made once per level run; before the first one is counted (run 0, g_ring3_run's start) the band stands in.
+  const uint32_t run = g_level_runs.load(std::memory_order_relaxed);
+  if (run == g_ring3_run) return g_ring3_material;
+  // Only a made material ends the tries of a level run; a failed one is tried again a second later (code review
+  // 2026-12-09: one miss right after a load kept the band for the whole level). Until then the band stands in.
+  static HandClock::time_point next_try{};
+  const HandClock::time_point now = HandClock::now();
+  if (now < next_try) return 0;
+  next_try = now + std::chrono::seconds(1);
+  const uint32_t p1 = RingMaterialByHash(ctx, base, kRingMaterialP1, run);
+  if (!HeapPointer(p1)) return 0;
+  const uint32_t count = Word(base, p1 + 0x20);
+  const uint32_t list = Word(base, p1 + 0x34);
+  if (count == 0 || count > kMaxRecords || Word(base, p1 + 0x24) != p1 + 0x40 || !HeapPointer(list) ||
+      Word(base, list) != 1) {
+    return 0;
+  }
+  const uint32_t records = Word(base, list + 4);
+  if (!HeapPointer(records)) return 0;
+  const uint32_t tex = Word(base, records + 12);
+  if (!HeapPointer(tex)) return 0;
+  // The fetch constant: a texture (type 2), DXT4_5 (0x14), endian 1 (8in16, what DecodeXenosDxt / EncodeXenosDxt5
+  // read and write), 128 x 128.
+  const uint32_t fc = tex + kTexFetch;
+  const uint32_t w0 = Word(base, fc), w1 = Word(base, fc + 4), w2 = Word(base, fc + 8);
+  if ((w0 & 3) != 2 || (w1 & 0x3F) != 0x14 || ((w1 >> 6) & 3) != 1 ||
+      w2 != ((kRingSize - 1) | ((kRingSize - 1) << 13))) {
+    return 0;
+  }
+  const bool tiled = (w0 >> 31) != 0;
+  auto* memory = rex::system::kernel_state()->memory();
+  if (!g_ring3_pixels) {
+    const uint8_t* src = memory->TranslatePhysical(w1 & 0xFFFFF000u);
+    const auto p1_image = skylanders::alchemy::DecodeXenosDxt(src, kRingBytes, kRingSize, kRingSize,
+                                                              skylanders::alchemy::Dxt::kDxt5, tiled);
+    if (!p1_image) return 0;
+    const auto p3 = skylanders::portal::MakePlayerRing(
+        skylanders::portal::RingImage{int(kRingSize), int(kRingSize), p1_image->pixels}, 3);
+    if (!p3) {
+      static bool told = false;  // tried again every second: said once
+      if (!told) REXLOG_WARN("Extra players: player 1's ring texture doesn't look like a ring; player 3 keeps the band");
+      told = true;
+      return 0;
+    }
+    const std::vector<uint8_t> bytes = skylanders::alchemy::EncodeXenosDxt5(
+        skylanders::alchemy::RgbaImage{p3->width, p3->height, p3->rgba}, tiled);
+    if (bytes.size() < kRingBytes) return 0;
+    const uint32_t block = memory->SystemHeapAlloc(uint32_t(bytes.size()), 4096, rex::memory::kSystemHeapPhysical);
+    if (!block) return 0;
+    // The fetch constant's base is a physical address. The block comes from the 0xE0000000 view, which stands 0x1000
+    // off its physical pages (PhysicalHeap::GetPhysicalAddress; masking alone pointed one page low, into another
+    // block: kit 2026-12-09, the ring drawn in pieces): the heap is asked.
+    const uint32_t physical = memory->GetPhysicalAddress(block);
+    if (physical == UINT32_MAX) {
+      memory->SystemHeapFree(block);
+      return 0;
+    }
+    std::memcpy(memory->TranslatePhysical(physical), bytes.data(), bytes.size());
+    g_ring3_pixels = physical;
+    REXLOG_INFO("Extra players: player 3's ring made from player 1's (texture {:08X}, physical {:08X})", block,
+                physical);
+  }
+  // The material copy, then the list {1, record}, the record, the texture object copy (16-aligned each).
+  const uint32_t list_at = 0x40 + 16 * kMaxRecords, record_at = list_at + 16, tex_at = record_at + 32;
+  if (!LazyBlock(g_ring3_objects, tex_at + kTexObject)) return 0;
+  const uint32_t mat = g_ring3_objects, mylist = mat + list_at, myrecord = mat + record_at, mytex = mat + tex_at;
+  std::memcpy(base + mat, base + p1, 0x40 + 16 * count);
+  std::memcpy(base + myrecord, base + records, 24);
+  std::memcpy(base + mytex, base + tex, kTexObject);
+  PutWord(base, mat + 0x24, mat + 0x40);
+  PutWord(base, mat + 0x34, mylist);
+  PutWord(base, mylist, 1);
+  PutWord(base, mylist + 4, myrecord);
+  PutWord(base, myrecord + 12, mytex);
+  // Base address -> our pixels; one level (mip_max_level 0, no mip address), as player 1's has.
+  PutWord(base, mytex + kTexFetch + 4, (w1 & 0xFFFu) | (g_ring3_pixels & 0xFFFFF000u));
+  PutWord(base, mytex + kTexFetch + 16, Word(base, fc + 16) & ~(0xFu << 6));
+  PutWord(base, mytex + kTexFetch + 20, Word(base, fc + 20) & 0xFFFu);
+  g_ring3_material = mat;
+  g_ring3_run = run;
+  REXLOG_INFO("Extra players: player 3's ring material {:08X} (from {:08X}, texture object {:08X})", mat, p1, tex);
+  return mat;
+}
+
 void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t third) {
   // Hidden whenever player 3's panel is (UpdateThirdHud): the HUD off, a cutscene, the players' panels hidden, the
   // portal prompt (code review 2026-12-06).
@@ -1149,13 +1305,17 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
     return;
   }
   const uint32_t entity = Word(base, third + 12);
-  const uint32_t material = Word(base, kLineMaterial);
+  // The game's own look first (player 1's ring material with player 3's texture, ThirdRingMaterial), one square with
+  // the texture's whole 0..1 as the game's ring model has; the line material's band when that isn't possible.
+  const uint32_t game_look = ThirdRingMaterial(ctx, base);
+  const bool quad = game_look != 0;
+  const uint32_t material = quad ? game_look : Word(base, kLineMaterial);
   if (!HeapPointer(entity) || material == 0) return;
   const float cx = WordFloat(base, entity + 52), cy = WordFloat(base, entity + 56), cz = WordFloat(base, entity + 60);
   static std::atomic<bool> told{false};
   if (!told.exchange(true)) {
-    REXLOG_INFO("Extra players: player 3's ring in the scene (material {:08X}, at {:.1f} {:.1f} {:.1f})", material, cx,
-                cy, cz);
+    REXLOG_INFO("Extra players: player 3's ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f})",
+                quad ? "the game's look" : "band", material, cx, cy, cz);
   }
   const uint64_t r1 = ctx.r1.u64;
   const uint32_t frame = uint32_t((r1 - 1024) & ~uint64_t(15));
@@ -1164,8 +1324,8 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
   ctx.r3.u64 = mesh;
   ctx.r4.u64 = material;
   ctx.r5.u64 = 19;
-  ctx.r6.u64 = 2 * (kRingSegments + 1);
-  ctx.r7.u64 = 6 * kRingSegments;
+  ctx.r6.u64 = quad ? 4 : 2 * (kRingSegments + 1);
+  ctx.r7.u64 = quad ? 6 : 6 * kRingSegments;
   ctx.r8.u64 = 0;
   sub_82903290(ctx, base);
   // No room (the begin's failure path: flag +156 and vertex buffer +116 zeroed, a fallback descriptor at +112): no
@@ -1177,42 +1337,60 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
     return;
   }
   const uint32_t desc = Word(base, mesh + 112);
-  // kRingSegments + 1 columns: the last is the first again with u = 1, so the closing segment isn't the whole texture
-  // backwards (code review 2026-12-06).
-  for (int k = 0; k <= kRingSegments; ++k) {
-    const float t = 6.2831853f * float(k) / float(kRingSegments);
-    for (int edge = 0; edge < 2; ++edge) {
-      const float r = edge ? kRingRadius : kRingRadius - kRingBand;
-      const uint32_t slot = Word(base, mesh + 124);
-      const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
-      PutFloat(base, colour + 0, 1.0f);
-      PutFloat(base, colour + 4, 1.0f);
-      PutFloat(base, colour + 8, 1.0f);
-      PutFloat(base, colour + 12, 1.0f);
-      PutFloat(base, uv + 0, float(k) / float(kRingSegments));
-      PutFloat(base, uv + 4, float(edge));
-      PutFloat(base, pos + 0, cx + r * std::cos(t));
-      PutFloat(base, pos + 4, cy + r * std::sin(t));
-      PutFloat(base, pos + 8, cz + kRingLift);
-      ctx.r3.u64 = mesh;
-      ctx.r4.u64 = pos;
-      sub_82147EB0(ctx, base);
-    }
-  }
+  // White, as the game's line and rings write it: the texture brings the colour (kit run ssa_ring_white).
+  const auto vertex = [&](float x, float y, float u, float v) {
+    const uint32_t slot = Word(base, mesh + 124);
+    const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
+    PutFloat(base, colour + 0, 1.0f);
+    PutFloat(base, colour + 4, 1.0f);
+    PutFloat(base, colour + 8, 1.0f);
+    PutFloat(base, colour + 12, 1.0f);
+    PutFloat(base, uv + 0, u);
+    PutFloat(base, uv + 4, v);
+    PutFloat(base, pos + 0, x);
+    PutFloat(base, pos + 4, y);
+    PutFloat(base, pos + 8, cz + kRingLift);
+    ctx.r3.u64 = mesh;
+    ctx.r4.u64 = pos;
+    sub_82147EB0(ctx, base);
+  };
   const uint32_t stride = 2 * Word(base, mesh + 160);
-  uint32_t at = Word(base, mesh + 128);
-  for (int k = 0; k < kRingSegments; ++k) {
-    const uint16_t i0 = uint16_t(2 * k), o0 = uint16_t(2 * k + 1);
-    const uint16_t i1 = uint16_t(2 * (k + 1)), o1 = uint16_t(i1 + 1);
-    for (const uint16_t index : {i0, i1, o0, o0, i1, o1}) {
-      rex::memory::store_and_swap<uint16_t>(base + at, index);
-      at += stride;
+  uint32_t at = 0;
+  const auto index = [&](uint16_t i) {
+    rex::memory::store_and_swap<uint16_t>(base + at, i);
+    at += stride;
+  };
+  if (quad) {
+    // One square under the player, the texture's whole 0..1 (kit run ssa_ring_hash_quad: player 1's material drawn so
+    // matched his own ring's look and size at kRingRadius).
+    vertex(cx - kRingRadius, cy - kRingRadius, 0.0f, 0.0f);
+    vertex(cx + kRingRadius, cy - kRingRadius, 1.0f, 0.0f);
+    vertex(cx - kRingRadius, cy + kRingRadius, 0.0f, 1.0f);
+    vertex(cx + kRingRadius, cy + kRingRadius, 1.0f, 1.0f);
+    at = Word(base, mesh + 128);
+    for (const uint16_t i : {0, 1, 2, 2, 1, 3}) index(i);
+  } else {
+    // kRingSegments + 1 columns: the last is the first again with u = 1, so the closing segment isn't the whole
+    // texture backwards (code review 2026-12-06).
+    for (int k = 0; k <= kRingSegments; ++k) {
+      const float t = 6.2831853f * float(k) / float(kRingSegments);
+      for (int edge = 0; edge < 2; ++edge) {
+        const float r = edge ? kRingRadius : kRingRadius - kRingBand;
+        vertex(cx + r * std::cos(t), cy + r * std::sin(t), float(k) / float(kRingSegments), float(edge));
+      }
+    }
+    at = Word(base, mesh + 128);
+    for (int k = 0; k < kRingSegments; ++k) {
+      const uint16_t i0 = uint16_t(2 * k), o0 = uint16_t(2 * k + 1);
+      const uint16_t i1 = uint16_t(2 * (k + 1)), o1 = uint16_t(i1 + 1);
+      for (const uint16_t i : {i0, i1, o0, o0, i1, o1}) index(i);
     }
   }
   PutWord(base, mesh + 128, at);
   ctx.r3.u64 = mesh;
   sub_82903910(ctx, base);
   ctx.r1.u64 = r1;
+  g_scene_ring_game_look.store(quad, std::memory_order_relaxed);
   g_scene_ring_frame.store(g_hud_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 }  // namespace
@@ -1354,10 +1532,6 @@ bool ExtraPlayersKeyLock(PPCRegister& r28) {
 // he came in after the two players were announced, could hit only player 2 and walked on invisible after his death).
 // The level manager's current level hash (0x82CA3700 + 12, where_hook.cpp: zlib's CRC-32 of the name as rom\gamedata.lxb
 // spells it) against the nine arenas there, PvP_Level_001..010 without 005 (hashes from Python's zlib.crc32). Read only.
-constexpr uint32_t kCurrentLevelHash = 0x82CA3700 + 12;
-// The game's state word: 2 while it runs, 1 once a level is asked for, 0 while one loads (the dev kit logs every
-// change of it next to the level hash; seen at every level change and chapter restart there). Read only.
-constexpr uint32_t kGameState = 0x82AA602C;
 constexpr uint32_t kArenaHashes[] = {0xEF5B26D3, 0x76527769, 0x015547FF, 0x9F31D25C, 0x713FB370,
                                      0x063883E6, 0x96879E77, 0xE180AEE1, 0x81472704};
 
@@ -1545,6 +1719,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t level_now = Word(base, kGameState) == 2 ? Word(base, kCurrentLevelHash) : 0;
   if (level_now != g_settled_level) {
     g_settled_level = level_now;
+    g_level_runs.fetch_add(1, std::memory_order_relaxed);
     g_settled_since = now;
     g_settled_frames = 0;
   } else if (g_settled_frames < 1000) {
@@ -2055,6 +2230,251 @@ REX_HOOK_RAW(sub_827EF120) {
   sub_82205E20(ctx, base);
 }
 
+// ---- 22. Player 3's panel from the game's own HUD ---------------------------------------------------------------
+// The owner's wish (2026-12-08: "obv from the game, would look much more natural"): player 3's panel is one of the
+// game's own HUD, above player 1's, in place of the lib's drawn one (which keeps only his ring badge). Found 2026-12-08
+// (research/p3-hud-from-game.md):
+// - The UI system (0x82C590B0, from sub_8220CB68) keeps nine scene records at +368 + 4 * id. The HUD (UIHUDMenu at
+//   0x82C577B4, vtable 0x820B851C) is menu 0 with record 0. The UI pass sub_826828C0 (main thread) calls
+//   sub_826807F0(record) for each record with +5 set; it calls sub_82680460(page) for each page with +37 set, which
+//   draws the page's items with sub_82255C78(item, page): item +768 (its matrix, rows) times the page's matrix at +48
+//   when page +43 is set. The render thread reads the items later, so one item can't show two players in one frame
+//   (refilling the HUD for player 3 between two draws crashed the render thread at once).
+// - So a second HUD with items of its own. The scene loader sub_82684878(ui, id, flag) makes the record of each UI file
+//   whose id (sub_828793E0, the call returning to 0x8268495C) is that id; the HUD's file has id 0. Record 8 is free
+//   (the frame and the draw walk all nine). A second UIHUDMenu is built in a block of ours: its constructor
+//   sub_826898F8 calls the base sub_82688FA8(this, menu id 0) and binds 43 pages (sub_8267A538(ui, slot, hash, record
+//   0)) and 186 items (sub_8267A4C0, same arguments): each 0 there becomes 8. Then the loader with id 8 reads the HUD's
+//   file as id 8. The binds ran before the load and found nothing, so they are noted and resolved after it
+//   (sub_82678188 finds a page, sub_82678120 an item: 201 of 229, the HUD's own misses the same ones). Built once, at
+//   the first HUD update with player 3 in the world and the game running (kGameState 2: no level load, whose loading
+//   thread walks the same UI lists), on the main thread like the game's own menus.
+// - Each frame after the HUD's own update (sub_826D4788, from 0x826B8ADC) the second's runs while player 3 is in the
+//   world, with users 3/4 read for 0/1 (RemapScope, 14.) and the name's player index +3 (sub_827F24D8: player 3's name
+//   is index 3, index 2 the companion's scratch; +2 copied a name without an end). Record 8 takes record 0's byte flags
+//   +4..+8 every frame (the record constructor sub_82682E10 sets them 0, 0, 0, 0, 1; +5 is "drawn", and with them
+//   record 8 hides in talks and cutscenes as the HUD does; +12 on is the record's own list heads).
+// - Record 8 draws only player 3's page (HUDpage_P1, its panel 0; player 4's would be HUDpage_P2) and only while he is
+//   there or rests (18.: removed after his death animation, so the panel stays on its last frame, the bar at 0), moved
+//   up by kSecondHudRise with its page matrix during that draw; items below the screen stay out (the join prompt the
+//   game parks there would slide into view).
+// - Record 8 stayed the same through kit runs over many level changes (2026-12-08, one build each run); should it ever
+//   change, the second HUD is dropped and the lib's panel comes back rather than writing into a freed record.
+// If the second HUD can't be made, the lib's panel stays.
+namespace {
+constexpr uint32_t kUiSystem = 0x82C590B0u;
+constexpr uint32_t kHudMenu = 0x82C577B4u;
+constexpr uint32_t kSecondRecord = 8;
+constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
+constexpr float kSecondHudRise = 76.0f;     // layout units (480 high, y up): just above player 1's panel (120 left a gap)
+constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
+constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
+uint32_t g_hud2 = 0;                        // the second UIHUDMenu, 0 until made
+uint32_t g_hud2_record = 0;                 // its record (UI record 8) as loaded
+bool g_hud2_failed = false;
+// Set when the second HUD is dropped (its record changed): record 8 is then never drawn, so a record left there can't
+// show every page of a HUD over the game's own (code review 2026-12-09; the game itself doesn't use id 8).
+bool g_hud2_dropped = false;
+thread_local bool g_hud2_building = false;  // its constructor and load run on this thread
+thread_local bool g_hud2_names = false;     // its update runs: sub_827F24D8's player index +3
+thread_local bool g_hud2_drawing = false;   // record 8 is drawn on this thread
+struct Hud2Bind {
+  uint32_t slot, hash;
+  bool item;
+};
+std::vector<Hud2Bind> g_hud2_binds;
+
+uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
+bool GameHudForThird() { return g_hud2 != 0; }
+}  // namespace
+
+extern "C" void sub_826898F8(PPCContext& __restrict ctx, uint8_t* base);  // UIHUDMenu's constructor (this)
+extern "C" void sub_82684878(PPCContext& __restrict ctx, uint8_t* base);  // the scene loader (ui, id, flag)
+extern "C" void sub_82678188(PPCContext& __restrict ctx, uint8_t* base);  // a record's page by name hash (record, hash)
+extern "C" void sub_82678120(PPCContext& __restrict ctx, uint8_t* base);  // a record's item by name hash (record, hash)
+extern "C" void sub_826D4788(PPCContext& __restrict ctx, uint8_t* base);  // UIHUDMenu's update (this, f1 = dt)
+
+extern "C" void __imp__sub_82688FA8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82688FA8) {
+  if (g_hud2_building && ctx.r4.u32 == 0) ctx.r4.u64 = kSecondRecord;
+  __imp__sub_82688FA8(ctx, base);
+}
+extern "C" void __imp__sub_8267A538(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8267A538) {
+  if (g_hud2_building && ctx.r6.u32 == 0) {
+    ctx.r6.u64 = kSecondRecord;
+    g_hud2_binds.push_back({ctx.r4.u32, ctx.r5.u32, false});
+  }
+  __imp__sub_8267A538(ctx, base);
+}
+extern "C" void __imp__sub_8267A4C0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8267A4C0) {
+  if (g_hud2_building && ctx.r6.u32 == 0) {
+    ctx.r6.u64 = kSecondRecord;
+    g_hud2_binds.push_back({ctx.r4.u32, ctx.r5.u32, true});
+  }
+  __imp__sub_8267A4C0(ctx, base);
+}
+extern "C" void __imp__sub_828793E0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_828793E0) {
+  const uint64_t lr = ctx.lr;
+  __imp__sub_828793E0(ctx, base);
+  if (g_hud2_building && lr == 0x8268495Cu && ctx.r3.u32 == 0) ctx.r3.u64 = kSecondRecord;
+}
+extern "C" void __imp__sub_827F24D8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827F24D8) {
+  if (g_hud2_names && ctx.r4.u32 < 2) ctx.r4.u64 = ctx.r4.u32 + 3;
+  __imp__sub_827F24D8(ctx, base);
+}
+
+namespace {
+// The second HUD, once: built, its record loaded, its binds resolved. False if any of it failed (logged once).
+bool BuildSecondHud(PPCContext& ctx, uint8_t* base) {
+  const uint32_t record0 = UiRecord(base, 0);
+  if (!HeapPointer(record0)) return false;  // not yet: tried again at the next update
+  if (UiRecord(base, kSecondRecord) != 0) {
+    REXLOG_WARN("Extra players: UI record {} is taken; player 3 keeps the drawn panel", kSecondRecord);
+    g_hud2_failed = true;
+    return false;
+  }
+  static uint32_t block = 0;
+  const uint32_t hud2 = LazyBlock(block, 4096);
+  if (!hud2) {
+    g_hud2_failed = true;
+    return false;
+  }
+  g_hud2_binds.clear();
+  g_hud2_building = true;
+  ctx.r3.u64 = hud2;
+  sub_826898F8(ctx, base);
+  ctx.r3.u64 = kUiSystem;
+  ctx.r4.u64 = kSecondRecord;
+  ctx.r5.u64 = 0;
+  sub_82684878(ctx, base);
+  g_hud2_building = false;
+  const uint32_t record = UiRecord(base, kSecondRecord);
+  if (!HeapPointer(record)) {
+    REXLOG_WARN("Extra players: the HUD's second scene didn't load; player 3 keeps the drawn panel");
+    g_hud2_failed = true;
+    return false;
+  }
+  rex::memory::store_and_swap<uint32_t>(base + hud2 + 44, record);  // its scene, as the base constructor would have
+  int found = 0;
+  for (const Hud2Bind& b : g_hud2_binds) {
+    ctx.r3.u64 = record;
+    ctx.r4.u64 = b.hash;
+    if (b.item)
+      sub_82678120(ctx, base);
+    else
+      sub_82678188(ctx, base);
+    rex::memory::store_and_swap<uint32_t>(base + b.slot, ctx.r3.u32);
+    if (ctx.r3.u32) ++found;
+  }
+  std::memcpy(base + record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
+  REXLOG_INFO("Extra players: player 3's panel from the game's HUD (record {}, {} of {} parts found)", kSecondRecord,
+              found, g_hud2_binds.size());
+  g_hud2_binds.clear();
+  g_hud2_record = record;
+  g_hud2 = hud2;
+  return true;
+}
+}  // namespace
+
+extern "C" void __imp__sub_826D4788(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826D4788) {
+  const uint32_t hud = ctx.r3.u32;
+  const double dt = ctx.f1.f64;
+  __imp__sub_826D4788(ctx, base);
+  if (hud != kHudMenu || g_hud2_failed || !On()) return;
+  if (!g_hud2 && (!g_third_present || Word(base, kGameState) != 2)) return;  // built once he is there, in play
+  const uint64_t r3 = ctx.r3.u64;
+  const double f1 = ctx.f1.f64;
+  if (g_hud2 && UiRecord(base, kSecondRecord) != g_hud2_record) {
+    REXLOG_WARN("Extra players: the HUD's second scene went away; player 3 gets the drawn panel again");
+    g_hud2 = 0;
+    g_hud2_failed = true;
+    g_hud2_dropped = true;
+  } else if (g_hud2 || BuildSecondHud(ctx, base)) {
+    const uint32_t record0 = UiRecord(base, 0);
+    if (HeapPointer(record0))
+      std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
+    if (g_third_present) {
+      // 28.: the panel's gold text is set once, then +1066 skips it until the game's gold event clears that, which
+      // reaches only its own HUD: cleared here when his gold changes, so the text follows it.
+      static int32_t shown_gold = -2;
+      const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
+      // -1 (no confirmed save object this frame) keeps what the panel shows: cleared, the HUD would read the bag's 0
+      // (code review 2026-12-09).
+      if (gold >= 0 && gold != shown_gold) {
+        base[g_hud2 + kHudGoldLatch] = 0;
+        shown_gold = gold;
+      }
+      RemapScope remap(kThirdUser, kThirdUser + 1);
+      g_hud2_names = true;
+      ctx.r3.u64 = g_hud2;
+      ctx.f1.f64 = dt;
+      sub_826D4788(ctx, base);
+      g_hud2_names = false;
+    }
+  }
+  ctx.r3.u64 = r3;
+  ctx.f1.f64 = f1;
+}
+
+extern "C" void __imp__sub_826807F0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826807F0) {
+  if (!g_hud2 || ctx.r3.u32 != UiRecord(base, kSecondRecord)) {
+    if (g_hud2_dropped && ctx.r3.u32 == UiRecord(base, kSecondRecord)) return;
+    __imp__sub_826807F0(ctx, base);
+    return;
+  }
+  if (!g_third_present && !g_third_resting) return;  // no player 3: no panel (it would show his last state)
+  // The pause menu, a cutscene, the cannon view and the portal prompt hide players 1 and 2's panels by the HUD's own
+  // bytes (kHudShown, kHudPlayersHidden) and the game's cutscene byte, which the second HUD doesn't get: his panel goes
+  // with them (as the lib's did, 2026-12-05).
+  if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
+      ssarecomp::PortalPromptActive())
+    return;
+  g_hud2_drawing = true;
+  __imp__sub_826807F0(ctx, base);
+  g_hud2_drawing = false;
+}
+
+// A page of record 8: player 3's only, its matrix moved up for this draw and put back after.
+extern "C" void __imp__sub_82680460(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82680460) {
+  if (!g_hud2_drawing) {
+    __imp__sub_82680460(ctx, base);
+    return;
+  }
+  const uint32_t page = ctx.r3.u32;
+  if (!HeapPointer(page) || Word(base, page + 0x20) != kPageP1) return;
+  uint8_t saved[65];
+  saved[0] = base[page + 43];
+  std::memcpy(saved + 1, base + page + 48, 64);
+  auto get = [&](uint32_t off) { return rex::memory::load_and_swap<float>(base + page + off); };
+  auto set = [&](uint32_t off, float v) { rex::memory::store_and_swap<float>(base + page + off, v); };
+  if (base[page + 43] == 0) {
+    for (uint32_t i = 0; i < 16; ++i) set(48 + 4 * i, i % 5 == 0 ? 1.0f : 0.0f);
+    base[page + 43] = 1;
+  }
+  for (uint32_t row = 0; row < 4; ++row) {  // times a move up (row vectors: each row's y gains its w times the rise)
+    const uint32_t r = 48 + 16 * row;
+    set(r + 4, get(r + 4) + get(r + 12) * kSecondHudRise);
+  }
+  __imp__sub_82680460(ctx, base);
+  base[page + 43] = saved[0];
+  std::memcpy(base + page + 48, saved + 1, 64);
+}
+
+extern "C" void __imp__sub_82255C78(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_82255C78) {
+  if (g_hud2_drawing && HeapPointer(ctx.r3.u32) &&
+      rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 820) < kScreenBottom)
+    return;
+  __imp__sub_82255C78(ctx, base);
+}
+
 // ---- 23. Elemental gates count player 3 ---------------------------------------------------------------------------
 // SSARecomp #62: with a Magic Skylander as player 3 right at Shattered Island's Magic gate, the gate stayed shut and
 // asked for a Magic Skylander; an Earth gate the same for an Earth player 3 (kit matrix run 6, 2026-12-09). Alone at
@@ -2136,4 +2556,22 @@ bool ExtraPlayersPickupTarget(PPCRegister& r30) {
   if (!On() || !g_player3 || g_third_resting || r30.u32 != 2) return false;
   r30.u64 = 3;
   return true;
+}
+
+// ---- 28. Gold on player 3's game-HUD panel --------------------------------------------------------------------------
+// The HUD update sub_826D4788 stores panel 0's gold at +1096 (0x826D5248, stw r3,1096(r31)): the player of user 0's
+// property bag (his +300, resolved by sub_8223b830), its gold stat (sub_82954d28, read by sub_8220C988; 826D51DC..
+// 826D5244; a missing stat gives r30). Our second UIHUDMenu runs it with users 3/4 read for 0/1 (RemapScope), so that is
+// player 3's bag, and that is not his save object: a kit TEMP DIAG 2026-12-09 (run ssa_gold_p3_diag1): the second HUD
+// read 0 from object 46C83070 while g_third_saver was 476755C0, whose gold (the lib panel's, serial-checked in
+// UpdateThirdHud) is right; the coins he takes reach his figure (part 25 runs: figure gold 60).
+// The HUD sets the text from it once and latches +1066 (826D525C..826D5280); the game's gold event clears that only
+// for its own HUD, so the second HUD's latch is cleared where its update is called, when his gold changes.
+// Runs before 0x826D5248 (loc_826D5248, where the found and the missing-stat paths join, so both pass it): for the
+// second HUD only (r31 = g_hud2), r3 becomes the gold UpdateThirdHud read for his panel, when it has one. The game's
+// own HUD (r31 = 0x82C577B4) and every other value stay as they are; r3 only goes into the panel's gold field.
+void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) {
+  if (!g_hud2 || r31.u32 != g_hud2) return;
+  const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
+  if (gold >= 0) r3.u64 = uint32_t(gold);
 }
