@@ -55,6 +55,8 @@
 #include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
+#include "alchemy/xenos_dxt.h"
+#include "portal/player_ring.h"
 
 REXCVAR_DECLARE(bool, ultrawide_fov);
 REXCVAR_DECLARE(bool, ultrawide_hud);
@@ -73,6 +75,16 @@ bool On() {
 }
 
 uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
+
+// The level manager's current level hash (where_hook.cpp: zlib's CRC-32 of the name as rom\gamedata.lxb spells it).
+constexpr uint32_t kCurrentLevelHash = 0x82CA3700 + 12;
+// The game's state word: 2 while it runs, 1 once a level is asked for, 0 while one loads (the dev kit logs every
+// change of it next to the level hash; seen at every level change and chapter restart there). Read only.
+constexpr uint32_t kGameState = 0x82AA602C;
+// Counts the changes of "the level that runs" (the level hash in state 2, else 0), seen once a frame by the extra
+// players' update: a chapter restart loads the same level again (new materials, same hash), and this still changes.
+// What is made from one level's objects (player 3's ring material) is made again when it does.
+std::atomic<uint32_t> g_level_runs{0};
 
 // A zeroed guest block of `size` bytes in the system heap, made on first use and kept for the whole run; `fresh` says
 // whether this call made it (for a block that needs more than zeros).
@@ -685,6 +697,7 @@ constexpr float kRingLift = 0.3f;
 // 2026-12-06).
 std::atomic<uint32_t> g_hud_frames{0};        // UpdateThirdHud's calls
 std::atomic<uint32_t> g_scene_ring_frame{0};  // g_hud_frames + 1 when the ring was last drawn in the scene, 0 = never
+std::atomic<bool> g_scene_ring_game_look{false};  // that ring was the game's own look (its texture says "P3")
 constexpr uint32_t kSceneRingFrames = 8;
 bool SceneRingLately() {
   const uint32_t at = g_scene_ring_frame.load(std::memory_order_relaxed);
@@ -792,7 +805,11 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
   g_hud_frames.fetch_add(1, std::memory_order_relaxed);
   hud.ring = ThirdRing(base, third, hud);
-  hud.ring_badge_only = SceneRingLately();
+  // The ring drawn in the scene lately: as the band, the lib adds the "P3" badge; in the game's own look the texture
+  // has its own "P3" and nothing comes from the lib.
+  const bool scene_ring = SceneRingLately();
+  if (scene_ring && g_scene_ring_game_look.load(std::memory_order_relaxed)) hud.ring = false;
+  hud.ring_badge_only = scene_ring;
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
   hud.panel = !GameHudForThird();
   last = hud;
@@ -1131,6 +1148,7 @@ REX_HOOK_RAW(sub_8278AFD0) {
 extern "C" void sub_82903290(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_82147EB0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_82903910(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_8262C720(PPCContext& __restrict ctx, uint8_t* base);  // a material by its name hash
 namespace {
 constexpr uint32_t kLineMaterial = 0x82BB49EC;
 constexpr int kRingSegments = 24;
@@ -1143,6 +1161,121 @@ void PutFloat(uint8_t* base, uint32_t address, float value) {
   PutWord(base, address, bits);
 }
 
+// A loaded material by its name hash: sub_8262C720(name object) searches the package tables' skip lists, sorted by the
+// material's +4 = its name hash and compared by that hash only (research p3-hud-from-game.md, "materials by name"), so
+// {an empty text, hash} finds it. Asked once per level run (g_level_runs: the level's materials are new each time it loads).
+uint32_t g_ringmat_block = 0, g_ringmat_run = 0, g_ringmat = 0;
+uint32_t RingMaterialByHash(PPCContext& __restrict ctx, uint8_t* base, uint32_t hash, uint32_t run) {
+  if (run == g_ringmat_run) return g_ringmat;
+  const uint32_t block = LazyBlock(g_ringmat_block, 16);
+  if (!block) return 0;
+  rex::memory::store_and_swap<uint32_t>(base + block + 0, block + 8);  // the name's text: empty (block + 8 is zero)
+  rex::memory::store_and_swap<uint32_t>(base + block + 4, hash);
+  const uint64_t r3 = ctx.r3.u64;
+  ctx.r3.u64 = block;
+  sub_8262C720(ctx, base);
+  g_ringmat = HeapPointer(ctx.r3.u32) ? ctx.r3.u32 : 0;
+  ctx.r3.u64 = r3;
+  g_ringmat_run = run;
+  return g_ringmat;
+}
+
+// Player 3's ring the way the game draws players 1 and 2's (Core of Light #183, owner 2026-12-08: the ring under player
+// 3 should look like theirs). Player 1's ring is the level instance PlayerIdentifier_0_Instance of the model
+// player01_icon with the material playeridentifiermtl_0 (name hash F701AF30) and the texture icon_p1_01 (128 x 128
+// DXT5, tiled, one level). Kit runs 2026-12-09: drawn on one square with uv 0..1 that material shows player 1's ring in
+// the game's look and size (ssa_ring_hash_quad); its layout (ring_mat_dump.py, ring_tex_find2.py): +0x20 the count of
+// its 16-byte parameter records, +0x24 a pointer to them (+0x40 of the material itself), +0x34 a list {count 1,
+// records} of 24-byte sampler records {name hash C5D22A50, 0, 0, texture object, 0, 1}. The texture object has the D3D
+// header at +0x14 (sub_8213A428 hands texture + 20 to the sampler setter) and so its fetch constant at +0x30; the
+// objects stand 0x120 apart. Its base address is in the 0xA0000000 view of physical memory (0xB7FF8000 there).
+// Player 3's copy: the material with +0x24 at the copy's own records and +0x34 at a list and record of our own that
+// name a copy of the texture object, whose fetch constant points at player 3's pixels. Those are player 1's, read from
+// guest memory at run time, made player 3's by the lib (MakePlayerRing: blue, "P3" in round strokes, the glow rebuilt)
+// and written back as tiled DXT5 into a block of physical memory (the GPU reads textures there; the physical system
+// heap hands out addresses in the 0xA0000000 view like the game's). No picture of the game is in the code. 0 when
+// anything doesn't look as expected; the line material's band stands in then.
+constexpr uint32_t kRingMaterialP1 = 0xF701AF30;
+constexpr uint32_t kTexFetch = 0x30;   // the D3D header at +0x14, its fetch constant at +0x1C
+constexpr uint32_t kTexObject = 0x120; // the texture objects' size (41CBD9B0, the next at 41CBDAD0)
+constexpr uint32_t kRingSize = 128;
+constexpr uint32_t kRingBytes = kRingSize / 4 * kRingSize / 4 * 16;  // DXT5, 32 x 32 blocks
+constexpr uint32_t kMaxRecords = 64;
+uint32_t g_ring3_pixels = 0;   // physical block with player 3's pixels (made once)
+uint32_t g_ring3_objects = 0;  // material copy, list, record and texture object copy (filled again each level)
+uint32_t g_ring3_run = 0, g_ring3_material = 0;
+
+uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
+  // Only while a level runs: during a load the old level's objects go away, and the copy points at some of them.
+  if (Word(base, kGameState) != 2) return 0;
+  // Made once per level run; before the first one is counted (run 0, g_ring3_run's start) the band stands in.
+  const uint32_t run = g_level_runs.load(std::memory_order_relaxed);
+  if (run == g_ring3_run) return g_ring3_material;
+  g_ring3_run = run;
+  g_ring3_material = 0;
+  const uint32_t p1 = RingMaterialByHash(ctx, base, kRingMaterialP1, run);
+  if (!HeapPointer(p1)) return 0;
+  const uint32_t count = Word(base, p1 + 0x20);
+  const uint32_t list = Word(base, p1 + 0x34);
+  if (count == 0 || count > kMaxRecords || Word(base, p1 + 0x24) != p1 + 0x40 || !HeapPointer(list) ||
+      Word(base, list) != 1) {
+    return 0;
+  }
+  const uint32_t records = Word(base, list + 4);
+  if (!HeapPointer(records)) return 0;
+  const uint32_t tex = Word(base, records + 12);
+  if (!HeapPointer(tex)) return 0;
+  // The fetch constant: a texture (type 2), DXT4_5 (0x14), endian 1 (8in16, what DecodeXenosDxt / EncodeXenosDxt5
+  // read and write), 128 x 128.
+  const uint32_t fc = tex + kTexFetch;
+  const uint32_t w0 = Word(base, fc), w1 = Word(base, fc + 4), w2 = Word(base, fc + 8);
+  if ((w0 & 3) != 2 || (w1 & 0x3F) != 0x14 || ((w1 >> 6) & 3) != 1 ||
+      w2 != ((kRingSize - 1) | ((kRingSize - 1) << 13))) {
+    return 0;
+  }
+  const bool tiled = (w0 >> 31) != 0;
+  auto* memory = rex::system::kernel_state()->memory();
+  if (!g_ring3_pixels) {
+    const uint8_t* src = memory->TranslatePhysical(w1 & 0xFFFFF000u);
+    const auto p1_image = skylanders::alchemy::DecodeXenosDxt(src, kRingBytes, kRingSize, kRingSize,
+                                                              skylanders::alchemy::Dxt::kDxt5, tiled);
+    if (!p1_image) return 0;
+    const auto p3 = skylanders::portal::MakePlayerRing(
+        skylanders::portal::RingImage{int(kRingSize), int(kRingSize), p1_image->pixels}, 3);
+    if (!p3) {
+      REXLOG_WARN("Extra players: player 1's ring texture doesn't look like a ring; player 3 keeps the band");
+      return 0;
+    }
+    const std::vector<uint8_t> bytes = skylanders::alchemy::EncodeXenosDxt5(
+        skylanders::alchemy::RgbaImage{p3->width, p3->height, p3->rgba}, tiled);
+    if (bytes.size() < kRingBytes) return 0;
+    const uint32_t block = memory->SystemHeapAlloc(uint32_t(bytes.size()), 4096, rex::memory::kSystemHeapPhysical);
+    if (!block) return 0;
+    std::memcpy(memory->TranslatePhysical(block), bytes.data(), bytes.size());
+    g_ring3_pixels = block;
+    REXLOG_INFO("Extra players: player 3's ring made from player 1's (texture {:08X})", block);
+  }
+  // The material copy, then the list {1, record}, the record, the texture object copy (16-aligned each).
+  const uint32_t list_at = 0x40 + 16 * kMaxRecords, record_at = list_at + 16, tex_at = record_at + 32;
+  if (!LazyBlock(g_ring3_objects, tex_at + kTexObject)) return 0;
+  const uint32_t mat = g_ring3_objects, mylist = mat + list_at, myrecord = mat + record_at, mytex = mat + tex_at;
+  std::memcpy(base + mat, base + p1, 0x40 + 16 * count);
+  std::memcpy(base + myrecord, base + records, 24);
+  std::memcpy(base + mytex, base + tex, kTexObject);
+  PutWord(base, mat + 0x24, mat + 0x40);
+  PutWord(base, mat + 0x34, mylist);
+  PutWord(base, mylist, 1);
+  PutWord(base, mylist + 4, myrecord);
+  PutWord(base, myrecord + 12, mytex);
+  // Base address -> our pixels; one level (mip_max_level 0, no mip address), as player 1's has.
+  PutWord(base, mytex + kTexFetch + 4, (w1 & 0xFFFu) | (g_ring3_pixels & 0xFFFFF000u));
+  PutWord(base, mytex + kTexFetch + 16, Word(base, fc + 16) & ~(0xFu << 6));
+  PutWord(base, mytex + kTexFetch + 20, Word(base, fc + 20) & 0xFFFu);
+  g_ring3_material = mat;
+  REXLOG_INFO("Extra players: player 3's ring material {:08X} (from {:08X}, texture object {:08X})", mat, p1, tex);
+  return mat;
+}
+
 void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t third) {
   // Hidden whenever player 3's panel is (UpdateThirdHud): the HUD off, a cutscene, the players' panels hidden, the
   // portal prompt (code review 2026-12-06).
@@ -1151,13 +1284,17 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
     return;
   }
   const uint32_t entity = Word(base, third + 12);
-  const uint32_t material = Word(base, kLineMaterial);
+  // The game's own look first (player 1's ring material with player 3's texture, ThirdRingMaterial), one square with
+  // the texture's whole 0..1 as the game's ring model has; the line material's band when that isn't possible.
+  const uint32_t game_look = ThirdRingMaterial(ctx, base);
+  const bool quad = game_look != 0;
+  const uint32_t material = quad ? game_look : Word(base, kLineMaterial);
   if (!HeapPointer(entity) || material == 0) return;
   const float cx = WordFloat(base, entity + 52), cy = WordFloat(base, entity + 56), cz = WordFloat(base, entity + 60);
   static std::atomic<bool> told{false};
   if (!told.exchange(true)) {
-    REXLOG_INFO("Extra players: player 3's ring in the scene (material {:08X}, at {:.1f} {:.1f} {:.1f})", material, cx,
-                cy, cz);
+    REXLOG_INFO("Extra players: player 3's ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f})",
+                quad ? "the game's look" : "band", material, cx, cy, cz);
   }
   const uint64_t r1 = ctx.r1.u64;
   const uint32_t frame = uint32_t((r1 - 1024) & ~uint64_t(15));
@@ -1166,8 +1303,8 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
   ctx.r3.u64 = mesh;
   ctx.r4.u64 = material;
   ctx.r5.u64 = 19;
-  ctx.r6.u64 = 2 * (kRingSegments + 1);
-  ctx.r7.u64 = 6 * kRingSegments;
+  ctx.r6.u64 = quad ? 4 : 2 * (kRingSegments + 1);
+  ctx.r7.u64 = quad ? 6 : 6 * kRingSegments;
   ctx.r8.u64 = 0;
   sub_82903290(ctx, base);
   // No room (the begin's failure path: flag +156 and vertex buffer +116 zeroed, a fallback descriptor at +112): no
@@ -1179,42 +1316,60 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
     return;
   }
   const uint32_t desc = Word(base, mesh + 112);
-  // kRingSegments + 1 columns: the last is the first again with u = 1, so the closing segment isn't the whole texture
-  // backwards (code review 2026-12-06).
-  for (int k = 0; k <= kRingSegments; ++k) {
-    const float t = 6.2831853f * float(k) / float(kRingSegments);
-    for (int edge = 0; edge < 2; ++edge) {
-      const float r = edge ? kRingRadius : kRingRadius - kRingBand;
-      const uint32_t slot = Word(base, mesh + 124);
-      const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
-      PutFloat(base, colour + 0, 1.0f);
-      PutFloat(base, colour + 4, 1.0f);
-      PutFloat(base, colour + 8, 1.0f);
-      PutFloat(base, colour + 12, 1.0f);
-      PutFloat(base, uv + 0, float(k) / float(kRingSegments));
-      PutFloat(base, uv + 4, float(edge));
-      PutFloat(base, pos + 0, cx + r * std::cos(t));
-      PutFloat(base, pos + 4, cy + r * std::sin(t));
-      PutFloat(base, pos + 8, cz + kRingLift);
-      ctx.r3.u64 = mesh;
-      ctx.r4.u64 = pos;
-      sub_82147EB0(ctx, base);
-    }
-  }
+  // White, as the game's line and rings write it: the texture brings the colour (kit run ssa_ring_white).
+  const auto vertex = [&](float x, float y, float u, float v) {
+    const uint32_t slot = Word(base, mesh + 124);
+    const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
+    PutFloat(base, colour + 0, 1.0f);
+    PutFloat(base, colour + 4, 1.0f);
+    PutFloat(base, colour + 8, 1.0f);
+    PutFloat(base, colour + 12, 1.0f);
+    PutFloat(base, uv + 0, u);
+    PutFloat(base, uv + 4, v);
+    PutFloat(base, pos + 0, x);
+    PutFloat(base, pos + 4, y);
+    PutFloat(base, pos + 8, cz + kRingLift);
+    ctx.r3.u64 = mesh;
+    ctx.r4.u64 = pos;
+    sub_82147EB0(ctx, base);
+  };
   const uint32_t stride = 2 * Word(base, mesh + 160);
-  uint32_t at = Word(base, mesh + 128);
-  for (int k = 0; k < kRingSegments; ++k) {
-    const uint16_t i0 = uint16_t(2 * k), o0 = uint16_t(2 * k + 1);
-    const uint16_t i1 = uint16_t(2 * (k + 1)), o1 = uint16_t(i1 + 1);
-    for (const uint16_t index : {i0, i1, o0, o0, i1, o1}) {
-      rex::memory::store_and_swap<uint16_t>(base + at, index);
-      at += stride;
+  uint32_t at = 0;
+  const auto index = [&](uint16_t i) {
+    rex::memory::store_and_swap<uint16_t>(base + at, i);
+    at += stride;
+  };
+  if (quad) {
+    // One square under the player, the texture's whole 0..1 (kit run ssa_ring_hash_quad: player 1's material drawn so
+    // matched his own ring's look and size at kRingRadius).
+    vertex(cx - kRingRadius, cy - kRingRadius, 0.0f, 0.0f);
+    vertex(cx + kRingRadius, cy - kRingRadius, 1.0f, 0.0f);
+    vertex(cx - kRingRadius, cy + kRingRadius, 0.0f, 1.0f);
+    vertex(cx + kRingRadius, cy + kRingRadius, 1.0f, 1.0f);
+    at = Word(base, mesh + 128);
+    for (const uint16_t i : {0, 1, 2, 2, 1, 3}) index(i);
+  } else {
+    // kRingSegments + 1 columns: the last is the first again with u = 1, so the closing segment isn't the whole
+    // texture backwards (code review 2026-12-06).
+    for (int k = 0; k <= kRingSegments; ++k) {
+      const float t = 6.2831853f * float(k) / float(kRingSegments);
+      for (int edge = 0; edge < 2; ++edge) {
+        const float r = edge ? kRingRadius : kRingRadius - kRingBand;
+        vertex(cx + r * std::cos(t), cy + r * std::sin(t), float(k) / float(kRingSegments), float(edge));
+      }
+    }
+    at = Word(base, mesh + 128);
+    for (int k = 0; k < kRingSegments; ++k) {
+      const uint16_t i0 = uint16_t(2 * k), o0 = uint16_t(2 * k + 1);
+      const uint16_t i1 = uint16_t(2 * (k + 1)), o1 = uint16_t(i1 + 1);
+      for (const uint16_t i : {i0, i1, o0, o0, i1, o1}) index(i);
     }
   }
   PutWord(base, mesh + 128, at);
   ctx.r3.u64 = mesh;
   sub_82903910(ctx, base);
   ctx.r1.u64 = r1;
+  g_scene_ring_game_look.store(quad, std::memory_order_relaxed);
   g_scene_ring_frame.store(g_hud_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 }  // namespace
@@ -1356,10 +1511,6 @@ bool ExtraPlayersKeyLock(PPCRegister& r28) {
 // he came in after the two players were announced, could hit only player 2 and walked on invisible after his death).
 // The level manager's current level hash (0x82CA3700 + 12, where_hook.cpp: zlib's CRC-32 of the name as rom\gamedata.lxb
 // spells it) against the nine arenas there, PvP_Level_001..010 without 005 (hashes from Python's zlib.crc32). Read only.
-constexpr uint32_t kCurrentLevelHash = 0x82CA3700 + 12;
-// The game's state word: 2 while it runs, 1 once a level is asked for, 0 while one loads (the dev kit logs every
-// change of it next to the level hash; seen at every level change and chapter restart there). Read only.
-constexpr uint32_t kGameState = 0x82AA602C;
 constexpr uint32_t kArenaHashes[] = {0xEF5B26D3, 0x76527769, 0x015547FF, 0x9F31D25C, 0x713FB370,
                                      0x063883E6, 0x96879E77, 0xE180AEE1, 0x81472704};
 
@@ -1485,6 +1636,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t level_now = Word(base, kGameState) == 2 ? Word(base, kCurrentLevelHash) : 0;
   if (level_now != g_settled_level) {
     g_settled_level = level_now;
+    g_level_runs.fetch_add(1, std::memory_order_relaxed);
     g_settled_since = now;
     g_settled_frames = 0;
   } else if (g_settled_frames < 1000) {
