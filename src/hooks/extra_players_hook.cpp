@@ -65,10 +65,12 @@ REXCVAR_DECLARE(bool, ultrawide_hud);
 REXCVAR_DEFINE_BOOL(extra_players, false, "Gameplay",
                     "Experimental: a third Skylander figure on the portal plays as player 3, with the fourth "
                     "controller and a small panel of its own above player 1's HUD");
-#if defined(SKYLANDERS_DEVKIT)
-// Dev kit only (the four-player work, research/ssa-4p-code-map.md): a fourth figure can join as player 4.
-REXCVAR_DEFINE_BOOL(extra_players_four, false, "Gameplay", "Dev kit: with extra_players, a fourth figure plays as player 4");
-#endif
+// The four-player work (research/ssa-4p-code-map.md): with extra_players on, a fourth figure can join as player 4. A dev
+// kit setting while it was built (2026-12-08/09); a settings row since its kit runs passed (join, walk, leave, level
+// load, needs-rest of players 3 and 4, Gather from each, the 3-player runs unchanged; 2026-12-09).
+REXCVAR_DEFINE_BOOL(extra_players_four, false, "Gameplay",
+                    "Experimental, with extra_players: a fourth Skylander figure on the portal plays as player 4, with "
+                    "the third controller and a panel above player 2's HUD");
 
 namespace {
 
@@ -79,18 +81,13 @@ bool On() {
   return on;
 }
 
-// The extra players a figure can be given to: player 3 only until player 4's input, HUD page and spawn place are done
-// (research/ssa-4p-code-map.md); player 4's slot runs nowhere before. A dev kit build can let a fourth figure in for
-// its test runs (--extra_players_four=true); a release build has no such setting. Read at first use, after the
-// command line (as On()).
-#if defined(SKYLANDERS_DEVKIT)
+// The extra players a figure can be given to: player 3, and player 4 with extra_players_four (its settings row asks for a
+// restart, as extra_players'); with it off, player 4's slot runs nowhere. Read at first use, after the command line
+// (as On()).
 int PlayableExtras() {
   static const int n = (On() && REXCVAR_GET(extra_players_four)) ? 2 : 1;
   return n;
 }
-#else
-constexpr int PlayableExtras() { return 1; }
-#endif
 
 uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
 
