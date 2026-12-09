@@ -920,3 +920,7 @@ above and docs/roadmap.md.
 ## 2026-12-08: shared libraries
 
 - player 3 joins with A (SSA); Soul Gems for Core of Light
+
+## 2026-12-09: shared libraries
+
+- Soul Gems page in the game's achievements list
