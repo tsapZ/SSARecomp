@@ -1988,7 +1988,7 @@ constexpr uint32_t kUiSystem = 0x82C590B0u;
 constexpr uint32_t kHudMenu = 0x82C577B4u;
 constexpr uint32_t kSecondRecord = 8;
 constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
-constexpr float kSecondHudRise = 120.0f;    // layout units (the screen is 480 high, y up): player 1's panel height
+constexpr float kSecondHudRise = 76.0f;     // layout units (480 high, y up): just above player 1's panel (120 left a gap)
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
 constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
 uint32_t g_hud2 = 0;                        // the second UIHUDMenu, 0 until made
