@@ -1806,8 +1806,14 @@ bool ExtraJoinIdle(uint8_t* base, int slot) {
   };
   return !has_user(kSession) && !has_user(kSpawnMgr + 124);
 }
+// The screen's player (+72) is his pad word, as the game's join hands it on (sub_827E9780's r31): 3 for player 3,
+// 4 for player 4 (3., his control user is 2). Kit run ssa_p4_death 2026-12-09 14:11: player 4's tired figure put
+// back on brought the screen with +72 = 4, and a comparison with his control user left it up for good.
+bool ExtraRestScreenUp(uint8_t* base, int slot) {
+  return Word(base, kSession + 52) == 4 && Word(base, kSession + 72) == kExtraPlayer[slot];
+}
 void QueueExtraRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, uint32_t n, int slot) {
-  if (Word(base, kSession + 52) != 4 || Word(base, kSession + 72) != kExtraUser[slot]) return;
+  if (!ExtraRestScreenUp(base, slot)) return;
   const uint64_t old_r1 = ctx.r1.u64;
   const uint32_t buf = ctx.r1.u32 - 256;
   ctx.r1.u64 = old_r1 - 512;
@@ -1835,7 +1841,7 @@ void QueueExtraRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, 
 // (moved into struct ExtraPlayer above part 4: rest_screen_ended)
 void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, int slot) {
   ExtraPlayer& extra = g_extras[slot];
-  const bool up = Word(base, kSession + 52) == 4 && Word(base, kSession + 72) == kExtraUser[slot];
+  const bool up = ExtraRestScreenUp(base, slot);
   if (!up) {
     extra.rest_screen_ended = false;
     return;
