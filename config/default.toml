@@ -1360,3 +1360,14 @@ registers = ["r4", "r17"]
 address = 0x82754F70
 name = "ExtraPlayersGateElement"
 registers = ["r1", "r27", "r30", "r31", "f29"]
+
+# Extra players 24 (CoL #183, kit 2026-12-09): a talk's buttons. The talk box's update sub_826C1930 takes the held
+# (+144) and pressed (+148) buttons of pads 0 and 1 only (r11 = 0x82BC8DE8, 252 bytes a pad) into r25 / r24, so player
+# 3 couldn't speed a talk up by holding A as players 1 and 2 can. Runs before 0x826C1B28 (lfs f26,136(r26), after both
+# pads are read; not a branch target): with player 3 in, his pad joins r25 (and r24 when the talk's +63 lets presses
+# count), unless the talk leaves pad 0 or pad 1 out (+65 / +66). Found with a read watch on pad 2's held buttons while
+# pad 2 held A in a talk.
+[[midasm_hook]]
+address = 0x826C1B28
+name = "ExtraPlayersTalkButtons"
+registers = ["r24", "r25", "r31"]
