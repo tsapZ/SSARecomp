@@ -1640,6 +1640,9 @@ void EndThirdRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr)
 // port have changed places, the ports go back and the controllers of the two users change places in the lib's input
 // map instead (as the Players screen moves them): the one who pressed A stays player 2, the other controller is
 // player 3's, and the game, the lib and player 3's code agree on it. Any other order of the ports is left alone.
+// The read (sub_82854A20) takes the port from +4 at each call, for the state, the capabilities and the call at
+// +188 (sub_82853F40); the session's pad table stayed 0 1 2 through the join. The swap's own frame still read the
+// old ports (the pads are read before this hook).
 constexpr uint32_t kGamePads = 0x82BC8DE8;
 constexpr uint32_t kGamePadSize = 252;
 constexpr uint32_t kGamePadPort = 4;
@@ -1649,24 +1652,40 @@ void KeepThirdPort(uint8_t* base) {
   if (ports[kThirdUser] == kThirdUser) return;
   const uint32_t other = ports[kThirdUser];
   if (other >= kThirdUser || ports[other] != kThirdUser) {
+    // Before the game sets its pad states up they read 0 0 0 0: only an order of all four ports gets a line.
+    uint32_t seen = 0;
+    for (const uint32_t port : ports) seen |= port < 4 ? 1u << port : 0x10u;
     static uint32_t logged = 0xFFFFFFFFu;
     const uint32_t key = ports[0] | ports[1] << 8 | ports[2] << 16 | ports[3] << 24;
-    if (key != logged) {
+    if (seen == 0xFu && key != logged) {
       logged = key;
-      REXLOG_WARN("Extra players: the game's controller ports are {} {} {} {}; not a swap with player 3's, left alone",
+      REXLOG_INFO("Extra players: the game's controller ports are {} {} {} {}; not a swap with player 3's, left alone",
                   ports[0], ports[1], ports[2], ports[3]);
     }
     return;
   }
-  std::vector<rex::input::DeviceId> to_other, to_third;
+  // Controllers only: the keyboard keeps its player (keyboard_player), and so does the co-op guest's network pad
+  // (skylanders-portal network_pad.cpp, device "NPAD", always player 2). A device moved to its own connection slot
+  // follows that slot again (nullopt), as on the Players screen.
+  constexpr uint64_t kNetworkPad = 0x4E504144;
+  std::vector<skylanders::menu_input::ConnectedDevice> to_other, to_third;
   for (const skylanders::menu_input::ConnectedDevice& device : skylanders::menu_input::ConnectedDevices()) {
-    if (device.user == kThirdUser) to_other.push_back(device.id);
-    else if (device.user == other) to_third.push_back(device.id);
+    if (device.keyboard || uint64_t(device.id) == kNetworkPad) continue;
+    if (device.user == kThirdUser) to_other.push_back(device);
+    else if (device.user == other) to_third.push_back(device);
   }
-  for (const rex::input::DeviceId id : to_other) skylanders::menu_input::SetDevicePlayer(id, other);
-  for (const rex::input::DeviceId id : to_third) skylanders::menu_input::SetDevicePlayer(id, kThirdUser);
+  auto move = [](const skylanders::menu_input::ConnectedDevice& device, uint32_t user) {
+    skylanders::menu_input::SetDevicePlayer(device.id,
+                                            device.natural_user == user ? std::optional<uint32_t>() : user);
+  };
+  for (const skylanders::menu_input::ConnectedDevice& device : to_other) move(device, other);
+  for (const skylanders::menu_input::ConnectedDevice& device : to_third) move(device, kThirdUser);
   rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * other + kGamePadPort, other);
   rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * kThirdUser + kGamePadPort, kThirdUser);
+  // The A that made the game swap is still counted for the user its controller had then (TakeUserPresses): thrown
+  // away for both users, so player 3's code doesn't take player 2's join press for his (code review).
+  skylanders::menu_input::TakeUserPresses(kThirdUser);
+  skylanders::menu_input::TakeUserPresses(other);
   REXLOG_INFO("Extra players: the game gave player {} the fourth controller's port; the controllers changed places "
               "instead ({} to player {}, {} to player 3), player 3 keeps the fourth port", other + 1, to_other.size(),
               other + 1, to_third.size());
