@@ -2406,3 +2406,18 @@ void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r3
   r25.u64 = r25.u32 | Word(base, pad + 144);
   if (Word(base, talk + 60) & 0xFF) r24.u64 = r24.u32 | Word(base, pad + 148);  // +63, the lowest byte of +60
 }
+
+// ---- 25. Pickups fly to player 3 too -------------------------------------------------------------------------------
+// CoL #183: player 3 got no gold. A pickup (gold, food; the loot classes' update sub_827395F8) chooses whom it flies to
+// in sub_82736280: the nearest player within its radius (+184) that isn't flagged (+420 bit 3), over sub_82821220(r30)
+// for r30 = 0 and 1 only (827362D0..827363C4, cmpwi r30,2). The collect (sub_8273B3D8) gives the gold to that player's
+// own data (sub_8275A440: his property bag at +300, no player index), so player 3 gets what flies to him.
+// Runs before 0x827363C0 (cmpwi cr6,r30,2, after loc_827363BC's addi; not a branch target): with player 3 in and not
+// resting, r30 = 2 (players 1 and 2 done) becomes 3 and the loop runs once more from its top (loc_827362D0) for control
+// user 3 (sub_82821220 takes the control user: HUD diag 2026-12-05). r30 = 4 after that pass falls through the game's
+// own compare and ends the loop. Only r30 changes; the lookup and the handle copy are the game's own.
+bool ExtraPlayersPickupTarget(PPCRegister& r30) {
+  if (!On() || !g_player3 || g_third_resting || r30.u32 != 2) return false;
+  r30.u64 = 3;
+  return true;
+}
