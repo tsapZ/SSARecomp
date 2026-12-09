@@ -1636,6 +1636,52 @@ void ExtraPlayersPausePads(PPCRegister& bound) {
   if (On() && AnyExtra()) bound.u32 += 2 * 252;
 }
 
+// The menu owner's name (code review 2026-12-09, four players): six places pass the owner above to the spawn manager's
+// name functions as a PLAYER INDEX: sub_826CED18 and sub_826CCE58 to sub_827F24D8 (the stats page's name, and the one
+// it shows while you rename), sub_826D0340 and sub_8275BEC8 to sub_827F2758 (a nickname cleared), sub_826D59B8 twice
+// to sub_827EC8A8 (a rename stored). Found with debug/kit/field_readers.py over every read of sub_82204058() + 8800:
+// the other 26 pass it to sub_82821220 (a player by his control user: player 4 found on 2) or compare it with 0 and
+// 1. For players 1 to 3 the pad and the index are the same number. Player 4's pad is 2 (control user 2, the third
+// controller) and his index 4; index 2 is the companion's name at +221, the scratch the decorated name is built in,
+// so the stats page's sub_827F24D8 would have copied that buffer onto itself. At these six calls (by return address)
+// the pad of an extra player whose pad and index differ becomes his index, only while he plays.
+namespace {
+bool OwnerNameCall(uint32_t lr) {
+  switch (lr) {
+    case 0x826CEDA0:  // sub_826CED18 -> sub_827F24D8
+    case 0x826CCE7C:  // sub_826CCE58 -> sub_827F24D8
+    case 0x826D0488:  // sub_826D0340 -> sub_827F2758
+    case 0x8275C3D8:  // sub_8275BEC8 -> sub_827F2758
+    case 0x826D5AB0:  // sub_826D59B8 -> sub_827EC8A8
+    case 0x826D5B2C:  // sub_826D59B8 -> sub_827EC8A8
+      return true;
+    default:
+      return false;
+  }
+}
+
+void OwnerPadToIndex(PPCContext& ctx) {
+  if (!On() || !OwnerNameCall(uint32_t(ctx.lr))) return;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (kExtraUser[slot] != kExtraPlayer[slot] && g_extras[slot].player && ctx.r4.u32 == kExtraUser[slot]) {
+      ctx.r4.u64 = kExtraPlayer[slot];
+      return;
+    }
+  }
+}
+}  // namespace
+
+extern "C" void __imp__sub_827F2758(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827F2758) {
+  OwnerPadToIndex(ctx);
+  __imp__sub_827F2758(ctx, base);
+}
+extern "C" void __imp__sub_827EC8A8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_827EC8A8) {
+  OwnerPadToIndex(ctx);
+  __imp__sub_827EC8A8(ctx, base);
+}
+
 // Back opens the stats only while no player is busy: the loop at loc_826D8828 takes the players by sub_82821220(r31) for
 // r31 < 2 and refuses when one's component at +400 (its +24 -> +8) is one of five types (the hashes in r15, r19..r22).
 // Player 3 wasn't looked at, so he could open the stats where players 1 and 2 can't (code review 2026-12-05). With him
@@ -2611,6 +2657,7 @@ REX_HOOK_RAW(sub_828793E0) {
 }
 extern "C" void __imp__sub_827F24D8(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827F24D8) {
+  OwnerPadToIndex(ctx);  // 16.: the menu owner's pad -> player 4's index (two of its callers)
   if (g_hud2_names && ctx.r4.u32 < 2) ctx.r4.u64 = ctx.r4.u32 + 3;
   __imp__sub_827F24D8(ctx, base);
 }
