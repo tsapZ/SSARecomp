@@ -462,6 +462,7 @@ uint32_t g_session_block = 0;
 // The pad table's word for player 3 starts as pad 3 (layer 1's answer before): loads read it, stores change it.
 void SeedSessionBlock(uint8_t* base, uint32_t block) {
   rex::memory::store_and_swap<uint32_t>(base + block + 32, 3);
+  rex::memory::store_and_swap<uint32_t>(base + block + 36, 4);  // player 4's: pad 4 (read from user 2's)
 }
 uint32_t SessionBlock(uint8_t* base) {
   bool fresh = false;
@@ -750,6 +751,10 @@ bool g_have_view = false;
 void ForgetView() {
   std::lock_guard lock(g_view_mutex);
   g_have_view = false;
+}
+// When one extra player leaves or rests while the other plays on, the matrix stays for the other's ring.
+void ForgetViewUnlessOther(int slot) {
+  if (!g_extras[1 - slot].player) ForgetView();
 }
 
 extern "C" void __imp__sub_826340A0(PPCContext& __restrict ctx, uint8_t* base);
@@ -1692,7 +1697,7 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
   extra.rest_level = Word(base, kCurrentLevelHash);
   extra.rest_reload = false;
   DeleteExtra(ctx, base, slot);
-  ForgetView();
+  ForgetViewUnlessOther(slot);
   REXLOG_INFO("Extra players: the game's needs-rest screen for player {} ended at once; he rests until his figure "
               "leaves", kExtraUser[slot]);
 }
@@ -1758,6 +1763,13 @@ void KeepThirdPort(uint8_t* base) {
               other + 1, to_third.size());
 }
 
+// The extra players a figure can be given to: player 3 only until player 4's input, HUD page and spawn place are done
+// (research/ssa-4p-code-map.md); player 4's slot runs nowhere before.
+constexpr int kPlayableExtras = 1;
+// Each extra player's controller (the lib's input user): player 3 the fourth (30.), player 4 the third, which no player
+// of the game reads (its pad poll knows four users; research/ssa-4p-code-map.md, "player 4's numbers").
+constexpr uint32_t kExtraInput[kExtras] = {3, 2};
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   __imp__sub_8264A2D0(ctx, base);
@@ -1766,12 +1778,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const HandClock::time_point now = HandClock::now();
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepThirdPort(base);  // 30.: before player 3's presses are taken
-  g_extras[0].presses = skylanders::menu_input::TakeUserPresses(kThirdUser);
-  const uint32_t third = ExtraObject(base, 0);  // once a frame (code review 2026-12-05: it walks the player list)
-  const bool third_now = third != 0;
-  if (!third_now && g_extras[0].present) g_extras[0].gone_since = now;
-  if (third_now && !g_extras[0].present) g_extras[0].present_since = now;
-  g_extras[0].present = third_now;
+  for (int slot = 0; slot < kPlayableExtras; ++slot) {
+    g_extras[slot].presses = skylanders::menu_input::TakeUserPresses(kExtraInput[slot]);
+  }
   // How long the same level has run (state 2): a first give waits for 2 s and 120 frames of it (below; the window
   // before a load was about 1 s at 60 FPS, and the game may count it in frames, code review 2026-12-05). Before the
   // early returns, so every frame of a load or a level change resets it.
@@ -1785,83 +1794,97 @@ REX_HOOK_RAW(sub_8264A2D0) {
     ++g_settled_frames;
   }
   const bool settled = level_now != 0 && g_settled_frames >= 120 && now - g_settled_since > std::chrono::seconds(2);
-  // A fresh give's retry (below) waits for 2 s in a row with no join of player 3 under way (code review on 25459f7: a
-  // frame between the game taking his event and showing its prompt would pass ExtraJoinIdle once); a load breaks it.
-  // Looked at only while such a give waits for him.
-  if (g_extras[0].fresh_give_at == HandClock::time_point{} || g_extras[0].seen || Word(base, kGameState) != 2 ||
-      !ExtraJoinIdle(base, 0)) {
-    g_extras[0].join_idle_since = now;
-  }
-  // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
-  // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player 1
-  // is still there, and a give then was lost and came twice (kit run ssa_reload1: the state goes 1, 2 with the old
-  // level for about a second, 0, then 2).
-  if (g_extras[0].resting && Word(base, kGameState) != 2) {
-    g_extras[0].rest_reload = true;
-    g_extras[0].rest_load_at = now;
-  }
-  EndExtraRestScreen(ctx, base, mgr, 0);
-  UpdateExtraHud(base, mgr, 0, third);
-  // "Seen" only while a figure is player 3's: right after its figure left, the deleted player 3 stays in the list for
-  // a few frames, and a "seen" from then made the next give look like one after a level load (a second give and
-  // spawn, 2026-12-04 port test: players 1 and 2 were gone after it).
-  bool given = false;
-  for (uint32_t k = 0; k < 4; ++k) given = given || g_given[k] != 0;
-  if (third_now && given) {
-    g_extras[0].seen = true;
-    g_extras[0].fresh_give_at = HandClock::time_point{};  // he came: no retry of that give (code review on 25459f7)
-    g_extras[0].fresh_retries = 0;
-  }
   auto present = [&](uint32_t record) {
     const uint32_t holder = record ? Word(base, record) : 0;
     const uint32_t state = holder ? Word(base, holder) : 0;
     return state == 1 || state == 3;
   };
-  auto leave = [&](uint32_t n) {  // player 3's figure left the portal
+  auto leave = [&](uint32_t n) {  // an extra player's figure (record n, his) left the portal
+    const int slot = g_given_slot[n];
+    ExtraPlayer& extra = g_extras[slot];
+    const uint32_t number = kExtraUser[slot];
     // Not a second removal event while the screen we ended still shows (its event waits a frame in the queue).
-    if (!g_extras[0].rest_screen_ended) QueueExtraRemoved(ctx, base, mgr, n, 0);
+    if (!extra.rest_screen_ended) QueueExtraRemoved(ctx, base, mgr, n, slot);
     g_given[n] = 0;
-    DeleteExtra(ctx, base, 0);
-    SetExtraCharacter(3, 0);
-    ForgetView();
-    g_extras[0].seen = false;
-    g_extras[0].player = false;
-    g_extras[0].resting = false;
-    g_extras[0].rest_reload = false;
-    g_extras[0].fresh_give_at = HandClock::time_point{};
-    g_extras[0].fresh_retries = 0;
-    REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
+    DeleteExtra(ctx, base, slot);
+    SetExtraCharacter(number, 0);
+    ForgetViewUnlessOther(slot);
+    extra.seen = false;
+    extra.player = false;
+    extra.resting = false;
+    extra.rest_reload = false;
+    extra.fresh_give_at = HandClock::time_point{};
+    extra.fresh_retries = 0;
+    REXLOG_INFO("Extra players: player {}'s figure left the portal; player {} leaves", number, number);
     // 21.: still joined: his next figure comes in without A, or B leaves.
-    if (g_extras[0].joined) {
-      skylanders::PostPortalToast("Player 3: put a Skylander on the portal, or press B to leave.",
-                                  "Spieler 3: Setze einen Skylander auf das Portal oder dr\xC3\xBC"
-                                  "cke B zum Verlassen.");
+    if (extra.joined) {
+      const std::string en = fmt::format("Player {}: put a Skylander on the portal, or press B to leave.", number);
+      const std::string de = fmt::format("Spieler {}: Setze einen Skylander auf das Portal oder dr\xC3\xBC"
+                                         "cke B zum Verlassen.", number);
+      skylanders::PostPortalToast(en.c_str(), de.c_str());
     }
   };
-  // Player 3's figure leaving counts while player 3 is in the world, even with a player slot empty (player 2 lifted
-  // first: that went unseen, code review 2026-12-04); at a level load player 3 isn't in the list yet, so the records
-  // the game hasn't filled yet don't count as a leave. While he rests he isn't in the world either; then it counts
-  // while the game runs (state 2), so his figure lifted with a player slot empty isn't missed (code review 2026-12-05),
-  // and only in a settled level: his rest lasts into the next level now (below), whose first running frames come
-  // before the game fills the toy records again (code review 2026-12-05 on 78e57b0).
-  if (third_now || (g_extras[0].resting && settled)) {
-    for (uint32_t n = 0; n < 4; ++n) {
-      if (g_given[n] && !present(mgr + 4 + 88 * n)) leave(n);
+  uint32_t objects[kExtras] = {};  // each extra player's object this frame, 0 while he isn't in the world
+  for (int slot = 0; slot < kPlayableExtras; ++slot) {
+    ExtraPlayer& extra = g_extras[slot];
+    const uint32_t number = kExtraUser[slot];
+    const uint32_t object = ExtraObject(base, slot);  // once a frame (code review 2026-12-05: it walks the player list)
+    objects[slot] = object;
+    const bool in_world = object != 0;
+    if (!in_world && extra.present) extra.gone_since = now;
+    if (in_world && !extra.present) extra.present_since = now;
+    extra.present = in_world;
+    // A fresh give's retry (below) waits for 2 s in a row with no join of his under way (code review on 25459f7: a
+    // frame between the game taking his event and showing its prompt would pass ExtraJoinIdle once); a load breaks it.
+    // Looked at only while such a give waits for him.
+    if (extra.fresh_give_at == HandClock::time_point{} || extra.seen || Word(base, kGameState) != 2 ||
+        !ExtraJoinIdle(base, slot)) {
+      extra.join_idle_since = now;
+    }
+    // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
+    // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player
+    // 1 is still there, and a give then was lost and came twice (kit run ssa_reload1: the state goes 1, 2 with the old
+    // level for about a second, 0, then 2).
+    if (extra.resting && Word(base, kGameState) != 2) {
+      extra.rest_reload = true;
+      extra.rest_load_at = now;
+    }
+    EndExtraRestScreen(ctx, base, mgr, slot);
+    UpdateExtraHud(base, mgr, slot, object);
+    // "Seen" only while a figure is his: right after its figure left, the deleted player stays in the list for a few
+    // frames, and a "seen" from then made the next give look like one after a level load (a second give and spawn,
+    // 2026-12-04 port test: players 1 and 2 were gone after it).
+    if (in_world && ExtraRecord(slot) != 0) {
+      extra.seen = true;
+      extra.fresh_give_at = HandClock::time_point{};  // he came: no retry of that give (code review on 25459f7)
+      extra.fresh_retries = 0;
+    }
+    // His figure leaving counts while he is in the world, even with a player slot empty (player 2 lifted first: that
+    // went unseen, code review 2026-12-04); at a level load he isn't in the list yet, so the records the game hasn't
+    // filled yet don't count as a leave. While he rests he isn't in the world either; then it counts while the game
+    // runs (state 2), so his figure lifted with a player slot empty isn't missed (code review 2026-12-05), and only in
+    // a settled level: his rest lasts into the next level now (below), whose first running frames come before the game
+    // fills the toy records again (code review 2026-12-05 on 78e57b0).
+    if (in_world || (extra.resting && settled)) {
+      for (uint32_t n = 0; n < 4; ++n) {
+        if (g_given[n] && g_given_slot[n] == slot && !present(mgr + 4 + 88 * n)) leave(n);
+      }
+    }
+    // 21.: joined with no figure of his given (it left, or he was never given in this level) and not in the world: B
+    // on his controller leaves; his next figure waits for A again.
+    if (extra.joined && ExtraRecord(slot) == 0 && !extra.player &&
+        (extra.presses & rex::input::X_INPUT_GAMEPAD_B) != 0) {
+      extra.joined = false;
+      const std::string en = fmt::format("Player {} left the game.", number);
+      const std::string de = fmt::format("Spieler {} hat das Spiel verlassen.", number);
+      skylanders::PostPortalToast(en.c_str(), de.c_str());
+      REXLOG_INFO("Extra players: player {} pressed B with no figure of his on the portal; he left the game", number);
     }
   }
-  // 21.: joined with no figure of his given (it left, or he was never given in this level) and not in the world: B on
-  // his controller leaves; his next figure waits for A again.
-  bool given_now = false;
-  for (uint32_t k = 0; k < 4; ++k) given_now = given_now || g_given[k] != 0;
-  if (g_extras[0].joined && !given_now && !g_extras[0].player && (g_extras[0].presses & rex::input::X_INPUT_GAMEPAD_B) != 0) {
-    g_extras[0].joined = false;
-    skylanders::PostPortalToast("Player 3 left the game.", "Spieler 3 hat das Spiel verlassen.");
-    REXLOG_INFO("Extra players: player 3 pressed B with no figure of his on the portal; he left the game");
-  }
-  const uint32_t slot0 = Word(base, mgr + 5032), slot1 = Word(base, mgr + 5036);
+  const uint32_t p1_rec = Word(base, mgr + 5032), p2_rec = Word(base, mgr + 5036);
   // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
   // looked at before the game fills them.
-  if (!present(slot0) || !present(slot1)) return;
+  if (!present(p1_rec) || !present(p2_rec)) return;
   // No player 3 in arena battles (above), and nothing while a level loads: the hash can still be the old level's while
   // the old player 1 is in the list, and a give then went into the unload (code review 2026-12-05 on SSA #60; the
   // arenas' load had the same, see `again` below). In the main menu (above) his figure leaving still counts, there
@@ -1878,30 +1901,40 @@ REX_HOOK_RAW(sub_8264A2D0) {
       continue;
     }
     if (menu) continue;
-    if (rec == slot0 || rec == slot1 || Word(base, rec + 4) != 0) continue;
+    if (rec == p1_rec || rec == p2_rec || Word(base, rec + 4) != 0) continue;
+    // Whose: the extra player it was given to, else the first one with no figure of his (player 3 first). With
+    // every extra player given one it stays "too many" as in the game.
+    int slot = g_given[n] ? g_given_slot[n] : -1;
+    for (int s = 0; s < kPlayableExtras && slot < 0; ++s) {
+      if (ExtraRecord(s) == 0) slot = s;
+    }
+    if (slot < 0) continue;
+    ExtraPlayer& extra = g_extras[slot];
+    const uint32_t number = kExtraUser[slot];
+    const bool in_world = objects[slot] != 0;
     // 18.: a resting player 3 comes back when his figure leaves (leave() above) or in a new level. His rest ends once
     // that level has settled and player 1 is in it, give or not (the give below can follow in the same frame): ended
     // at once, it ended in the second before a new level's load, and from then on his figure lifted with a player
     // slot empty went unseen (code review 2026-12-05; player 1 can take ~10 s after a chapter's load, ssa61_chapter6).
-    if (g_extras[0].resting) {
-      const bool reloaded = g_extras[0].rest_reload && now - g_extras[0].rest_load_at > std::chrono::seconds(3);
-      if (Word(base, kCurrentLevelHash) == g_extras[0].rest_level && !reloaded) continue;
+    if (extra.resting) {
+      const bool reloaded = extra.rest_reload && now - extra.rest_load_at > std::chrono::seconds(3);
+      if (Word(base, kCurrentLevelHash) == extra.rest_level && !reloaded) continue;
       if (!settled || PlayerOfUser(base, 0) == 0) continue;
-      g_extras[0].resting = false;
-      g_extras[0].rest_reload = false;
+      extra.resting = false;
+      extra.rest_reload = false;
     }
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
     // again once it has been gone 3 s after it was in the world; once more only after it was seen again, or as a retry
     // 15 s after the last one (a queued node may wait for player 1: two gives then queued two, code review 2026-12-04).
-    const bool gone_long = !third_now && now - g_extras[0].gone_since > std::chrono::seconds(3);
-    const bool retry = g_extras[0].again_at != HandClock::time_point{} && now - g_extras[0].again_at > std::chrono::seconds(15);
+    const bool gone_long = !in_world && now - extra.gone_since > std::chrono::seconds(3);
+    const bool retry = extra.again_at != HandClock::time_point{} && now - extra.again_at > std::chrono::seconds(15);
     // And only with player 1 in the world: back from an arena battle (player 3 long gone) the give came the moment the
     // level hash changed, in the middle of the load, and that spawn was lost until the retry (kit run ssa_arena1).
     // And, as a first give, only in a settled level: in the second before a new level's load the old player 1 is still
     // in the list, and a resting player 3 (seen before his rest, gone long) was given into the unload there (code
     // review 2026-12-05; back only with the 15 s retry).
-    const bool again = g_given[n] && gone_long && (g_extras[0].seen || retry) && PlayerOfUser(base, 0) != 0 && settled;
+    const bool again = g_given[n] && gone_long && (extra.seen || retry) && PlayerOfUser(base, 0) != 0 && settled;
     // A first give only once the level has run 2 s and 120 frames: a figure put on in the main menu waits there
     // (above) and was given the moment the story asked for the hub (hash already the hub's, state still 2 for about
     // a second before the load), and the game's join flow went into the load: no player 3 in the hub, no retry (kit
@@ -1913,44 +1946,45 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // (ExtraJoinIdle, for 2 s in a row). A slow join isn't doubled by it: a join waiting as an event, as its screen
     // or as a queued spawn keeps the retry back; the join call also drops a waiting event of the same user, character
     // and toy itself while +72 is -1 (sub_827E2768), and the spawn queue keeps one node per user (sub_827F3080).
-    const bool fresh_due = g_given[n] && !g_extras[0].seen && !third_now && g_extras[0].fresh_give_at != HandClock::time_point{} &&
-                           now - g_extras[0].fresh_give_at > std::chrono::seconds(15);
-    if (fresh_due && g_extras[0].fresh_retries >= 3) {  // said once, so a player's log shows it (code review on 25459f7)
-      REXLOG_WARN("Extra players: player 3 didn't come after three more tries; lift his figure and put it back");
-      g_extras[0].fresh_give_at = HandClock::time_point{};
+    const bool fresh_due = g_given[n] && !extra.seen && !in_world && extra.fresh_give_at != HandClock::time_point{} &&
+                           now - extra.fresh_give_at > std::chrono::seconds(15);
+    if (fresh_due && extra.fresh_retries >= 3) {  // said once, so a player's log shows it (code review on 25459f7)
+      REXLOG_WARN("Extra players: player {} didn't come after three more tries; lift his figure and put it back",
+                  number);
+      extra.fresh_give_at = HandClock::time_point{};
     }
-    const bool fresh_retry = fresh_due && g_extras[0].fresh_retries < 3 && settled && PlayerOfUser(base, 0) != 0 &&
-                             now - g_extras[0].join_idle_since > std::chrono::seconds(2);
+    const bool fresh_retry = fresh_due && extra.fresh_retries < 3 && settled && PlayerOfUser(base, 0) != 0 &&
+                             now - extra.join_idle_since > std::chrono::seconds(2);
     if (!again && !fresh_retry && (g_given[n] || field != 32 || !settled)) continue;
-    bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
-    for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
-    if (other) continue;
     const uint32_t variant = (uint32_t(base[mgr + 375 + 32 * n]) << 8) | base[mgr + 374 + 32 * n];
     const uint32_t toy = (uint32_t(base[mgr + 373 + 32 * n]) << 8) | base[mgr + 372 + 32 * n];
     if (variant != 0) continue;
     // 21.: a first give waits for his A, as player 2's join waits on the game's "too many Skylanders" screen (which the
     // game shows meanwhile: for it his figure is one too many). Not after a level load or as a retry: he joined then
     // already; and not once he joined, until he leaves with B (above).
-    if (!again && !fresh_retry && !g_extras[0].joined) {
+    if (!again && !fresh_retry && !extra.joined) {
       if (join_looked) continue;
       join_looked = true;
-      const bool pressed = g_join_wait_rec == rec && (g_extras[0].presses & rex::input::X_INPUT_GAMEPAD_A) != 0;
+      const bool pressed = g_join_wait_rec == rec && (extra.presses & rex::input::X_INPUT_GAMEPAD_A) != 0;
       if (g_join_wait_rec != rec) {
         g_join_wait_rec = rec;
-        g_extras[0].join_hint_at = HandClock::time_point{};
-        REXLOG_INFO("Extra players: a third Skylander is on the portal; it waits for player 3's A");
+        extra.join_hint_at = HandClock::time_point{};
+        REXLOG_INFO("Extra players: a {} Skylander is on the portal; it waits for player {}'s A",
+                    number == 3 ? "third" : "fourth", number);
       }
       if (!pressed) {
-        if (now - g_extras[0].join_hint_at > std::chrono::seconds(6)) {
-          skylanders::PostPortalToast("Player 3: press A to join.", "Spieler 3: Dr\xC3\xBC"
-                                                                    "cke A zum Mitspielen.");
-          g_extras[0].join_hint_at = now;
+        if (now - extra.join_hint_at > std::chrono::seconds(6)) {
+          const std::string en = fmt::format("Player {}: press A to join.", number);
+          const std::string de = fmt::format("Spieler {}: Dr\xC3\xBC"
+                                             "cke A zum Mitspielen.", number);
+          skylanders::PostPortalToast(en.c_str(), de.c_str());
+          extra.join_hint_at = now;
         }
         continue;
       }
-      g_extras[0].joined = true;
+      extra.joined = true;
       g_join_wait_rec = 0;
-      REXLOG_INFO("Extra players: player 3 pressed A to join");
+      REXLOG_INFO("Extra players: player {} pressed A to join", number);
     }
     // Guest calls on a stack below the caller's: a scratch area at old r1 - 256, their frames below r1 - 512.
     const uint64_t old_r1 = ctx.r1.u64;
@@ -1967,37 +2001,37 @@ REX_HOOK_RAW(sub_8264A2D0) {
     if (!character && fresh_retry) {
       // The record gave no character this time: still a try, or this would run every frame and never warn (code review
       // on the next41 branch).
-      g_extras[0].fresh_give_at = now;
-      ++g_extras[0].fresh_retries;
+      extra.fresh_give_at = now;
+      ++extra.fresh_retries;
     }
     if (character) {
-      g_extras[0].player = true;
+      extra.player = true;
       // A fresh join: player 3's character slot empty, the game's own flow fills it when it spawns player 3. Its
       // sub_827F38F8 (layer 10) reads the old character there, and the same one as the new means "nothing to do":
       // set beforehand, player 3 never spawned (2026-12-04 soak with layer 10). After a level load this code queues
       // the spawn itself, and the spawn's reads need the character in the slot.
-      if (!again) SetExtraCharacter(3, 0);
+      if (!again) SetExtraCharacter(number, 0);
       ctx.r3.u64 = session;
-      ctx.r4.u64 = 3;
+      ctx.r4.u64 = number;
       ctx.r5.u64 = character;
       sub_827E2768(ctx, base);
       // As the game's own hand-over: the toy no longer waits for a slot.
       rex::memory::store_and_swap<uint32_t>(base + mgr + 5060 + 4 * n, field & ~32u);
-      if (again) SetExtraCharacter(3, character);
+      if (again) SetExtraCharacter(number, character);
       g_given[n] = rec;
-      g_given_slot[n] = 0;  // player 3's (the hand-over takes the slot in the next step)
-      g_extras[0].hud_toy = uint16_t(toy);
-      g_extras[0].given_character = character;
-      g_extras[0].seen = false;  // counts from this give on
-      g_extras[0].gone_since = now;
-      if (!again) g_extras[0].again_at = HandClock::time_point{};
-      g_extras[0].fresh_give_at = again ? HandClock::time_point{} : now;
-      g_extras[0].fresh_retries = fresh_retry ? g_extras[0].fresh_retries + 1 : 0;
+      g_given_slot[n] = slot;
+      extra.hud_toy = uint16_t(toy);
+      extra.given_character = character;
+      extra.seen = false;  // counts from this give on
+      extra.gone_since = now;
+      if (!again) extra.again_at = HandClock::time_point{};
+      extra.fresh_give_at = again ? HandClock::time_point{} : now;
+      extra.fresh_retries = fresh_retry ? extra.fresh_retries + 1 : 0;
       if (again) {
-        g_extras[0].again_at = now;
+        extra.again_at = now;
         if (PlayerOneMatrix(base, buf + 64)) {  // queued as the join flow does (no flag: a node in the queue)
           ctx.r3.u64 = kSpawnMgr;
-          ctx.r4.u64 = 3;
+          ctx.r4.u64 = number;
           ctx.r5.u64 = buf + 64;
           ctx.r6.u64 = 0;
           ctx.r7.u64 = 0;
@@ -2005,10 +2039,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
         }
       }
       const uint8_t* sn = base + mgr + 356 + 32 * n;  // his toy's serial, as UpdateExtraHud passes it to the panel
-      REXLOG_INFO("Extra players: toy {} (serial {:08X}) plays as player 3 (character {:08X}){}", toy,
-                  uint32_t(sn[0]) | uint32_t(sn[1]) << 8 | uint32_t(sn[2]) << 16 | uint32_t(sn[3]) << 24, character,
+      REXLOG_INFO("Extra players: toy {} (serial {:08X}) plays as player {} (character {:08X}){}", toy,
+                  uint32_t(sn[0]) | uint32_t(sn[1]) << 8 | uint32_t(sn[2]) << 16 | uint32_t(sn[3]) << 24, number,
+                  character,
                   again         ? ", again after a level load"
-                  : fresh_retry ? fmt::format(", once more ({}): he never came into the world", g_extras[0].fresh_retries)
+                  : fresh_retry ? fmt::format(", once more ({}): he never came into the world", extra.fresh_retries)
                                 : std::string());
     }
     ctx.r1.u64 = old_r1;
@@ -2047,7 +2082,7 @@ REX_HOOK_RAW(sub_827E8D08) {
   extra.rest_level = Word(base, kCurrentLevelHash);
   extra.rest_reload = false;
   DeleteExtra(ctx, base, slot);
-  ForgetView();
+  ForgetViewUnlessOther(slot);
   REXLOG_INFO("Extra players: player {}'s Skylander is out of health; he rests until his figure leaves the portal",
               kExtraUser[slot]);
 }
