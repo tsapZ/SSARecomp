@@ -1962,9 +1962,13 @@ REX_HOOK_RAW(sub_827EF120) {
 // written and let go, never read.
 // Runs before 0x82754F70 (cmplwi cr6,r31,0, right after the clrlwi; not a branch target): with player 3 in and not
 // resting, his element counts in r27 / r31 as theirs does and his distance in f29 when he is nearer. r1+80 holds the
-// gate's position only when player 1 or 2 was there (their blocks wrote it), so without both the distance stays as the
-// game left it. Players 1 and 2 alone: nothing changes. Only the three registers are changed.
+// gate's position only when the game's lookup found player 1 or 2 this frame (their blocks wrote it); f29 then left its
+// start value 99999.0 (lfs f29,1932(r26) = 0x820A65CC; player 1's block sets f29 to his distance, player 2's takes the
+// smaller), so f29 below that says the slot is fresh. Not "player 1 or 2 is in the list": the lookup skips an expired
+// handle or an inactive object, and the slot is then stale (code review 2026-12-09). Without them the distance stays as
+// the game left it (too far: state 2). Players 1 and 2 alone: nothing changes. Only the three registers are changed.
 constexpr uint32_t kElementTable = 0x82AA5A38;
+constexpr double kGateNobodyNear = 99999.0;  // f29's start value in sub_82754D20 (the float at 0x820A65CC)
 void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30, PPCRegister& r31,
                              PPCRegister& f29) {
   if (!On() || !g_player3 || g_third_resting) return;
@@ -1977,7 +1981,7 @@ void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30
     r27.u64 = 1;
     r31.u64 = 1;
   }
-  if (!PlayerOfUser(base, 0) && !PlayerOfUser(base, 1)) return;
+  if (!(f29.f64 < kGateNobodyNear)) return;  // no block of player 1 or 2 ran: r1+80 is stale
   const uint32_t transform = Word(base, third + 12);
   if (!HeapPointer(transform)) return;
   const float dx = WordFloat(base, r1.u32 + 80) - WordFloat(base, transform + 52);
