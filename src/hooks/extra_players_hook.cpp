@@ -315,7 +315,8 @@ constexpr uint32_t kExtraPlayer[kExtras] = {3, 4};
 // His control user: the user his control component (object +396, +0x1C) answers with, so PlayerOfUser, the game's
 // sub_82821220 and his pad (0x82BC8DE8 + 252 * user, the controller of that port) go by it, and the needs-rest screen
 // (session +72). Player 3's is 3; player 4's is 2: the game keeps four pad states, and no player of its own uses the
-// third (players 1 and 2 are on 0 and 1, its join swaps ports instead, 30.). It is his pad word (session block +36).
+// third (players 1 and 2 are on 0 and 1, its join swaps ports instead, 30.). His pad word (session block +36) is his
+// index 4 all the same: the join hands it to the spawn request, where 2 is the companion's (3b.).
 constexpr uint32_t kExtraUser[kExtras] = {3, 2};
 // The index the game's toy lookups get for him (13.): the searches' "not found" hands it to them.
 constexpr uint32_t kLookupIndex[kExtras] = {2, 4};
@@ -483,17 +484,32 @@ void ExtraPlayersNameCopy(PPCRegister& dest, PPCRegister& source) {
 
 // ---- 3. Pad 3 is an active player while player 3 is there -----------------------------------------------------------
 // (From right before the give on: the state machine may ask during the give, before player 3's character slot is set.)
+// Player 4's pad word is 4 (3b.), so the state machine asks for 4. The game's own answer for 2 (the companion) stays.
 extern "C" void __imp__sub_827EE4B8(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827EE4B8) {
   if (On() && ctx.r4.u32 == 3 && (g_extras[0].player || ExtraCharacter(base, 3) != 0)) {
     ctx.r3.u64 = 1;
     return;
   }
-  if (ctx.r4.u32 == 2 && PlayableExtras() > 1 && (g_extras[1].player || ExtraCharacter(base, 4) != 0)) {
-    ctx.r3.u64 = 1;  // player 4's pad
+  if (ctx.r4.u32 == kExtraPlayer[1] && PlayableExtras() > 1 && (g_extras[1].player || ExtraCharacter(base, 4) != 0)) {
+    ctx.r3.u64 = 1;  // player 4's pad word
     return;
   }
   __imp__sub_827EE4B8(ctx, base);
+}
+
+// ---- 3b. Player 4's control user ------------------------------------------------------------------------------------
+// The join state machine (sub_827E9780 at 0x827EA9B8) reads the joining player's pad word and hands it both to "pad
+// active" (3.) and to the spawn request sub_827F38F8(manager, pad word, character), which takes it as the spawn index
+// and sends 2 down the companion's path (sub_827F7480): with pad word 2 player 4 never spawned (kit run
+// chain_4p_spawn, 2026-12-09). So his pad word is his index 4, and the control component's constructor sub_826EF0D8
+// (vtable 0x820B331C, stores its r4 at +0x1C; a run with pad word 4 spawned him with user 4) gets his control user 2
+// instead: his buttons are then the third pad state, as kExtraUser says. The game's own players never pass 4 (the
+// other maker, sub_826EF920, clamps to 0..3), and only while he can play.
+extern "C" void __imp__sub_826EF0D8(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826EF0D8) {
+  if (On() && PlayableExtras() > 1 && ctx.r4.u32 == kExtraPlayer[1]) ctx.r4.u64 = kExtraUser[1];
+  __imp__sub_826EF0D8(ctx, base);
 }
 
 // ---- 5. The session's two-wide word and character arrays ----------------------------------------------------------
@@ -507,8 +523,8 @@ uint32_t g_session_block = 0;
 // The pad table's word for player 3 starts as pad 3 (layer 1's answer before): loads read it, stores change it.
 void SeedSessionBlock(uint8_t* base, uint32_t block) {
   rex::memory::store_and_swap<uint32_t>(base + block + 32, 3);
-  // Player 4's: pad 2 (kExtraUser), only while he can play (else 0 as before; code review 2026-12-09).
-  if (PlayableExtras() > 1) rex::memory::store_and_swap<uint32_t>(base + block + 36, 2);
+  // Player 4's: 4, his index (3b.), only while he can play (else 0 as before; code review 2026-12-09).
+  if (PlayableExtras() > 1) rex::memory::store_and_swap<uint32_t>(base + block + 36, kExtraPlayer[1]);
 }
 uint32_t SessionBlock(uint8_t* base) {
   bool fresh = false;
