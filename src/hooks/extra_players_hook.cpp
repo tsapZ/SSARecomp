@@ -622,19 +622,23 @@ void SessionAdd(uint32_t k, PPCRegister& dest, PPCRegister& object, uint32_t sit
 // ---- 6. The spawn queue's node for player 3 ------------------------------------------------------------------------
 namespace {
 // Player 1's current 3x4 matrix (its entity, object +12, +16..+60: the rotation, then the place at +52) into guest
-// memory at dst (12 words), the place 2 units over in x. False without a player 1 (or with no sane place).
-bool PlayerOneMatrix(uint8_t* base, uint32_t dst) {
+// memory at dst (12 words), the place 2 units over in x; for player 4 (player index 4) also 2 over in y, so he doesn't
+// come on player 3's spot. False without a player 1 (or with no sane place).
+bool PlayerOneMatrix(uint8_t* base, uint32_t dst, uint32_t player) {
   uint32_t object = PlayerOfUser(base, 0);
   if (!object) object = PlayerObject(base, 0);
   const uint32_t entity = object ? Word(base, object + 12) : 0;
   if (!HeapPointer(entity)) return false;
   std::memcpy(base + dst, base + entity + 16, 48);
-  float x = WordFloat(base, dst + 36);
-  if (!(x > -100000.f && x < 100000.f)) return false;
-  x += 2.f;
-  uint32_t bits;
-  std::memcpy(&bits, &x, 4);
-  rex::memory::store_and_swap<uint32_t>(base + dst + 36, bits);
+  float x = WordFloat(base, dst + 36), y = WordFloat(base, dst + 40);
+  if (!(x > -100000.f && x < 100000.f) || !(y > -100000.f && y < 100000.f)) return false;
+  auto put = [&](uint32_t at, float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, 4);
+    rex::memory::store_and_swap<uint32_t>(base + at, bits);
+  };
+  put(dst + 36, x + 2.f);
+  if (player == 4) put(dst + 40, y + 2.f);
   return true;
 }
 }  // namespace
@@ -647,7 +651,7 @@ void ExtraPlayersSpawnNodeFix(PPCRegister& node, PPCRegister& manager) {
   uint8_t* base = Base();
   const uint32_t player = rex::memory::load_and_swap<uint32_t>(base + node.u32 + 8);
   if (player < 3 || player > 5) return;
-  if (!PlayerOneMatrix(base, node.u32 + 12)) g_hold_next = true;
+  if (!PlayerOneMatrix(base, node.u32 + 12, player)) g_hold_next = true;
 }
 
 // ---- 11. The spawn manager's per-player matrices ------------------------------------------------------------------
@@ -977,8 +981,11 @@ uint32_t ExtraRecord(int slot) {
 // Player 3 is searched as index 2, player 4 as index 4 (kLookupIndex): the searches' callers only hand the index to
 // the five toy lookups below, which take it back as the extra slot. Not 3 for player 4: sub_827E2768 (the join) hands
 // its player index straight to sub_82645800, and 3 is player 3's there; 4 is player 4's own join too. Any index was
-// read safe in sub_8275B3B0 and sub_8275AC68 (research/ssa-4p-code-map.md, design notes); the other sites are to be
-// read before player 4 is switched on.
+// read safe in sub_8275B3B0 and sub_8275AC68 (research/ssa-4p-code-map.md, design notes), and in the other four
+// (2026-12-09): sub_8275A8C8, sub_8275D370, sub_8275BEC8 and sub_82766FF8 hand it only to the hooked lookups below
+// (82645800, 826456D8, 82649F30) and set the register anew after them. Player 4's control user 2 must not be in the
+// session's table the searches walk (session +40, two entries): it held 0 and 1 in every run so far, the game's join
+// swaps the pad states' ports instead (30.).
 bool ExtraIndex(PPCRegister& r31, bool load, uint32_t site) {
   if (!On() || !AnyExtra()) return false;
   for (int slot = 0; slot < kExtras; ++slot) {
@@ -1149,7 +1156,7 @@ struct RemapScope {
 
 // The loops 'for i < 2' over the game's player indices that run on for the extra players (16., 17.): the smallest index
 // at or past `from` of an extra player in the world, -1 when none. Their index is their object's control user
-// (UserIndex: player 3's 3, player 4's 4).
+// (UserIndex: player 3's 3, player 4's 2).
 int NextExtraIndex(uint8_t* base, uint32_t from, bool skip_resting) {
   int best = -1;
   for (int slot = 0; slot < kExtras; ++slot) {
@@ -1729,6 +1736,7 @@ bool InArena(uint8_t* base) {
 // For the gather button (gather_hook.cpp): an extra player given and not left, and a session screen up (a join or a
 // needs-rest screen: session +52 not 0, as ExtraJoinIdle reads it).
 bool ThirdPlayerIn() { return AnyExtra(); }
+bool FourPlayers() { return PlayableExtras() > 1; }
 bool SessionScreenUp(uint8_t* base) { return Word(base, kSession + 52) != 0; }
 
 // The main menu has no player 3 either: Battle Mode's figure screen is part of it. Its level hash is that of
@@ -1838,16 +1846,18 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
 // player 3's, and the game, the lib and player 3's code agree on it. Any other order of the ports is left alone.
 // The read (sub_82854A20) takes the port from +4 at each call, for the state, the capabilities and the call at
 // +188 (sub_82853F40); the session's pad table stayed 0 1 2 through the join. The swap's own frame still read the
-// old ports (the pads are read before this hook).
+// old ports (the pads are read before this hook). Player 4's pad 2 the same while a fourth figure can play (the
+// join swaps slots 1 and 2 for an A from the third controller); the other slot must then be the game's own, 0 or 1
+// (2 and 3 are both extra players').
 constexpr uint32_t kGamePads = 0x82BC8DE8;
 constexpr uint32_t kGamePadSize = 252;
 constexpr uint32_t kGamePadPort = 4;
-void KeepThirdPort(uint8_t* base) {
+void KeepExtraPort(uint8_t* base, uint32_t user, uint32_t game_slots) {
   uint32_t ports[4];
   for (uint32_t s = 0; s < 4; ++s) ports[s] = Word(base, kGamePads + kGamePadSize * s + kGamePadPort);
-  if (ports[kThirdUser] == kThirdUser) return;
-  const uint32_t other = ports[kThirdUser];
-  if (other >= kThirdUser || ports[other] != kThirdUser) {
+  if (ports[user] == user) return;
+  const uint32_t other = ports[user];
+  if (other >= game_slots || ports[other] != user) {
     // Before the game sets its pad states up they read 0 0 0 0: only an order of all four ports gets a line.
     uint32_t seen = 0;
     for (const uint32_t port : ports) seen |= port < 4 ? 1u << port : 0x10u;
@@ -1855,7 +1865,8 @@ void KeepThirdPort(uint8_t* base) {
     const uint32_t key = ports[0] | ports[1] << 8 | ports[2] << 16 | ports[3] << 24;
     if (seen == 0xFu && key != logged) {
       logged = key;
-      REXLOG_INFO("Extra players: the game's controller ports are {} {} {} {}; not a swap with player 3's, left alone",
+      REXLOG_INFO("Extra players: the game's controller ports are {} {} {} {}; not a swap with an extra player's, left "
+                  "alone",
                   ports[0], ports[1], ports[2], ports[3]);
     }
     return;
@@ -1867,7 +1878,7 @@ void KeepThirdPort(uint8_t* base) {
   std::vector<skylanders::menu_input::ConnectedDevice> to_other, to_third;
   for (const skylanders::menu_input::ConnectedDevice& device : skylanders::menu_input::ConnectedDevices()) {
     if (device.keyboard || uint64_t(device.id) == kNetworkPad) continue;
-    if (device.user == kThirdUser) to_other.push_back(device);
+    if (device.user == user) to_other.push_back(device);
     else if (device.user == other) to_third.push_back(device);
   }
   auto move = [](const skylanders::menu_input::ConnectedDevice& device, uint32_t user) {
@@ -1875,16 +1886,26 @@ void KeepThirdPort(uint8_t* base) {
                                             device.natural_user == user ? std::optional<uint32_t>() : user);
   };
   for (const skylanders::menu_input::ConnectedDevice& device : to_other) move(device, other);
-  for (const skylanders::menu_input::ConnectedDevice& device : to_third) move(device, kThirdUser);
+  for (const skylanders::menu_input::ConnectedDevice& device : to_third) move(device, user);
   rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * other + kGamePadPort, other);
-  rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * kThirdUser + kGamePadPort, kThirdUser);
+  rex::memory::store_and_swap<uint32_t>(base + kGamePads + kGamePadSize * user + kGamePadPort, user);
   // The A that made the game swap is still counted for the user its controller had then (TakeUserPresses): thrown
   // away for both users, so player 3's code doesn't take player 2's join press for his (code review).
-  skylanders::menu_input::TakeUserPresses(kThirdUser);
+  skylanders::menu_input::TakeUserPresses(user);
   skylanders::menu_input::TakeUserPresses(other);
-  REXLOG_INFO("Extra players: the game gave player {} the fourth controller's port; the controllers changed places "
-              "instead ({} to player {}, {} to player 3), player 3 keeps the fourth port", other + 1, to_other.size(),
-              other + 1, to_third.size());
+  const int slot = SlotOfUser(user);
+  const uint32_t number = slot >= 0 ? kExtraPlayer[slot] : user + 1;
+  REXLOG_INFO("Extra players: the game gave player {} player {}'s controller port {}; the controllers changed places "
+              "instead ({} to player {}, {} to player {}), player {} keeps port {}", other + 1, number, user,
+              to_other.size(), other + 1, to_third.size(), number, number, user);
+}
+void KeepExtraPorts(uint8_t* base) {
+  if (PlayableExtras() > 1) {
+    KeepExtraPort(base, kExtraUser[0], 2);
+    KeepExtraPort(base, kExtraUser[1], 2);
+  } else {
+    KeepExtraPort(base, kThirdUser, kThirdUser);  // as it was: slots 0..2 the partner
+  }
 }
 
 REX_HOOK_RAW(sub_8264A2D0) {
@@ -1895,7 +1916,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const HandClock::time_point now = HandClock::now();
   const int playable = PlayableExtras();
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
-  KeepThirdPort(base);  // 30.: before player 3's presses are taken
+  KeepExtraPorts(base);  // 30.: before the extra players' presses are taken
   for (int slot = 0; slot < playable; ++slot) {
     g_extras[slot].presses = skylanders::menu_input::TakeUserPresses(kExtraUser[slot]);
   }
@@ -2147,7 +2168,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
       extra.fresh_retries = fresh_retry ? extra.fresh_retries + 1 : 0;
       if (again) {
         extra.again_at = now;
-        if (PlayerOneMatrix(base, buf + 64)) {  // queued as the join flow does (no flag: a node in the queue)
+        if (PlayerOneMatrix(base, buf + 64, number)) {  // queued as the join flow does (no flag: a node in the queue)
           ctx.r3.u64 = kSpawnMgr;
           ctx.r4.u64 = number;
           ctx.r5.u64 = buf + 64;
@@ -2404,11 +2425,9 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
   }
   if (extra.cut_apart_since == HandClock::time_point{}) extra.cut_apart_since = now;
   if (now - extra.cut_apart_since < kApartFor || now - extra.cut_follow_sent < kCoopTeleportGap) return;
-  // The Lua move (gather_hook.cpp) knows player 3 only; player 4's comes with its Lua step (research/ssa-4p-code-map.md).
-  if (slot != 0) return;
   extra.cut_follow_sent = now;
-  REXLOG_INFO("Extra players: a cutscene left player 3 behind; asking to move him to player 1");
-  ssarecomp::RequestThirdToFirst();
+  REXLOG_INFO("Extra players: a cutscene left player {} behind; asking to move him to player 1", kExtraPlayer[slot]);
+  ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
 }  // namespace
 
@@ -2643,7 +2662,9 @@ REX_HOOK_RAW(sub_826D4788) {
         base[g_hud2 + kHudGoldLatch] = 0;
         shown_gold = gold;
       }
-      RemapScope remap(kThirdUser, kThirdUser + 1);
+      // Its pages find their players by control user (sub_82821220): page 1 player 3's, page 2 player 4's (2, which
+      // finds no one without him, as 4 did before he had a pad).
+      RemapScope remap(kExtraUser[0], kExtraUser[1]);
       g_hud2_names = true;
       ctx.r3.u64 = g_hud2;
       ctx.f1.f64 = dt;
