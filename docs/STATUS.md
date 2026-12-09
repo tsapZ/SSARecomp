@@ -938,3 +938,7 @@ above and docs/roadmap.md.
   (walkers stop at about half the leash from the middle). The three-player regression routes behave as before.
 - Seen, not ours: a non-matching Skylander at an elemental gate gets the game's "you need a ... Skylander" hint also
   when a matching one opens it (the same in a plain two-player run).
+
+## 2026-12-10: shared libraries
+
+- A fourth player (experimental); chase figures start at level 5
