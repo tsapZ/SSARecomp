@@ -397,7 +397,7 @@ SettingsPage GamePage() {
 
 SettingsPage PortalPage() {
   SettingsPage page{"Portal", "Portal", {}};
-  Setting mode{"portal_mode", "Portal", "Portal",
+  Setting mode{"portal_mode", "Portal used", "Benutztes Portal",
                "Where the figures come from.\n"
                "Automatic: the portal menu (Xbox button) puts figures on, and a real Portal of "
                "Power works as soon as it's plugged in, for the figures you have and the ones you "
@@ -463,8 +463,8 @@ Setting ButtonSetting(const char* cvar, const char* en, const char* de, const ch
 SettingsPage ControlsPage() {
   SettingsPage page{"Controls", "Steuerung", {}};
   Setting overview;
-  overview.en = "Overview";
-  overview.de = "\xC3\x9C" "bersicht";
+  overview.en = "Button overview";
+  overview.de = "Tasten\xC3\xBC" "bersicht";
   overview.help_en =
       "Every menu button on the controller. The game's own buttons (jump, attacks) are shown by "
       "the game: Pause > Options > Controls.";
@@ -524,7 +524,7 @@ SettingsPage ControlsPage() {
     page.settings.push_back(std::move(gather));
   }
   page.settings.push_back(ButtonSetting(
-      "settings_menu_buttons", "Settings", "Einstellungen",
+      "settings_menu_buttons", "Settings menu", "Einstellungsmen\xC3\xBC",
       "Opens this menu (keyboard: F4).", "\xC3\x96" "ffnet dieses Men\xC3\xBC (Tastatur: F4).",
       {{"back+rb", "Back+RB", "Back+RB"}, {"back+x", "Back+X", "Back+X"}}));
   // No "Aus" here (it was until 2026-10-23): with it a controller could no longer open this
