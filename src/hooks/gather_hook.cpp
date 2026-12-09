@@ -291,7 +291,7 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
     if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) {
       REXLOG_INFO("Extra players: player {}'s move after a cutscene dropped: not in play any more",
                   PlayerNumber(user));
-      return;
+      continue;  // the other player's request gets its own line; the Gather press below keeps its own checks
     }
     const std::string follow = fmt::format(
         "local ok, a = pcall(player_obj, 0) "
