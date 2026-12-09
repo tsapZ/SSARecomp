@@ -2228,6 +2228,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
       // set beforehand, player 3 never spawned (2026-12-04 soak with layer 10). After a level load this code queues
       // the spawn itself, and the spawn's reads need the character in the slot.
       if (!again) SetExtraCharacter(number, 0);
+      // Before the join: its toy lookup for player 4's index (LookupSlot) reads his record from here (code review
+      // 2026-12-09: set after it, a fresh join's lookup answered "empty", and the join's drop of a waiting toy event of
+      // his compared the character instead of the toy).
+      g_given[n] = rec;
+      g_given_slot[n] = slot;
       ctx.r3.u64 = session;
       ctx.r4.u64 = number;
       ctx.r5.u64 = character;
@@ -2235,8 +2240,6 @@ REX_HOOK_RAW(sub_8264A2D0) {
       // As the game's own hand-over: the toy no longer waits for a slot.
       rex::memory::store_and_swap<uint32_t>(base + mgr + 5060 + 4 * n, field & ~32u);
       if (again) SetExtraCharacter(number, character);
-      g_given[n] = rec;
-      g_given_slot[n] = slot;
       extra.hud_toy = uint16_t(toy);
       extra.given_character = character;
       extra.seen = false;  // counts from this give on
