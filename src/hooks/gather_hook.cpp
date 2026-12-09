@@ -296,7 +296,7 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
     const std::string follow = fmt::format(
         "local ok, a = pcall(player_obj, 0) "
         "if not ok or not a then return 'no player 1' end "
-        "local got, p = pcall(player_obj, {}) "
+        "local got, p = pcall(player_obj, {0}) "
         "if not got or not p then return 'no such player' end "
         "local x, y, z = a.position() "
         // Not placed (no number, or 0,0,0 as in the wrapper chunk's placed()): no move to the world's origin (code review
@@ -315,10 +315,12 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "  end "
         "end "
         "if not mid then x = x + 1.5 end "
+        // Player 4 1.5 to the side of player 3's spot, not inside him (code review 2026-12-09).
+        "y = y + {1} "
         "z = z + 0.5 "
         "p.position(x, y, z) "
         "return string.format('to %.2f %.2f %.2f', x, y, z)",
-        user);
+        user, user == 2 ? "1.5" : "0");
     REXLOG_INFO("Extra players: player {} to player 1 after a cutscene left him: {}", PlayerNumber(user),
                 RunChunk(ctx, base, follow));
   }

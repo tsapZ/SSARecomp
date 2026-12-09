@@ -507,7 +507,8 @@ uint32_t g_session_block = 0;
 // The pad table's word for player 3 starts as pad 3 (layer 1's answer before): loads read it, stores change it.
 void SeedSessionBlock(uint8_t* base, uint32_t block) {
   rex::memory::store_and_swap<uint32_t>(base + block + 32, 3);
-  rex::memory::store_and_swap<uint32_t>(base + block + 36, 2);  // player 4's: pad 2 (kExtraUser)
+  // Player 4's: pad 2 (kExtraUser), only while he can play (else 0 as before; code review 2026-12-09).
+  if (PlayableExtras() > 1) rex::memory::store_and_swap<uint32_t>(base + block + 36, 2);
 }
 uint32_t SessionBlock(uint8_t* base) {
   bool fresh = false;
@@ -933,13 +934,14 @@ uint32_t g_join_wait_rec = 0;            // the toy record whose figure waits fo
 // (moved into struct ExtraPlayer above part 4: join_hint_at, presses)
 
 // An extra player's object: the one his user plays. For player 3 else the list's third object if neither player 1 nor
-// 2 plays it (nor player 4, while he is in).
+// 2 plays it (nor player 4's user, while a fourth figure can play: also in the frames after he left, while his deleted
+// object is still in the list; code review 2026-12-09).
 uint32_t ExtraObject(uint8_t* base, int slot) {
   if (const uint32_t object = PlayerOfUser(base, kExtraUser[slot])) return object;
   if (slot != 0) return 0;
   const uint32_t third = PlayerObject(base, 2);
   if (!third || PlayerOfUser(base, 0) == third || PlayerOfUser(base, 1) == third) return 0;
-  if (g_extras[1].player && PlayerOfUser(base, kExtraUser[1]) == third) return 0;
+  if (PlayableExtras() > 1 && PlayerOfUser(base, kExtraUser[1]) == third) return 0;
   return third;
 }
 
@@ -1612,8 +1614,10 @@ REX_HOOK_RAW(sub_827EEA08) {
 // bound goes up by two pads: pad 2 finds no player and is skipped like an empty pad, pad 3 is player 3's. The owner's
 // readers look the player up by sub_82821220 too, or go through the spawn manager reads layer 4 already gives player 3
 // (sub_827F24D8, sub_827F2758). Runs before the cmpw at 0x826D89D0, after the addi set the bound.
+// Player 4's pad 2 is inside the two pads too; with any extra player in (code review 2026-12-09: on player 3 alone,
+// player 4 lost the menus once player 3 left).
 void ExtraPlayersPausePads(PPCRegister& bound) {
-  if (On() && g_extras[0].player) bound.u32 += 2 * 252;
+  if (On() && AnyExtra()) bound.u32 += 2 * 252;
 }
 
 // Back opens the stats only while no player is busy: the loop at loc_826D8828 takes the players by sub_82821220(r31) for
@@ -2040,9 +2044,13 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
     if (menu) continue;
     if (rec == p1_rec || rec == p2_rec || Word(base, rec + 4) != 0) continue;
-    // Whose: the extra player it was given to, else the first one with no figure of his (player 3 first). With
-    // every extra player given one it stays "too many" as in the game.
+    // Whose: the extra player it was given to, else one who joined and has no figure now (he was asked for one; code
+    // review 2026-12-09: it went to player 3's free slot and waited for his A), else the first one with no figure of
+    // his (player 3 first). With every extra player given one it stays "too many" as in the game.
     int slot = g_given[n] ? g_given_slot[n] : -1;
+    for (int s = 0; s < playable && slot < 0; ++s) {
+      if (ExtraRecord(s) == 0 && g_extras[s].joined) slot = s;
+    }
     for (int s = 0; s < playable && slot < 0; ++s) {
       if (ExtraRecord(s) == 0) slot = s;
     }
@@ -2290,7 +2298,10 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
   uint8_t* base = Base();
   const uint32_t mover = self.u32;
   const int mover_user = HeapPointer(mover) ? UserIndex(base, mover) : -1;
-  if (mover_user != 0 && mover_user != 1 && mover_user != int(kExtraUser[0]) && mover_user != int(kExtraUser[1])) return;
+  // An extra player's user only while he is in (code review 2026-12-09: user 2, player 4's, would else take another
+  // object's move with three players).
+  const int mover_slot = mover_user >= 0 ? SlotOfUser(uint32_t(mover_user)) : -1;
+  if (mover_user != 0 && mover_user != 1 && !(mover_slot >= 0 && g_extras[mover_slot].player)) return;
   const auto now = HandClock::now();
   const float leash_start = WordFloat(base, kLeashTuning + 380);
   int best = -1, kept = -1;
