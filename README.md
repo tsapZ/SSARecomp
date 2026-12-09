@@ -76,10 +76,11 @@ The setup isn't signed, so Windows may say "Windows protected your PC": click **
 - **Your figures keep their progress** (level, gold, hats, upgrades) in files you can back up, and
   each one is backed up before the game first saves over it: the portal menu puts an older version back.
 - **Quick swap:** one button puts the Skylander you played before back on the portal.
-- **A third player (experimental, off by default):** with *Third player* on (the game's settings, page Game), a
-  third Skylander on the portal plays as player 3 once players 1 and 2 are in. His controller is the fourth one, or
-  pick it in the Players menu (L3 + R3, F9). He has his own panel and ring, sits out arena battles, and a Skylander
-  of his that needs a rest waits until it is swapped. The parts made for two players (cannons, minigames) aren't
+- **A third and a fourth player (experimental, off by default):** with *Third player* on (the game's settings, page
+  Game), a third Skylander on the portal plays as player 3 once players 1 and 2 are in; with *Fourth player* on too,
+  a fourth one plays as player 4. Player 3's controller is the fourth one and player 4's the third one, or pick them
+  in the Players menu (L3 + R3, F9). They have their own panels and rings, sit out arena battles, and a Skylander of
+  theirs that needs a rest waits until it is swapped. The parts made for two players (cannons, minigames) aren't
   checked yet.
 - **Skip any movie:** Start ends the movie that is playing (F4 > Game: off, or A instead).
 - **A settings menu** in the game: graphics, frame rate, language, portal, controls, and *Extras*
