@@ -175,7 +175,9 @@ constexpr uint32_t kFirstExtraPad = 2;
 constexpr uint32_t kExtraPads = 4;  // pads 2 (player 4's, 3.), 3 (player 3's), 4, 5
 uint32_t g_block = 0;               // kExtraPads records of 32 bytes, then 8 pad bytes (index = pad)
 // The first pad of ours: 3 with player 3 alone (pad 2 then stays the game's, as it was), 2 while a fourth figure can
-// play (his pad, see kExtraUser).
+// play (his pad, see kExtraUser). With the setting on, pad 2 is ours from the start, also before anyone plays as player
+// 4: no player of the game uses pad 2, and handing it over only when he joins would switch the game's record for a pad
+// it may hold mid-level.
 uint32_t FirstOwnPad() { return PlayableExtras() > 1 ? 2 : 3; }
 
 uint32_t Block(uint8_t* base) {
@@ -267,7 +269,7 @@ constexpr uint32_t kSpawnMgr = 0x82C58DB0;
 uint32_t g_hash_block = 0;  // players 3..5's character hashes, then a scratch word
 bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 (a held spawn node)
 // The extra players' own state, one ExtraPlayer each: slot 0 is player 3 (control user 3), slot 1 player 4 (control
-// user 4; not used yet, research/ssa-4p-code-map.md). Each field was a player 3 global until 2026-12-09; the numbers
+// user 2, pad word and player index 4: kExtraUser / kExtraPlayer, research/ssa-4p-code-map.md). Each field was a player 3 global until 2026-12-09; the numbers
 // name the part that sets it.
 struct ExtraPlayer {
   // 8.: set right before his give, cleared when his figure leaves; atomic: the render-state hook (the ring's matrix)
@@ -1835,7 +1837,7 @@ extern "C" void sub_827E24E8(PPCContext& __restrict ctx, uint8_t* base);  // que
 // it can stay set after a screen. A join as the game does it (kit
 // run ssa_join_a, 2026-12-06, with a temporary log): the give, the prompt 0.03 s later, the screen (+52 1, then 2, then 0) 0.4 s
 // later, a queue node of user 3 for 0.1 s, player 3 in the world 0.5 s after the give.
-// The same for player 4 with user 4 (slot 1).
+// The same for player 4 (slot 1): his player index 4 in the nodes.
 bool ExtraJoinIdle(uint8_t* base, int slot) {
   if (Word(base, kSession + 52) != 0) return false;
   if (ssarecomp::PortalPromptActive()) return false;
@@ -2282,6 +2284,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
 // his pad changed nothing). Player 3 gets no screen: after his death animation he leaves the world as when his figure
 // leaves, his panel stays with no health, and he is given again once his figure was taken off and a Skylander put on
 // (the same one too), or in a new level. Players 1 and 2 keep the game's screen; the call is only skipped for user 3.
+// Player 4 the same: sub_826E0D40 passes the dying player's control user, his 2 (kit run ssa_p4_death 2026-12-09: the
+// line below came for player 4); the re-placement screen's +72 is his pad word 4 instead (ExtraRestScreenUp).
 extern "C" void __imp__sub_827E8D08(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827E8D08) {
   int slot = -1;
@@ -2758,7 +2762,8 @@ bool BuildSecondHud(PPCContext& ctx, uint8_t* base) {
     if (ctx.r3.u32) ++found;
   }
   std::memcpy(base + record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
-  REXLOG_INFO("Extra players: player 3's panel from the game's HUD (record {}, {} of {} parts found)", kSecondRecord,
+  REXLOG_INFO("Extra players: the extra players' panels from the game's HUD (record {}, {} of {} parts found)",
+              kSecondRecord,
               found, g_hud2_binds.size());
   g_hud2_binds.clear();
   g_hud2_record = record;
@@ -2778,7 +2783,7 @@ REX_HOOK_RAW(sub_826D4788) {
   const uint64_t r3 = ctx.r3.u64;
   const double f1 = ctx.f1.f64;
   if (g_hud2 && UiRecord(base, kSecondRecord) != g_hud2_record) {
-    REXLOG_WARN("Extra players: the HUD's second scene went away; player 3 gets the drawn panel again");
+    REXLOG_WARN("Extra players: the HUD's second scene went away; players 3 and 4 get the drawn panels again");
     g_hud2 = 0;
     g_hud2_failed = true;
     g_hud2_dropped = true;

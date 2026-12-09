@@ -912,3 +912,13 @@ above and docs/roadmap.md.
 ## 2026-12-07: shared libraries
 
 - no game input while the name box is open; less CPU at a frame cap on Windows; the FPS and GPU wait lines for the whole run
+
+## 2026-12-09: four players (feat/four-players)
+
+- A fourth player behind the "Fourth player" setting (needs Third player, restart): his own controller (the third
+  pad), panel on the game's second HUD, Players menu column, spawn, Gather, rest after a death, the arena sit-out.
+  Kit runs (ssa_p4_join, ssa_p4_death, ssa_p4_magic, ssa_p4_gate5/6): he joins with A, magic items and adventure
+  packs don't wait as him, elemental gates count players 3 and 4, the leash holds everyone around the group's middle
+  (walkers stop at about half the leash from the middle). The three-player regression routes behave as before.
+- Seen, not ours: a non-matching Skylander at an elemental gate gets the game's "you need a ... Skylander" hint also
+  when a matching one opens it (the same in a plain two-player run).
