@@ -1349,3 +1349,14 @@ jump_address_on_true = 0x826D8828
 address = 0x826ED054
 name = "ExtraPlayersLeashOther"
 registers = ["r4", "r17"]
+
+# Extra players 23 (SSARecomp #62, kit matrix run 6 2026-12-09): elemental gates. The gate's update sub_82754D20 asks
+# players 0 and 1 only (unrolled sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element (+764
+# through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. Runs before 0x82754F70
+# (cmplwi cr6,r31,0 after clrlwi r31,r27,24): with player 3 in, his element joins r27/r31 and his distance f29, so a
+# gate opens for his element as it does for player 2's. Players 1 and 2 alone: unchanged. Found by reading the gate's
+# vtable (slot 2) and the functions that read +764 in the recompiled code.
+[[midasm_hook]]
+address = 0x82754F70
+name = "ExtraPlayersGateElement"
+registers = ["r1", "r27", "r30", "r31", "f29"]

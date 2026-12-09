@@ -2333,3 +2333,40 @@ REX_HOOK_RAW(sub_82255C78) {
     return;
   __imp__sub_82255C78(ctx, base);
 }
+
+// ---- 23. Elemental gates count player 3 ---------------------------------------------------------------------------
+// SSARecomp #62: with a Magic Skylander as player 3 right at Shattered Island's Magic gate, the gate stayed shut and
+// asked for a Magic Skylander; an Earth gate the same for an Earth player 3 (kit matrix run 6, 2026-12-09). Alone at
+// the gate, a Magic player 1 opens it by standing there (kit run ssa_gate_control). The gate's update sub_82754D20
+// (slot 2 of lux::SpyroElementalGate's vtable 820AFF04) asks player(0) and player(1) only, unrolled (sub_82821220 with
+// li r4,0 / li r4,1): r27 |= (elementTable[player +764] == gate +40), the table at 0x82AA5A38 (lis -32086 / addi 23096
+// at 0x82754DB4; +764 is the element the Lua native playerObjElementalType returns, sub_8291E540), and f29 = the
+// ground distance of the nearer of the two (his transform +12, x/y at +52/+56, against the gate's position that
+// sub_8214D680 wrote to r1+80). After both, from 0x82754F6C: r31 = r27 & 0xFF, the latch +48 = r27, and the state +44
+// = 0 (f29 < +56), 1 (f29 < +52) or 2 (no element there, or too far). The nearer player's handle at r1+96 is only
+// written and let go, never read.
+// Runs before 0x82754F70 (cmplwi cr6,r31,0, right after the clrlwi; not a branch target): with player 3 in and not
+// resting, his element counts in r27 / r31 as theirs does and his distance in f29 when he is nearer. r1+80 holds the
+// gate's position only when player 1 or 2 was there (their blocks wrote it), so without both the distance stays as the
+// game left it. Players 1 and 2 alone: nothing changes. Only the three registers are changed.
+constexpr uint32_t kElementTable = 0x82AA5A38;
+void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30, PPCRegister& r31,
+                             PPCRegister& f29) {
+  if (!On() || !g_player3 || g_third_resting) return;
+  uint8_t* base = Base();
+  const uint32_t third = PlayerThree(base);
+  const uint32_t gate = r30.u32;
+  if (!HeapPointer(third) || !HeapPointer(gate)) return;
+  const uint32_t element = Word(base, third + 764);
+  if (element < 16 && Word(base, kElementTable + 4 * element) == Word(base, gate + 40)) {
+    r27.u64 = 1;
+    r31.u64 = 1;
+  }
+  if (!PlayerOfUser(base, 0) && !PlayerOfUser(base, 1)) return;
+  const uint32_t transform = Word(base, third + 12);
+  if (!HeapPointer(transform)) return;
+  const float dx = WordFloat(base, r1.u32 + 80) - WordFloat(base, transform + 52);
+  const float dy = WordFloat(base, r1.u32 + 84) - WordFloat(base, transform + 56);
+  const float d = std::sqrt(dx * dx + dy * dy);
+  if (d < f29.f64) f29.f64 = double(d);
+}
