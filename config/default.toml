@@ -1308,8 +1308,11 @@ registers = ["f18"]
 # Extra players 16 (CoL #183, player 3 pauses): sub_826D8448, the HUD's input poll, loops over the pads (r24 = 0x82BC8DE8 +
 # 148 + 252 * pad, the pad's pressed buttons) and ends at base + 652, set by the addi at 0x826D89CC: pads 0 and 1.
 # Found by reading its loop (loc_826D8580 .. loc_826D89C0); each pad's player comes from sub_82821220(pad), which
-# skips a pad without one. The hook runs before the cmpw at 0x826D89D0 and raises the bound r10 by two pads while
-# player 3 is in, so his pad 3 is polled for the pause and stats buttons too; it changes nothing else.
+# skips a pad without one. The hook runs before the cmpw at 0x826D89D0 and raises the bound r10 by two pads while an
+# extra player is in, so pads 2 and 3 are polled for the pause and stats buttons too (player 3's pad 3; player 4's pad
+# 2 with Fourth player on); a pad with no player is skipped as before. The pad that presses becomes the menu's owner;
+# six readers take that as a player index, and extra_players_hook.cpp 16. (OwnerPadToIndex) gives them player 4's
+# index 4 for his pad 2 (code review 2026-12-09: index 2 is the companion's name, a scratch buffer).
 [[midasm_hook]]
 address = 0x826D89D0
 name = "ExtraPlayersPausePads"
@@ -1317,9 +1320,10 @@ registers = ["r10"]
 
 # Extra players 17 (CoL #183): the key lock lux::SpyroKeyReactor's update sub_82730B18 loops 'for r28 < 2' over the
 # player indices looking for one in range who carries its key (0x82730E2C addi r28,r28,1 / 0x82730E30 cmpwi cr6,r28,2 /
-# blt back to 0x82730B4C). Runs before the cmpwi: with player 3 in the world, index 2 becomes his index (3) and the loop
-# runs once more for him; the game's compare ends it after that. Index 2 alone would find nobody (sub_82821220 looks up
-# the user index), so nothing else changes. Found by reading the reactor (2026-12-05).
+# blt back to 0x82730B4C). Runs before the cmpwi: with extra players in the world, the index goes on to each one's
+# control user in turn (player 4's 2, player 3's 3; NextExtraIndex) and the loop runs once more for each; the game's
+# compare ends it after that. Without one the hook does nothing (sub_82821220 looks players up by control user, so an
+# index nobody has finds nobody). Found by reading the reactor (2026-12-05).
 [[midasm_hook]]
 address = 0x82730E30
 name = "ExtraPlayersKeyLock"
@@ -1329,7 +1333,8 @@ jump_address_on_true = 0x82730B4C
 # Extra players 16 (CoL #183, code review 2026-12-05): before Back opens the stats, sub_826D8448 checks that no player
 # is busy (loc_826D8828: sub_82821220(r31) for r31 < 2, the player's +400 component type against five hashes;
 # 0x826D88F4 addi r31,r31,1 / 0x826D88F8 cmpwi cr6,r31,2 / blt back to 0x826D8828). Runs before the cmpwi: with
-# player 3 in, index 2 becomes his index and the loop runs once more, so his busy state counts like players 1 and 2's.
+# extra players in, the index goes on to each one's control user (NextExtraIndex: player 4's 2, player 3's 3) and the
+# loop runs once more for each, so their busy state counts like players 1 and 2's.
 # r31 is set again before it is read after the loop. Found by the code review, checked in the recompiled loop.
 [[midasm_hook]]
 address = 0x826D88F8
@@ -1340,8 +1345,9 @@ jump_address_on_true = 0x826D8828
 # Extra players 19 (CoL #183, 2026-12-05): the co-op leash. The move code sub_826EC840 holds the mover towards "the
 # other player", player(0) or player(1) for player 0 (0x826ED04C li r4,0, then 0x826ED058 bl sub_82821220), past the
 # ground distance at 0x82C4DAA8 + 380; player 3 was held towards player 1, but nobody towards player 3. Before
-# 0x826ED054 (addi r3,r1,296): with player 3 in, r4 becomes the user index of the farthest other player (0, 1 or 3),
-# so the game's own lookup and pull hold everyone together (extra_players_hook.cpp 19.). r17 is the mover (read at
+# 0x826ED054 (addi r3,r1,296): with an extra player in, r4 becomes the user index of the farthest other player (0, 1, 3
+# or player 4's 2), so the game's own lookup and pull hold everyone together (extra_players_hook.cpp 19.). r17 is the
+# mover (read at
 # 0x826ED098 cmplw r11,r17 and 0x826ED14C lwz r11,12(r17)). Players 1 and 2 alone: r4 stays 0, the game's own way.
 # Found 2026-12-05 by a read watch on player 2's x (kit run ssa_limit4: only sub_826EC840 read it, and only while he
 # was the other player); kit run ssa_hold3 then held player 1 24.9 from player 3. Only a player moving is changed.
@@ -1349,6 +1355,19 @@ jump_address_on_true = 0x826D8828
 address = 0x826ED054
 name = "ExtraPlayersLeashOther"
 registers = ["r4", "r17"]
+
+# Extra players 19b (owner 2026-12-09, kit run ssa_cam_p3walk): the co-op leash around the group's middle. The camera
+# aims at the mean of all players from a fixed distance, and the leash above let player 3 or 4 stand past the screen's
+# edge while players 1 and 2 stood together. The move code sub_826EC840 loads the mover's ground position into f31/f30
+# (0x826ED158/0x826ED15C) and the other player's into f29/f28 (0x826ED160/0x826ED164), and uses the other's only as
+# mover - other: the distance tested against the leash (0x82C4DAA8 + 380/384) and the pull's direction. Before
+# 0x826ED168 (bl 0x82146918; no branch in the function goes to it): with three or more players, f29/f28 become the
+# mover's mirror through the group's middle, so the game's own test holds each player within half the leash of the
+# camera's aim, as it does with two (extra_players_hook.cpp 19b.). Two players: the hook returns, nothing changes.
+[[midasm_hook]]
+address = 0x826ED168
+name = "ExtraPlayersLeashCentre"
+registers = ["r17", "f28", "f29", "f30", "f31"]
 
 # Extra players 23 (SSARecomp #62, kit matrix run 6 2026-12-09): elemental gates. The gate's update sub_82754D20 asks
 # players 0 and 1 only (unrolled sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element (+764
@@ -1374,8 +1393,9 @@ registers = ["r24", "r25", "r31"]
 
 # Extra players 25 (CoL #183, 2026-12-09): pickups fly to player 3. sub_82736280 picks the player a pickup (gold,
 # food) flies to: the nearest one within its radius, over sub_82821220(r30) for r30 = 0 and 1 (the control users of
-# players 1 and 2). Before 0x827363C0 (cmpwi cr6,r30,2) r30 = 2 becomes 3 while player 3 is in, and the loop's top
-# 0x827362D0 runs once more for control user 3; r30 = 4 then ends it through the game's own compare. Found by reading
+# players 1 and 2). Before 0x827363C0 (cmpwi cr6,r30,2) r30 goes on to the next extra player's control user (player
+# 4's 2, then player 3's 3, each only while he plays and isn't resting), and the loop's top 0x827362D0 runs once more
+# for each; past the last one the game's own compare ends it. Found by reading
 # the loot class's call tree (vtable 0x820B07C0; debug tool class_player_lookups.py). Safe: the lookup, the distance
 # test and the handle copy are the game's own; with no player 3 (or one resting) nothing changes.
 [[midasm_hook]]
@@ -1392,4 +1412,14 @@ jump_address_on_true = 0x827362D0
 [[midasm_hook]]
 address = 0x826D5248
 name = "ExtraPlayersSecondHudGold"
+registers = ["r3", "r31"]
+
+# Extra players 28b (code review 2026-12-09): the same for player 4's panel on the second HUD (panel 1). The HUD update
+# stores panel 1's gold at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there, as at 0x826D5248
+# for panel 0) and latches it with +1067 (lbz r10,1067(r31) before the block, stb r18,1067(r31) after the text). The
+# hook puts in the gold of player 4's save object, for the second HUD only; the code clears its +1067 latch when his
+# gold changes. Safe: r3 feeds only that panel's gold field; the game's own HUD is untouched.
+[[midasm_hook]]
+address = 0x826D55E4
+name = "ExtraPlayersSecondHudGoldFour"
 registers = ["r3", "r31"]

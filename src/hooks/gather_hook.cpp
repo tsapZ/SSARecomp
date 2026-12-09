@@ -39,7 +39,8 @@
 
 REXCVAR_DECLARE(bool, extra_players);  // extra_players_hook.cpp
 bool InArena(uint8_t* base);           // extra_players_hook.cpp: one of Battle Mode's nine arenas
-bool ThirdPlayerIn();                  // extra_players_hook.cpp: player 3 given and not left
+bool ThirdPlayerIn();                  // extra_players_hook.cpp: an extra player given and not left
+bool FourPlayers();                    // extra_players_hook.cpp: a fourth figure can play (player 4, user 2)
 bool SessionScreenUp(uint8_t* base);   // extra_players_hook.cpp: a join or a needs-rest screen up
 
 REXCVAR_DEFINE_STRING(gather_buttons, "back+ls", "Portal",
@@ -60,19 +61,19 @@ namespace {
 constexpr uint32_t kGetS = 0x82112FB0;   // lauxlib's getS: luaL_loadbuffer's reader
 constexpr uint32_t kFCall = 0x82111450;  // lapi's f_call: lua_pcall's protected function
 constexpr uint32_t kSlot = 16;           // sizeof(TValue)
-constexpr uint32_t kMaxCode = 0x600;
+constexpr uint32_t kMaxCode = 0x800;  // the wrapper chunk (31.) is about 1.6 KB with player 4's users
 // The game's "in a cutscene" byte (extra_players_hook.cpp: what the Lua native Game_InCinematic returns). Read only.
 constexpr uint32_t kInCinematic = 0x82BB49F6;
 // 31. (GatherFrame): wraps every object script's getNearestPlayer and isThereAPlayer (entity.lua's, one copy per
-// script) so they see player 3 too, and sets __p3_on, the wrappers' switch; returns how many helpers it wrapped this
+// script) so they see player 3 too (and player 4: every user in __p3_users, set before the chunk), and sets __p3_on,
+// the wrappers' switch; returns how many helpers it wrapped this
 // time. Everything about player 3 runs under pcall (player_obj, alive, position, the distances): an error in a
 // wrapper would end that object's script. A position that isn't a number, or 0,0,0 (a Skylander not placed yet,
 // where_hook.cpp), doesn't count.
 constexpr const char* kSeePlayerThree =
     "if not __p3_env then "
     "local ours = setmetatable({}, {__mode = 'k'}) "
-    "local function three() if not __p3_on then return nil end "
-    "local ok, c = pcall(player_obj, 3) if ok then return c end end "
+    "local function one(u) local ok, c = pcall(player_obj, u) if ok then return c end end "
     "local function placed(c) local x, y, z = c.position() "
     "if type(x) == 'number' and (x ~= 0 or y ~= 0 or z ~= 0) then return {x, y, z} end end "
     "local function dist(e, c, pos) if not (c.alive and c.alive()) then return nil end "
@@ -86,13 +87,12 @@ constexpr const char* kSeePlayerThree =
     "if type(near) == 'function' and not ours[near] then "
     "local f = function(pos) "
     "local p, d, d2 = near(pos) "
-    "local c = three() "
-    "if c and type(pos) == 'table' then "
+    "if __p3_on and type(pos) == 'table' then for _, u in ipairs(__p3_users) do local c = one(u) if c then "
     "local ok, cd, cd2 = pcall(dist, e, c, pos) "
     // d is a number whenever p is (every entity.lua copy; nil, math.huge without one), but a compare with anything else
     // would end the object's script: then the game's own answer stands (code review 2026-12-09).
-    "if ok and cd and (not p or (type(d) == 'number' and cd < d)) then return c, cd, cd2 end "
-    "end "
+    "if ok and cd and (not p or (type(d) == 'number' and cd < d)) then p, d, d2 = c, cd, cd2 end "
+    "end end end "
     "return p, d, d2 "
     "end "
     "ours[f] = true rawset(e, 'getNearestPlayer', f) n = n + 1 "
@@ -100,7 +100,8 @@ constexpr const char* kSeePlayerThree =
     "local any = rawget(e, 'isThereAPlayer') "
     "if type(any) == 'function' and not ours[any] then "
     "local g = function() local ok, p = any() if ok then return ok, p end "
-    "local c = three() if c then local fine, cp = pcall(placed, c) if fine and cp then return true, c end end "
+    "if __p3_on then for _, u in ipairs(__p3_users) do local c = one(u) "
+    "if c then local fine, cp = pcall(placed, c) if fine and cp then return true, c end end end end "
     "return false, nil end "
     "ours[g] = true rawset(e, 'isThereAPlayer', g) n = n + 1 "
     "end "
@@ -114,7 +115,7 @@ constexpr const char* kSeePlayerThree =
 
 std::atomic<uint32_t> g_main_state{0};
 std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
-std::atomic<bool> g_follow{false};   // RequestThirdToFirst: player 3 to player 1 at the next frame
+std::atomic<uint32_t> g_follow{0};   // RequestExtraToFirst: bit u: user u's player to player 1 at the next frame
 
 uint32_t Load32(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
 void Store32(uint8_t* base, uint32_t address, uint32_t value) {
@@ -162,7 +163,7 @@ std::string RunChunk(PPCContext& ctx, uint8_t* base, const std::string& code) {
   if (!LiveMainState(base, L)) return fmt::format("the Lua state {:08X} isn't one any more", L);
   if (code.size() > kMaxCode) return "chunk too long";
   PPCContext saved = ctx;
-  const uint32_t sp = (ctx.r1.u32 - 0x4000 - 0x800) & ~0xFu;
+  const uint32_t sp = (ctx.r1.u32 - 0x4000 - 0x200 - kMaxCode) & ~0xFu;  // the text ends 16 KB below the frame
   const uint32_t loads = sp + 0x100, name = sp + 0x110, calls = sp + 0x120, text = sp + 0x200;
   std::memcpy(base + text, code.data(), code.size());
   Store32(base, loads, text);
@@ -200,7 +201,7 @@ std::string RunChunk(PPCContext& ctx, uint8_t* base, const std::string& code) {
   return result;
 }
 
-uint32_t PlayerNumber(uint32_t user) { return user == 3 ? 3 : user + 1; }
+uint32_t PlayerNumber(uint32_t user) { return user == 3 ? 3 : user == 2 ? 4 : user + 1; }  // player 4 is user 2
 
 }  // namespace
 
@@ -211,12 +212,15 @@ void InstallGather() {
     return REXCVAR_GET(extra_players) ? std::string(REXCVAR_GET(gather_buttons)) : std::string();
   });
   skylanders::menu_input::SetButtonHandler(ButtonAction::kGather, [](rex::input::DeviceId, uint32_t user) {
-    if (user == 2 || user > 3) return;  // guest user 2 is the slot no one plays
+    // Guest user 2 is the slot no one plays, unless a fourth figure can play (player 4's controller).
+    if ((user == 2 && !FourPlayers()) || user > 3) return;
     g_pending.store(user + 1, std::memory_order_relaxed);
   });
 }
 
-void RequestThirdToFirst() { g_follow.store(true, std::memory_order_relaxed); }
+void RequestExtraToFirst(uint32_t user) {
+  if (user < 32) g_follow.fetch_or(1u << user, std::memory_order_relaxed);
+}
 
 void GatherFrame(PPCContext& ctx, uint8_t* base) {
   // 31. The object scripts' entity.lua helpers getNearestPlayer and isThereAPlayer look at player_obj(0) and (1)
@@ -253,7 +257,8 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
     if (wait > 0) {
       --wait;
     } else {
-      const std::string wrapped = RunChunk(ctx, base, kSeePlayerThree);
+      const std::string wrapped =
+          RunChunk(ctx, base, std::string(FourPlayers() ? "__p3_users = {3, 2} " : "__p3_users = {3} ") + kSeePlayerThree);
       if (!wrapped.empty() && wrapped.find_first_not_of("0123456789") == std::string::npos) {
         wait = 59;
         switched = true;
@@ -280,16 +285,19 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   // above the higher of them, so he drops onto the ground. The same pcall'd player_obj calls as the press, and its
   // checks (code review on part 29: a request from the frame a cutscene ended may meet a load or a screen); a
   // request that fails them is dropped.
-  if (g_follow.load(std::memory_order_relaxed) && g_follow.exchange(false, std::memory_order_relaxed)) {
+  const uint32_t follow_users = g_follow.load(std::memory_order_relaxed) ? g_follow.exchange(0) : 0;
+  for (uint32_t user = 2; user < 4 && follow_users; ++user) {
+    if (!(follow_users & (1u << user))) continue;
     if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) {
-      REXLOG_INFO("Extra players: player 3's move after a cutscene dropped: not in play any more");
-      return;
+      REXLOG_INFO("Extra players: player {}'s move after a cutscene dropped: not in play any more",
+                  PlayerNumber(user));
+      continue;  // the other player's request gets its own line; the Gather press below keeps its own checks
     }
-    const std::string follow =
+    const std::string follow = fmt::format(
         "local ok, a = pcall(player_obj, 0) "
         "if not ok or not a then return 'no player 1' end "
-        "local got, p = pcall(player_obj, 3) "
-        "if not got or not p then return 'no player 3' end "
+        "local got, p = pcall(player_obj, {0}) "
+        "if not got or not p then return 'no such player' end "
         "local x, y, z = a.position() "
         // Not placed (no number, or 0,0,0 as in the wrapper chunk's placed()): no move to the world's origin (code review
         // 2026-12-09); player 2 the same before he counts for the midpoint.
@@ -307,10 +315,14 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "  end "
         "end "
         "if not mid then x = x + 1.5 end "
+        // Player 4 1.5 to the side of player 3's spot, not inside him (code review 2026-12-09).
+        "y = y + {1} "
         "z = z + 0.5 "
         "p.position(x, y, z) "
-        "return string.format('to %.2f %.2f %.2f', x, y, z)";
-    REXLOG_INFO("Extra players: player 3 to player 1 after a cutscene left him: {}", RunChunk(ctx, base, follow));
+        "return string.format('to %.2f %.2f %.2f', x, y, z)",
+        user, user == 2 ? "1.5" : "0");
+    REXLOG_INFO("Extra players: player {} to player 1 after a cutscene left him: {}", PlayerNumber(user),
+                RunChunk(ctx, base, follow));
   }
   if (g_pending.load(std::memory_order_relaxed) == 0) return;  // every frame: a plain read
   const uint32_t pending = g_pending.exchange(0, std::memory_order_relaxed);
@@ -338,13 +350,13 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
       "local x, y, z = me.position() "
       "local moved = 0 "
       "for i = 0, 3 do "
-      "  if i ~= 2 and i ~= {0} then "
+      "  if i ~= {1} and i ~= {0} then "
       "    local got, p = pcall(player_obj, i) "
       "    if got and p then p.position(x, y, z) moved = moved + 1 end "
       "  end "
       "end "
       "return string.format('%d moved to %.2f %.2f %.2f', moved, x, y, z)",
-      user);
+      user, FourPlayers() ? -1 : 2);  // user 2 is player 4's while he can play, else no one's
   REXLOG_INFO("Gather: player {} pressed it: {}", PlayerNumber(user), RunChunk(ctx, base, code));
 }
 

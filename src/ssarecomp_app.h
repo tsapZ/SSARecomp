@@ -73,6 +73,7 @@ REXCVAR_DEFINE_DOUBLE(ui_scale, 1.0, "UI",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DECLARE(std::string, scene_size);  // hooks/scene_size_hook.cpp
 REXCVAR_DECLARE(bool, extra_players);       // hooks/extra_players_hook.cpp
+REXCVAR_DECLARE(bool, extra_players_four);  // hooks/extra_players_hook.cpp
 
 class SsarecompApp : public rex::ReXApp {
  public:
@@ -369,8 +370,10 @@ class SsarecompApp : public rex::ReXApp {
     // L3 + R3 or F9: which controller plays as which player.
     skylanders::RegisterPlayerMenu(drawer, &app_context());
     // A third player plays with guest user 3: the menu gets his column (Core of Light #183: a third
-    // controller sat in "Not playing", the slot no one plays, with no way to player 3).
-    skylanders::SetPlayerMenuThirdPlayer(REXCVAR_GET(extra_players));
+    // controller sat in "Not playing", the slot no one plays, with no way to player 3). A fourth one
+    // plays with guest user 2, that slot: then four player columns and no "Not playing".
+    skylanders::SetPlayerMenuExtraPlayers(
+        !REXCVAR_GET(extra_players) ? 0 : REXCVAR_GET(extra_players_four) ? 2 : 1);
     // Back + L3: the other players to the one who pressed it (Core of Light #183; with a third player only).
     ssarecomp::InstallGather();
     // The settings menu takes F4 (and Back + RB); the SDK's full list of every setting moves to

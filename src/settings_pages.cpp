@@ -387,6 +387,19 @@ SettingsPage GamePage() {
                            "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
     third.restart = true;
     page.settings.push_back(std::move(third));
+    // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
+    auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
+                           "Vierter Spieler (experimentell)",
+                           "A fourth Skylander on the portal plays as player 4, with the third controller. Only "
+                           "with Third player on; experimental like it. With four players the game has no room left "
+                           "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
+                           "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem dritten Controller. "
+                           "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
+                           "Platz mehr f\xC3\xBCr einen magischen Gegenstand oder ein Abenteuer-Pack.\nAus: Eine "
+                           "vierte Figur ist 'zu viele'."};
+    fourth.restart = true;
+    fourth.shown_by = "extra_players";
+    page.settings.push_back(std::move(fourth));
   }
   page.settings.push_back(skylanders::AchievementsSetting());
   page.settings.push_back(skylanders::DiscordPresenceSetting());
