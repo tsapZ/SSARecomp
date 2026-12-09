@@ -502,14 +502,14 @@ REX_HOOK_RAW(sub_827EE4B8) {
 // The join state machine (sub_827E9780 at 0x827EA9B8) reads the joining player's pad word and hands it both to "pad
 // active" (3.) and to the spawn request sub_827F38F8(manager, pad word, character), which takes it as the spawn index
 // and sends 2 down the companion's path (sub_827F7480): with pad word 2 player 4 never spawned (kit run
-// chain_4p_spawn, 2026-12-09). So his pad word is his index 4, and the control component's constructor sub_826EF0D8
-// (vtable 0x820B331C, stores its r4 at +0x1C; a run with pad word 4 spawned him with user 4) gets his control user 2
-// instead: his buttons are then the third pad state, as kExtraUser says. The game's own players never pass 4 (the
-// other maker, sub_826EF920, clamps to 0..3), and only while he can play.
-extern "C" void __imp__sub_826EF0D8(PPCContext& __restrict ctx, uint8_t* base);
-REX_HOOK_RAW(sub_826EF0D8) {
+// chain_4p_spawn, 2026-12-09). So his pad word is his index 4. His control user is 2 all the same (kExtraUser): the
+// factory sub_826EF920 makes every player's control (vtable 0x820B331C) with user 0, then the spawn (sub_8282AB90) calls
+// sub_8281F158(object, object +388) once, which hands the object's player number to the control's slot 16, its user
+// (+0x1C; kit TEMP DIAG: 0, 1, 3 and 4 for the four players). For 4 that becomes 2 here, only while he can play.
+extern "C" void __imp__sub_8281F158(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8281F158) {
   if (On() && PlayableExtras() > 1 && ctx.r4.u32 == kExtraPlayer[1]) ctx.r4.u64 = kExtraUser[1];
-  __imp__sub_826EF0D8(ctx, base);
+  __imp__sub_8281F158(ctx, base);
 }
 
 // ---- 5. The session's two-wide word and character arrays ----------------------------------------------------------
@@ -1193,6 +1193,9 @@ thread_local bool g_line_second = false;
 extern "C" void __imp__sub_82821220(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82821220) {
   if (g_line_remap && ctx.r4.u32 < 2) ctx.r4.u64 = g_line_index[ctx.r4.u32];
+  // Player 4's pad word (4, 3b.) as an index: the join state machine looks the joining player up by it right after
+  // the spawn request; his object answers with his control user 2. The game's own lookups ask for 0..3 only.
+  if (ctx.r4.u32 == kExtraPlayer[1] && On() && PlayableExtras() > 1) ctx.r4.u64 = kExtraUser[1];
   __imp__sub_82821220(ctx, base);
 }
 
