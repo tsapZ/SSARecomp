@@ -2172,7 +2172,10 @@ REX_HOOK_RAW(sub_8264A2D0) {
     if (!again && !fresh_retry && (g_given[n] || field != 32 || !settled)) continue;
     const uint32_t variant = (uint32_t(base[mgr + 375 + 32 * n]) << 8) | base[mgr + 374 + 32 * n];
     const uint32_t toy = (uint32_t(base[mgr + 373 + 32 * n]) << 8) | base[mgr + 372 + 32 * n];
-    if (variant != 0) continue;
+    // Only Skylanders join: a magic item (toys 200-207) or an adventure pack (300-304) passes through the game's
+    // "too many" bit 32 for a moment too, and waited for player 4's A with its toast (kit run ssa_p4_magic 4p14,
+    // 2026-12-09: Ghost Swords with three players). Legendaries (404-430) and sidekicks (505+) are Skylanders.
+    if (variant != 0 || (toy >= 200 && toy < 400)) continue;
     // 21.: a first give waits for his A, as player 2's join waits on the game's "too many Skylanders" screen (which the
     // game shows meanwhile: for it his figure is one too many). Not after a level load or as a retry: he joined then
     // already; and not once he joined, until he leaves with B (above).
