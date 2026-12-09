@@ -63,6 +63,39 @@ constexpr uint32_t kSlot = 16;           // sizeof(TValue)
 constexpr uint32_t kMaxCode = 0x600;
 // The game's "in a cutscene" byte (extra_players_hook.cpp: what the Lua native Game_InCinematic returns). Read only.
 constexpr uint32_t kInCinematic = 0x82BB49F6;
+// 31. (GatherFrame): wraps every object script's getNearestPlayer and isThereAPlayer (entity.lua's, one copy per
+// script) so they see player 3 too; returns how many scripts it wrapped this time.
+constexpr const char* kSeePlayerThree =
+    "if not __extra_players_env then "
+    "local ours = setmetatable({}, {__mode = 'k'}) "
+    "__extra_players_env = function() "
+    "local n = 0 "
+    "for _, v in pairs(debug.getregistry()) do if type(v) == 'thread' then "
+    "local e = debug.getfenv(v) "
+    "local near = type(e) == 'table' and rawget(e, 'getNearestPlayer') "
+    "if type(near) == 'function' and not ours[near] then "
+    "local f = function(pos) "
+    "local p, d, d2 = near(pos) "
+    "local c = player_obj(3) "
+    "if c and c.alive and c.alive() and type(pos) == 'table' then "
+    "local cp = {c.position()} local cd = e.getDistance(cp, pos) "
+    "if not p or cd < d then return c, cd, e.getDistance2D(cp, pos) end "
+    "end "
+    "return p, d, d2 "
+    "end "
+    "ours[f] = true rawset(e, 'getNearestPlayer', f) "
+    "local any = rawget(e, 'isThereAPlayer') "
+    "if type(any) == 'function' and not ours[any] then "
+    "local g = function() local ok, p = any() if ok then return ok, p end "
+    "local c = player_obj(3) if c then return true, c end return false, nil end "
+    "ours[g] = true rawset(e, 'isThereAPlayer', g) "
+    "end "
+    "n = n + 1 "
+    "end end end "
+    "return n "
+    "end "
+    "end "
+    "return tostring(__extra_players_env())";
 
 std::atomic<uint32_t> g_main_state{0};
 std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
@@ -171,6 +204,22 @@ void InstallGather() {
 void RequestThirdToFirst() { g_follow.store(true, std::memory_order_relaxed); }
 
 void GatherFrame(PPCContext& ctx, uint8_t* base) {
+  // 31. The object scripts' entity.lua helpers getNearestPlayer and isThereAPlayer look at player_obj(0) and (1)
+  // only (the text in every level archive; 26 levels call getNearestPlayer: the hub's cutscene triggers and NPCs,
+  // Shattered Island, chapter 4's floating barrels that a player bumps ...), so those objects never reacted to player
+  // 3. Every script has its own copy of both (74 in the hub, their metatable falls back to _G: kit run
+  // ssa_lua_env_probe_1, 2026-12-09), and scripts come and go with the level, so once a second (every 60th frame,
+  // no clock read here) while player 3 is in a level each copy not yet wrapped is wrapped (kSeePlayerThree): the
+  // original runs as before, with its side effects and its answer for players 1 and 2, and player 3
+  // (player_obj(3)) is taken when he is nearer or the only one. Through the game's own Lua, as Gather's moves.
+  static uint32_t frames = 0;
+  if (++frames >= 60) {
+    frames = 0;
+    if (ThirdPlayerIn() && InLevel(base) && !InArena(base)) {
+      const std::string wrapped = RunChunk(ctx, base, kSeePlayerThree);
+      if (wrapped != "0") REXLOG_INFO("Extra players: object scripts that see player 3 now: {} more", wrapped);
+    }
+  }
   // Part 29's move (extra_players_hook.cpp): only player 3, also in a cutscene (Gather's own press below stays out
   // of them). Halfway between players 1 and 2 when they stand within 6 of each other (a spot between two standing
   // players; at player 1's own spot he stood inside him, kit run ssa_p3_fall_p29b), else 1.5 beside player 1; 0.5
