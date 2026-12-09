@@ -293,6 +293,16 @@ ExtraPlayer g_extras[kExtras];
 // the screen shows: player 3 is user 3, player 4 user 4 (research/ssa-4p-code-map.md, "player 4's numbers").
 constexpr uint32_t kExtraUser[kExtras] = {3, 4};
 bool AnyExtra() { return g_extras[0].player || g_extras[1].player; }
+// An extra player in the world and not resting (the parts that skip a resting one).
+bool AnyExtraPlaying() {
+  return (g_extras[0].player && !g_extras[0].resting) || (g_extras[1].player && !g_extras[1].resting);
+}
+// Each extra player's controller (the lib's input user): player 3 the fourth (30.), player 4 the third, which no player
+// of the game reads (its pad poll knows four users; research/ssa-4p-code-map.md, "player 4's numbers"). The game's pad
+// state (0x82BC8DE8 + 252 * n, four of them) an extra player's buttons are in: his user's while it is one of the four
+// (player 3: 3), else his controller's (player 4: user 2's).
+constexpr uint32_t kExtraInput[kExtras] = {3, 2};
+uint32_t ExtraPadIndex(int slot, int user) { return user >= 0 && user < 4 ? uint32_t(user) : kExtraInput[slot]; }
 
 uint32_t HashBlock(uint8_t* base) {
   (void)base;
@@ -873,7 +883,7 @@ void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
 constexpr float kLeashSwitch = 1.5f;  // in ground units; the leash itself starts at about 24.7 (kit run ssa_hold3)
 constexpr uint32_t kLeashTuning = 0x82C4DAA8;  // sub_826EC840: lis r9,-32059; addi r8,r9,-9560; lfs f0,380(r8)
 constexpr auto kThirdSettle = std::chrono::milliseconds(1500);
-int g_leash_target[4] = {-1, -1, -1, -1};
+int g_leash_target[5] = {-1, -1, -1, -1, -1};  // by user 0..4
 // (moved into struct ExtraPlayer above part 4: coop_pending, gone_since, again_at, seen, fresh_give_at, fresh_retries, join_idle_since)
 // 21. (the hand-over, below): player 3 joins with A on his controller, as player 2 does on the game's screen, and
 // leaves with B while no figure of his is on the portal, as player 2 leaves on the game's "place a Skylander" screen
@@ -1097,7 +1107,21 @@ struct RemapScope {
   RemapScope& operator=(const RemapScope&) = delete;
 };
 
-// 14.: the fade the line function's first pass handed on, and whether its second pass (player 3's) runs now.
+// The loops 'for i < 2' over the game's player indices that run on for the extra players (16., 17.): the smallest index
+// at or past `from` of an extra player in the world, -1 when none. Their index is their object's control user
+// (UserIndex: player 3's 3, player 4's 4).
+int NextExtraIndex(uint8_t* base, uint32_t from, bool skip_resting) {
+  int best = -1;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].player || (skip_resting && g_extras[slot].resting)) continue;
+    const uint32_t object = ExtraObject(base, slot);
+    const int index = object ? UserIndex(base, object) : -1;
+    if (index >= 2 && uint32_t(index) >= from && (best < 0 || index < best)) best = index;
+  }
+  return best;
+}
+
+// 14.: the fade the line function's passes handed on so far (the largest), and whether an extra player's pass runs now.
 float g_first_fade = 0.0f;
 thread_local bool g_line_second = false;
 }  // namespace
@@ -1118,28 +1142,56 @@ REX_HOOK_RAW(sub_82821220) {
 // player 3 in place of the farther of players 1 and 2 when he is nearer than that one (for everyone's triggers in
 // states 3 and 5: in place of the nearer when he is farther), by the remap above, on only during the call. Kit
 // 2026-12-05: with player 1 by Flynn the hub's talk trigger (452DF150, +116 -1) went 3 -> 4, his Y 4 -> 6 (the talk).
+// With players 3 and 4 the same rule picks two of all players there (2026-12-09, four-player work): the nearest two,
+// the farthest two for everyone's triggers, for the press two in range with one who presses first; with player 3
+// alone that is the choice above.
 // The trigger's position as the game reads it, sub_8214D680(out, this) (its node +12 / +20 -> the world matrix's
 // translation), on a scratch frame; ctx is restored after it.
 extern "C" void __imp__sub_8278AFD0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_8214D680(PPCContext& __restrict ctx, uint8_t* base);  // a node's world position(out, object)
 REX_HOOK_RAW(sub_8278AFD0) {
   const uint32_t self = ctx.r3.u32;
-  const uint32_t third = (On() && g_extras[0].player) ? ExtraObject(base, 0) : 0;
-  const int i3 = third ? UserIndex(base, third) : -1;
   // One call runs one state: a pending change (+196) is made first (sub_8278ACE8 at the logic's start), then the
   // switch runs that state and at most queues the next one in +196.
-  const uint32_t pending = third ? Word(base, self + 196) : 0;
-  const uint32_t state = pending ? pending : (third ? Word(base, self + 192) : 0);
-  if (i3 < 2 || state < 2 || state > 5 || !HeapPointer(Word(base, third + 12)) ||
-      !HeapPointer(Word(base, self + 12))) {  // no player 3, the game sees him, or a state without the loops
+  struct Candidate {
+    uint32_t object;
+    int index;   // the game's index (0, 1) or the extra player's user index
+    int slot;    // -1 for players 1 and 2, else the extra slot
+    float d2 = 0.0f;
+    bool in_range = false, presses = false;
+  };
+  Candidate cand[2 + kExtras];
+  int count = 0, extras = 0;
+  uint32_t state = 0;
+  if (On() && AnyExtra()) {
+    const uint32_t pending = Word(base, self + 196);
+    state = pending ? pending : Word(base, self + 192);
+  }
+  if (state >= 2 && state <= 5 && HeapPointer(Word(base, self + 12))) {
+    for (int s = 0; s < kExtras; ++s) {
+      if (!g_extras[s].player) continue;
+      const uint32_t object = ExtraObject(base, s);
+      const int index = object ? UserIndex(base, object) : -1;
+      if (index < 2 || !HeapPointer(Word(base, object + 12))) continue;  // not there, or the game sees him itself
+      cand[2 + extras++] = Candidate{object, index, s};
+    }
+  }
+  if (extras == 0) {  // no extra player, or a state without the loops
     __imp__sub_8278AFD0(ctx, base);
     return;
   }
-  const uint32_t first = PlayerOfUser(base, 0), second = PlayerOfUser(base, 1);  // the game's indices 0 and 1
-  int replaced = -1;  // the index (0 or 1) player 3 takes
-  if (!first || !second) {
-    replaced = !first ? 0 : 1;  // the game's loop skips an index that finds nobody: player 3 takes it
-  } else {
+  // The game's indices 0 and 1 first (its loop skips an index that finds nobody), then the extra players.
+  for (int i = 0; i < 2; ++i) {
+    if (const uint32_t object = PlayerOfUser(base, uint32_t(i))) cand[count++] = Candidate{object, i, -1};
+  }
+  for (int k = 0; k < extras; ++k) cand[count++] = cand[2 + k];
+  // The two the game's loops look at: with two players there, both; else the two its state asks for: the nearest two
+  // (states 2, 3, 5: the nearest within range counts), for triggers for everyone (+128) in states 3 and 5 the two
+  // farthest (the farther must be in range: so all must come), and for the press (state 4) two in range, one who
+  // presses Y this frame first (his pad's pressed buttons at +148 of 0x82BC8DE8 + 252 * pad, the mask at 0x82C4DB80; no
+  // input while his +424 has 0x80, as in sub_8281F378), so players 1 and 2 keep theirs otherwise. Ties keep the game's.
+  int pick[2] = {0, 1};
+  if (count > 2) {
     float at[3];
     {
       const PPCContext saved = ctx;
@@ -1152,47 +1204,68 @@ REX_HOOK_RAW(sub_8278AFD0) {
       ctx = saved;
       ctx.fpscr.restoreGuestBits(saved.fpscr.csr);  // the FP mode on the host too, not only its cached copy
     }
-    auto distance_sq = [&](uint32_t object) {
-      const uint32_t t = Word(base, object + 12);
-      if (!HeapPointer(t)) return 3.4e38f;
-      const float dx = WordFloat(base, t + 52) - at[0], dy = WordFloat(base, t + 56) - at[1],
-                  dz = WordFloat(base, t + 60) - at[2];
-      return dx * dx + dy * dy + dz * dz;
-    };
-    const float d0 = distance_sq(first), d1 = distance_sq(second), d3 = distance_sq(third);
-    const int nearer = d0 <= d1 ? 0 : 1, farther = 1 - nearer;
-    const float d_nearer = nearer == 0 ? d0 : d1, d_farther = farther == 0 ? d0 : d1;
-    if (base[self + 128] != 0 && (state == 3 || state == 5)) {
-      // Triggers for everyone (+128) ask here whether the farther of the two is in range: the two farthest count, so
-      // all three must come.
-      if (d3 > d_nearer) replaced = nearer;
-    } else if (state == 4) {
-      // The press: either of the two within +112 who presses Y. Player 3 in range takes the place of one out of range,
-      // or, when both are in range, the farther one's only in a frame he presses Y himself (his pad's pressed buttons
-      // at +148 of 0x82BC8DE8 + 252 * index, the mask at 0x82C4DB80; no input while his +424 has 0x80, as in
-      // sub_8281F378), so players 1 and 2 keep theirs.
-      const float radius = WordFloat(base, self + 112), r2 = radius * radius;
-      if (d3 <= r2) {
-        if (d_farther > r2) {
-          replaced = farther;
-        } else {
-          const uint32_t pad = 0x82BC8DE8u + 252u * uint32_t(i3);
-          const bool presses = (Word(base, third + 424) & 0x80) == 0 &&
-                               (Word(base, pad + 148) & Word(base, 0x82C4DB80)) != 0;
-          if (presses) replaced = farther;
-        }
+    const float radius = WordFloat(base, self + 112), r2 = radius * radius;
+    for (int k = 0; k < count; ++k) {
+      Candidate& c = cand[k];
+      const uint32_t t = Word(base, c.object + 12);
+      if (HeapPointer(t)) {
+        const float dx = WordFloat(base, t + 52) - at[0], dy = WordFloat(base, t + 56) - at[1],
+                    dz = WordFloat(base, t + 60) - at[2];
+        c.d2 = dx * dx + dy * dy + dz * dz;
+      } else {
+        c.d2 = 3.4e38f;
       }
-    } else if (d3 < d_farther) {
-      replaced = farther;  // the nearest count (states 2, 3, 5)
+      c.in_range = c.d2 <= r2;
+      if (c.slot >= 0 && state == 4) {
+        const uint32_t pad = 0x82BC8DE8u + 252u * ExtraPadIndex(c.slot, c.index);
+        c.presses = (Word(base, c.object + 424) & 0x80) == 0 && (Word(base, pad + 148) & Word(base, 0x82C4DB80)) != 0;
+      }
     }
+    const bool farthest = base[self + 128] != 0 && (state == 3 || state == 5);
+    // Better first; candidates keep their order on a tie (the game's two before the extra players).
+    auto better = [&](const Candidate& a, const Candidate& b) {
+      if (state == 4) {
+        const bool pa = a.in_range && a.presses, pb = b.in_range && b.presses;
+        if (pa != pb) return pa;
+        if (a.in_range != b.in_range) return a.in_range;
+        const bool ga = a.slot < 0, gb = b.slot < 0;  // the game's own players keep their places, the nearer first
+        if (ga != gb) return ga;
+        return a.d2 < b.d2;
+      }
+      return farthest ? a.d2 > b.d2 : a.d2 < b.d2;
+    };
+    int order[2 + kExtras];
+    for (int k = 0; k < count; ++k) order[k] = k;
+    std::stable_sort(order, order + count, [&](int a, int b) { return better(cand[a], cand[b]); });
+    pick[0] = order[0];
+    pick[1] = order[1];
   }
-  if (replaced < 0) {  // the game's two are the right ones
+  // Each picked player at the game's index he would have: players 1 and 2 at their own, an extra player at a free one
+  // (with nobody else there, one extra player takes index 0 and 1 finds nobody, as the game's loop skips it).
+  const int picks = count < 2 ? count : 2;
+  uint32_t mapped[2] = {0, 1};
+  bool used[2] = {false, false};
+  for (int p = 0; p < picks; ++p) {
+    if (cand[pick[p]].slot < 0) used[cand[pick[p]].index] = true;
+  }
+  bool any_extra = false;
+  for (int p = 0; p < picks; ++p) {
+    const int k = pick[p];
+    if (cand[k].slot < 0) continue;
+    const int free_index = !used[0] ? 0 : 1;
+    used[free_index] = true;
+    mapped[free_index] = uint32_t(cand[k].index);
+    any_extra = true;
+  }
+  if (!any_extra) {  // the game's two are the right ones
     __imp__sub_8278AFD0(ctx, base);
     return;
   }
   static std::atomic<bool> told{false};
-  if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3 counted at a button trigger (as index {})", replaced);
-  RemapScope remap(replaced == 0 ? uint32_t(i3) : 0, replaced == 1 ? uint32_t(i3) : 1);
+  if (!told.exchange(true)) {
+    REXLOG_INFO("Extra players: an extra player counted at a button trigger (indices {} and {})", mapped[0], mapped[1]);
+  }
+  RemapScope remap(mapped[0], mapped[1]);
   __imp__sub_8278AFD0(ctx, base);
 }
 
@@ -1458,25 +1531,30 @@ extern "C" void __imp__sub_827EEA08(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827EEA08) {
   const uint64_t self = ctx.r3.u64;
   __imp__sub_827EEA08(ctx, base);
-  if (!On() || !g_extras[0].player) return;
-  const uint32_t third = ExtraObject(base, 0);
-  const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
-  if (!third || (!one && !two)) return;
-  const uint32_t nearer =
-      !two ? one : !one ? two : GroundDistanceSq(base, third, one) <= GroundDistanceSq(base, third, two) ? one : two;
-  const int i3 = UserIndex(base, third), in = UserIndex(base, nearer);
-  if (i3 < 0 || in < 0) return;
-  static std::atomic<bool> told{false};
-  if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3's line on the ground (index {} to {})", i3, in);
+  if (!On() || !AnyExtra()) return;
   const uint64_t saved_r3 = ctx.r3.u64;
-  {
-    RemapScope remap{uint32_t(i3), uint32_t(in)};
-    g_line_second = true;
-    ctx.r3.u64 = self;
-    __imp__sub_827EEA08(ctx, base);
-    g_line_second = false;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].player) continue;
+    const uint32_t third = ExtraObject(base, slot);
+    const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
+    if (!third || (!one && !two)) continue;
+    const uint32_t nearer =
+        !two ? one : !one ? two : GroundDistanceSq(base, third, one) <= GroundDistanceSq(base, third, two) ? one : two;
+    const int i3 = UserIndex(base, third), in = UserIndex(base, nearer);
+    if (i3 < 0 || in < 0) continue;
+    static std::atomic<bool> told[kExtras] = {};
+    if (!told[slot].exchange(true)) {
+      REXLOG_INFO("Extra players: player {}'s line on the ground (index {} to {})", kExtraUser[slot], i3, in);
+    }
+    {
+      RemapScope remap{uint32_t(i3), uint32_t(in)};
+      g_line_second = true;
+      ctx.r3.u64 = self;
+      __imp__sub_827EEA08(ctx, base);
+      g_line_second = false;
+    }
+    DrawExtraRingInScene(ctx, base, slot, third);
   }
-  DrawExtraRingInScene(ctx, base, 0, third);
   ctx.r3.u64 = saved_r3;
 }
 
@@ -1499,12 +1577,10 @@ void ExtraPlayersPausePads(PPCRegister& bound) {
 // to 0x826D8828). r31 is written again before its next read (mr r31,r14 before the loop, addi r31,r30,424 after
 // it), so its end value doesn't matter.
 bool ExtraPlayersBusyCheck(PPCRegister& r31) {
-  if (r31.u32 != 2 || !On() || !g_extras[0].player) return false;
-  uint8_t* base = Base();
-  const uint32_t third = ExtraObject(base, 0);
-  const int i3 = third ? UserIndex(base, third) : -1;
-  if (i3 < 2) return false;
-  r31.u64 = uint32_t(i3);
+  if (r31.u32 < 2 || !On() || !AnyExtra()) return false;
+  const int next = NextExtraIndex(Base(), r31.u32, false);
+  if (next < 0) return false;
+  r31.u64 = uint32_t(next);
   return true;
 }
 
@@ -1519,12 +1595,15 @@ REX_HOOK_RAW(sub_82824068) {
   const uint32_t lr = uint32_t(ctx.lr);
   const bool at_open = lr == 0x826D8C9C || (lr == 0x826D8C70 && PlayerOfUser(base, 1) == 0);
   __imp__sub_82824068(ctx, base);
-  if (!at_open || !On() || !g_extras[0].player) return;
-  const uint32_t third = ExtraObject(base, 0);
-  if (!third || UserIndex(base, third) < 2) return;
+  if (!at_open || !On() || !AnyExtra()) return;
   const uint64_t saved_r3 = ctx.r3.u64;
-  ctx.r3.u64 = third;
-  __imp__sub_82824068(ctx, base);
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].player) continue;
+    const uint32_t third = ExtraObject(base, slot);
+    if (!third || UserIndex(base, third) < 2) continue;
+    ctx.r3.u64 = third;
+    __imp__sub_82824068(ctx, base);
+  }
   ctx.r3.u64 = saved_r3;
 }
 
@@ -1538,6 +1617,8 @@ void ExtraPlayersLineFade(PPCRegister& f18) {
     g_first_fade = float(f18.f64);
   } else if (g_first_fade > float(f18.f64)) {
     f18.f64 = g_first_fade;
+  } else {
+    g_first_fade = float(f18.f64);  // the largest so far, for the next extra player's pass
   }
 }
 
@@ -1553,20 +1634,25 @@ extern "C" void __imp__sub_8272FD38(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_8272FD38) {
   const uint64_t item = ctx.r3.u64;
   __imp__sub_8272FD38(ctx, base);
-  if (ctx.r3.s32 != -1 || !On() || !g_extras[0].player) return;
-  const uint32_t third = ExtraObject(base, 0);
-  const int i3 = third ? UserIndex(base, third) : -1;
-  if (i3 < 2) return;  // no player 3, or the game's own check already saw him
-  {
-    RemapScope remap{uint32_t(i3), uint32_t(i3)};
-    ctx.r3.u64 = item;
-    __imp__sub_8272FD38(ctx, base);
+  if (ctx.r3.s32 != -1 || !On() || !AnyExtra()) return;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].player) continue;
+    const uint32_t third = ExtraObject(base, slot);
+    const int i3 = third ? UserIndex(base, third) : -1;
+    if (i3 < 2) continue;  // not there, or the game's own check already saw him
+    {
+      RemapScope remap{uint32_t(i3), uint32_t(i3)};
+      ctx.r3.u64 = item;
+      __imp__sub_8272FD38(ctx, base);
+    }
+    if (ctx.r3.s32 == 0 || ctx.r3.s32 == 1) {
+      static std::atomic<bool> told[kExtras] = {};
+      if (!told[slot].exchange(true)) REXLOG_INFO("Extra players: player {} picked up an item", kExtraUser[slot]);
+      ctx.r3.u64 = uint32_t(i3);
+      return;
+    }
   }
-  if (ctx.r3.s32 == 0 || ctx.r3.s32 == 1) {
-    static std::atomic<bool> told{false};
-    if (!told.exchange(true)) REXLOG_INFO("Extra players: player 3 picked up an item");
-    ctx.r3.u64 = uint32_t(i3);
-  }
+  ctx.r3.u64 = uint64_t(int64_t(-1));  // nobody, as the game's own check said
 }
 
 // The lock side: lux::SpyroKeyReactor (vtable 820B0A64, its update sub_82730B18 in slot 2) loops 'for r28 < 2' over the
@@ -1578,12 +1664,10 @@ REX_HOOK_RAW(sub_8272FD38) {
 // through sub_8272F518 / sub_82821220 too. His index comes from the same lookup as the pickup's holder above (code
 // review 2026-12-05: a fixed 3 would miss a player 3 found with another control user).
 bool ExtraPlayersKeyLock(PPCRegister& r28) {
-  if (r28.u32 != 2 || !On() || !g_extras[0].player) return false;
-  uint8_t* base = Base();
-  const uint32_t third = ExtraObject(base, 0);
-  const int i3 = third ? UserIndex(base, third) : -1;
-  if (i3 < 2) return false;
-  r28.u64 = uint32_t(i3);
+  if (r28.u32 < 2 || !On() || !AnyExtra()) return false;
+  const int next = NextExtraIndex(Base(), r28.u32, false);
+  if (next < 0) return false;
+  r28.u64 = uint32_t(next);
   return true;
 }
 
@@ -1766,9 +1850,7 @@ void KeepThirdPort(uint8_t* base) {
 // The extra players a figure can be given to: player 3 only until player 4's input, HUD page and spawn place are done
 // (research/ssa-4p-code-map.md); player 4's slot runs nowhere before.
 constexpr int kPlayableExtras = 1;
-// Each extra player's controller (the lib's input user): player 3 the fourth (30.), player 4 the third, which no player
-// of the game reads (its pad poll knows four users; research/ssa-4p-code-map.md, "player 4's numbers").
-constexpr uint32_t kExtraInput[kExtras] = {3, 2};
+// Each extra player's controller: kExtraInput (with ExtraPadIndex, at the top).
 
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
@@ -2148,25 +2230,29 @@ REX_HOOK_RAW(sub_827E0700) {
 // old level's spot); and each mover keeps his last target until another is farther by kLeashSwitch, so with two
 // players at about the same distance the pull doesn't change sides every frame (its smoothing at +912 builds up).
 void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
-  if (!On() || !g_extras[0].player || g_extras[0].resting) return;
+  if (!On() || !AnyExtraPlaying()) return;
   uint8_t* base = Base();
   const uint32_t mover = self.u32;
   const int mover_user = HeapPointer(mover) ? UserIndex(base, mover) : -1;
-  if (mover_user != 0 && mover_user != 1 && mover_user != 3) return;
-  const bool third_settled = g_extras[0].present && HandClock::now() - g_extras[0].present_since >= kThirdSettle;
+  if (mover_user != 0 && mover_user != 1 && mover_user != int(kExtraUser[0]) && mover_user != int(kExtraUser[1])) return;
+  const auto now = HandClock::now();
   const float leash_start = WordFloat(base, kLeashTuning + 380);
   int best = -1, kept = -1;
   float best_d2 = -1.f, kept_d2 = -1.f;
-  for (const uint32_t user : {0u, 1u, 3u}) {
-    if (user == 3 && !third_settled) continue;
+  for (const uint32_t user : {0u, 1u, kExtraUser[0], kExtraUser[1]}) {
+    if (user >= 2) {
+      const ExtraPlayer& extra = g_extras[user - kExtraUser[0]];
+      if (!extra.player || extra.resting) continue;
+      if (!extra.present || now - extra.present_since < kThirdSettle) continue;
+      // 20.: an extra player the game moved away from (a teleporter, a skipped talk) holds nobody while the co-op
+      // teleport below is due; else players 1 and 2 would be pulled towards a spot they can't reach.
+      if (extra.coop_pending) continue;
+    }
     const uint32_t object = PlayerOfUser(base, user);
     if (!HeapPointer(object) || object == mover) continue;
     if ((Word(base, object + 424) & 0x40000000u) || (Word(base, object + 428) & 1u)) continue;
     const float d2 = GroundDistanceSq(base, mover, object);
     if (d2 >= 1e38f) continue;  // a transform missing (his or the mover's)
-    // 20.: a player 3 the game moved away from (a teleporter, a skipped talk) holds nobody while the co-op teleport
-    // below is due; else players 1 and 2 would be pulled towards a spot they can't reach.
-    if (user == 3 && g_extras[0].coop_pending) continue;
     if (int(user) == g_leash_target[mover_user]) {
       kept = int(user);
       kept_d2 = d2;
@@ -2265,21 +2351,24 @@ bool CoopStateAllows(PPCContext& __restrict ctx, uint8_t* base) {
 // Player 1 is always there in a level, so player 3 follows him.
 // (moved into struct ExtraPlayer above part 4: cut_apart_since, cut_follow_sent)
 
-void CutsceneFollow(uint8_t* base, uint32_t third, HandClock::time_point now) {
+void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_point now) {
+  ExtraPlayer& extra = g_extras[slot];
   const uint32_t first = PlayerOfUser(base, 0);
   if (InArena(base) || InFrontEnd(base) || HeldBack(base, third) || !HeapPointer(first) || first == third ||
       HeldBack(base, first) || !Apart(base, third, first)) {
-    g_extras[0].cut_apart_since = {};
+    extra.cut_apart_since = {};
     return;
   }
   const uint32_t second = PlayerOfUser(base, 1);
   if (HeapPointer(second) && second != third && (HeldBack(base, second) || !Apart(base, third, second))) {
-    g_extras[0].cut_apart_since = {};
+    extra.cut_apart_since = {};
     return;
   }
-  if (g_extras[0].cut_apart_since == HandClock::time_point{}) g_extras[0].cut_apart_since = now;
-  if (now - g_extras[0].cut_apart_since < kApartFor || now - g_extras[0].cut_follow_sent < kCoopTeleportGap) return;
-  g_extras[0].cut_follow_sent = now;
+  if (extra.cut_apart_since == HandClock::time_point{}) extra.cut_apart_since = now;
+  if (now - extra.cut_apart_since < kApartFor || now - extra.cut_follow_sent < kCoopTeleportGap) return;
+  // The Lua move (gather_hook.cpp) knows player 3 only; player 4's comes with its Lua step (research/ssa-4p-code-map.md).
+  if (slot != 0) return;
+  extra.cut_follow_sent = now;
   REXLOG_INFO("Extra players: a cutscene left player 3 behind; asking to move him to player 1");
   ssarecomp::RequestThirdToFirst();
 }
@@ -2287,50 +2376,54 @@ void CutsceneFollow(uint8_t* base, uint32_t third, HandClock::time_point now) {
 
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
-  g_extras[0].coop_pending = false;
-  if (!On() || !g_extras[0].player || g_extras[0].resting) {
-    g_extras[0].cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
-    return;
-  }
   const auto now = HandClock::now();
-  if (!g_extras[0].present || now - g_extras[0].present_since < kThirdSettle) {
-    g_extras[0].cut_apart_since = {};
-    return;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    ExtraPlayer& extra = g_extras[slot];
+    const uint32_t number = kExtraUser[slot];
+    extra.coop_pending = false;
+    if (!On() || !extra.player || extra.resting) {
+      extra.cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
+      continue;
+    }
+    if (!extra.present || now - extra.present_since < kThirdSettle) {
+      extra.cut_apart_since = {};
+      continue;
+    }
+    const uint32_t third = PlayerOfUser(base, number);
+    if (HeapPointer(third) && base[kInCinematic] != 0) {
+      CutsceneFollow(base, slot, third, now);  // 29.
+    } else {
+      extra.cut_apart_since = {};
+    }
+    if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
+        InFrontEnd(base) || HeldBack(base, third)) {
+      extra.apart_since = {};
+      continue;
+    }
+    int others = 0;
+    bool apart = true;
+    for (const uint32_t user : {0u, 1u}) {
+      const uint32_t other = PlayerOfUser(base, user);
+      if (!HeapPointer(other) || other == third) continue;
+      ++others;
+      if (HeldBack(base, other) || !Apart(base, third, other)) apart = false;
+    }
+    if (others == 0 || !apart) {
+      extra.apart_since = {};
+      continue;
+    }
+    if (extra.apart_since == HandClock::time_point{}) extra.apart_since = now;
+    if (!MayCoopTeleport(base, third) || !CoopStateAllows(ctx, base)) continue;
+    extra.coop_pending = true;
+    if (now - extra.apart_since < kApartFor || now - extra.coop_teleport_sent < kCoopTeleportGap) continue;
+    extra.coop_teleport_sent = now;
+    REXLOG_INFO("Extra players: player {} got away from the others; the game's co-op teleport brings him over", number);
+    ctx.r3.u64 = third;
+    ctx.r4.u64 = kCoopTeleportState;
+    ctx.r5.u64 = 0;
+    ctx.r6.u64 = 1;
+    sub_82205E20(ctx, base);
   }
-  const uint32_t third = PlayerOfUser(base, 3);
-  if (HeapPointer(third) && base[kInCinematic] != 0) {
-    CutsceneFollow(base, third, now);  // 29.
-  } else {
-    g_extras[0].cut_apart_since = {};
-  }
-  if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
-      InFrontEnd(base) || HeldBack(base, third)) {
-    g_extras[0].apart_since = {};
-    return;
-  }
-  int others = 0;
-  bool apart = true;
-  for (const uint32_t user : {0u, 1u}) {
-    const uint32_t other = PlayerOfUser(base, user);
-    if (!HeapPointer(other) || other == third) continue;
-    ++others;
-    if (HeldBack(base, other) || !Apart(base, third, other)) apart = false;
-  }
-  if (others == 0 || !apart) {
-    g_extras[0].apart_since = {};
-    return;
-  }
-  if (g_extras[0].apart_since == HandClock::time_point{}) g_extras[0].apart_since = now;
-  if (!MayCoopTeleport(base, third) || !CoopStateAllows(ctx, base)) return;
-  g_extras[0].coop_pending = true;
-  if (now - g_extras[0].apart_since < kApartFor || now - g_extras[0].coop_teleport_sent < kCoopTeleportGap) return;
-  g_extras[0].coop_teleport_sent = now;
-  REXLOG_INFO("Extra players: player 3 got away from the others; the game's co-op teleport brings him over");
-  ctx.r3.u64 = third;
-  ctx.r4.u64 = kCoopTeleportState;
-  ctx.r5.u64 = 0;
-  ctx.r6.u64 = 1;
-  sub_82205E20(ctx, base);
 }
 
 // ---- 22. Player 3's panel from the game's own HUD ---------------------------------------------------------------
@@ -2600,23 +2693,28 @@ constexpr uint32_t kElementTable = 0x82AA5A38;
 constexpr double kGateNobodyNear = 99999.0;  // f29's start value in sub_82754D20 (the float at 0x820A65CC)
 void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30, PPCRegister& r31,
                              PPCRegister& f29) {
-  if (!On() || !g_extras[0].player || g_extras[0].resting) return;
+  if (!On() || !AnyExtraPlaying()) return;
   uint8_t* base = Base();
-  const uint32_t third = ExtraObject(base, 0);
   const uint32_t gate = r30.u32;
-  if (!HeapPointer(third) || !HeapPointer(gate)) return;
-  const uint32_t element = Word(base, third + 764);
-  if (element < 16 && Word(base, kElementTable + 4 * element) == Word(base, gate + 40)) {
-    r27.u64 = 1;
-    r31.u64 = 1;
+  if (!HeapPointer(gate)) return;
+  const bool fresh = f29.f64 < kGateNobodyNear;  // a block of player 1 or 2 ran: r1+80 holds the gate's position
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].player || g_extras[slot].resting) continue;
+    const uint32_t third = ExtraObject(base, slot);
+    if (!HeapPointer(third)) continue;
+    const uint32_t element = Word(base, third + 764);
+    if (element < 16 && Word(base, kElementTable + 4 * element) == Word(base, gate + 40)) {
+      r27.u64 = 1;
+      r31.u64 = 1;
+    }
+    if (!fresh) continue;  // no block of player 1 or 2 ran: r1+80 is stale
+    const uint32_t transform = Word(base, third + 12);
+    if (!HeapPointer(transform)) continue;
+    const float dx = WordFloat(base, r1.u32 + 80) - WordFloat(base, transform + 52);
+    const float dy = WordFloat(base, r1.u32 + 84) - WordFloat(base, transform + 56);
+    const float d = std::sqrt(dx * dx + dy * dy);
+    if (d < f29.f64) f29.f64 = double(d);
   }
-  if (!(f29.f64 < kGateNobodyNear)) return;  // no block of player 1 or 2 ran: r1+80 is stale
-  const uint32_t transform = Word(base, third + 12);
-  if (!HeapPointer(transform)) return;
-  const float dx = WordFloat(base, r1.u32 + 80) - WordFloat(base, transform + 52);
-  const float dy = WordFloat(base, r1.u32 + 84) - WordFloat(base, transform + 56);
-  const float d = std::sqrt(dx * dx + dy * dy);
-  if (d < f29.f64) f29.f64 = double(d);
 }
 
 // ---- 24. Player 3's buttons in a talk -----------------------------------------------------------------------------
@@ -2632,18 +2730,21 @@ void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30
 // count): with player 3 holding A a page filled at about 36 letters a second, without the hook about 16.
 constexpr uint32_t kPadStates = 0x82BC8DE8;
 void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r31) {
-  if (!On() || !g_extras[0].player || g_extras[0].resting) return;
+  if (!On() || !AnyExtraPlaying()) return;
   uint8_t* base = Base();
   const uint32_t talk = r31.u32;
   if (!HeapPointer(talk) && (talk < 0x82000000 || talk >= 0x83000000)) return;  // where Word() reads
   const uint32_t flags = Word(base, talk + 64);  // bytes +64..+67: +65 at bits 16..23, +66 at bits 8..15
   if ((flags >> 16) & 0xFF || (flags >> 8) & 0xFF) return;
-  const uint32_t third = ExtraObject(base, 0);
-  const int user = third ? UserIndex(base, third) : -1;
-  if (user < 2 || user > 3) return;
-  const uint32_t pad = kPadStates + 252u * uint32_t(user);
-  r25.u64 = r25.u32 | Word(base, pad + 144);
-  if (Word(base, talk + 60) & 0xFF) r24.u64 = r24.u32 | Word(base, pad + 148);  // +63, the lowest byte of +60
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].player || g_extras[slot].resting) continue;
+    const uint32_t third = ExtraObject(base, slot);
+    const int user = third ? UserIndex(base, third) : -1;
+    if (user < 2) continue;
+    const uint32_t pad = kPadStates + 252u * ExtraPadIndex(slot, user);
+    r25.u64 = r25.u32 | Word(base, pad + 144);
+    if (Word(base, talk + 60) & 0xFF) r24.u64 = r24.u32 | Word(base, pad + 148);  // +63, the lowest byte of +60
+  }
 }
 
 // ---- 25. Pickups fly to player 3 too -------------------------------------------------------------------------------
@@ -2656,8 +2757,15 @@ void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r3
 // user 3 (sub_82821220 takes the control user: HUD diag 2026-12-05). r30 = 4 after that pass falls through the game's
 // own compare and ends the loop. Only r30 changes; the lookup and the handle copy are the game's own.
 bool ExtraPlayersPickupTarget(PPCRegister& r30) {
-  if (!On() || !g_extras[0].player || g_extras[0].resting || r30.u32 != 2) return false;
-  r30.u64 = 3;
+  if (r30.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
+  uint32_t next = 0;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    const uint32_t user = kExtraUser[slot];
+    if (!g_extras[slot].player || g_extras[slot].resting || user < r30.u32) continue;
+    if (next == 0 || user < next) next = user;
+  }
+  if (next == 0) return false;
+  r30.u64 = next;
   return true;
 }
 
