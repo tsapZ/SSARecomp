@@ -193,7 +193,7 @@ uint32_t Block(uint8_t* base) {
     rex::memory::store_and_swap<uint32_t>(base + r + 16, r + 12);
     rex::memory::store_and_swap<uint32_t>(base + r + 28, 0xFFFFFFFFu);  // as sub_828F3FD0's reset leaves it
   }
-  REXLOG_INFO("Extra players: records for pads {}..{} at {:08X}", kFirstExtraPad, kFirstExtraPad + kExtraPads - 1, block);
+  REXLOG_INFO("Extra players: records for pads {}..{} at {:08X}", FirstOwnPad(), kFirstExtraPad + kExtraPads - 1, block);
   return g_block;
 }
 
@@ -911,9 +911,8 @@ void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
   if (scene_ring && extra.scene_ring_game_look.load(std::memory_order_relaxed)) hud.ring = false;
   hud.ring_badge_only = scene_ring;
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
-  // 22.: the game's own second HUD shows player 3's panel; player 4's page on it comes with the HUD step of the
-  // four-player work, until then he keeps the lib's panel.
-  hud.panel = !(slot == 0 && GameHudForThird());
+  // 22.: the game's own second HUD shows the extra players' panels (player 3's page 1, player 4's page 2).
+  hud.panel = !GameHudForThird();
   last = hud;
   extra.gold.store(hud.gold, std::memory_order_relaxed);
   skylanders::SetExtraPlayerHud(number, hud);
@@ -2507,7 +2506,7 @@ REX_HOOK_RAW(sub_827EF120) {
 //   is index 3, index 2 the companion's scratch; +2 copied a name without an end). Record 8 takes record 0's byte flags
 //   +4..+8 every frame (the record constructor sub_82682E10 sets them 0, 0, 0, 0, 1; +5 is "drawn", and with them
 //   record 8 hides in talks and cutscenes as the HUD does; +12 on is the record's own list heads).
-// - Record 8 draws only player 3's page (HUDpage_P1, its panel 0; player 4's would be HUDpage_P2) and only while he is
+// - Record 8 draws player 3's page (HUDpage_P1, panel 0) and player 4's (HUDpage_P2, panel 1), each only while he is
 //   there or rests (18.: removed after his death animation, so the panel stays on its last frame, the bar at 0), moved
 //   up by kSecondHudRise with its page matrix during that draw; items below the screen stay out (the join prompt the
 //   game parks there would slide into view).
@@ -2519,6 +2518,9 @@ constexpr uint32_t kUiSystem = 0x82C590B0u;
 constexpr uint32_t kHudMenu = 0x82C577B4u;
 constexpr uint32_t kSecondRecord = 8;
 constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
+constexpr uint32_t kPageP2 = 0xE65322EDu;   // crc32("HUDpage_P2"): player 2's page, player 4's on the second HUD
+// An extra player whose page the second HUD draws: there, or resting (18.: his panel stays on its last frame).
+bool PageShown(int slot) { return g_extras[slot].present || g_extras[slot].resting; }
 constexpr float kSecondHudRise = 76.0f;     // layout units (480 high, y up): just above player 1's panel (120 left a gap)
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
 constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
@@ -2639,7 +2641,8 @@ REX_HOOK_RAW(sub_826D4788) {
   const double dt = ctx.f1.f64;
   __imp__sub_826D4788(ctx, base);
   if (hud != kHudMenu || g_hud2_failed || !On()) return;
-  if (!g_hud2 && (!g_extras[0].present || Word(base, kGameState) != 2)) return;  // built once he is there, in play
+  // Built once an extra player is there, in play.
+  if (!g_hud2 && ((!g_extras[0].present && !g_extras[1].present) || Word(base, kGameState) != 2)) return;
   const uint64_t r3 = ctx.r3.u64;
   const double f1 = ctx.f1.f64;
   if (g_hud2 && UiRecord(base, kSecondRecord) != g_hud2_record) {
@@ -2651,7 +2654,7 @@ REX_HOOK_RAW(sub_826D4788) {
     const uint32_t record0 = UiRecord(base, 0);
     if (HeapPointer(record0))
       std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
-    if (g_extras[0].present) {
+    if (g_extras[0].present || g_extras[1].present) {
       // 28.: the panel's gold text is set once, then +1066 skips it until the game's gold event clears that, which
       // reaches only its own HUD: cleared here when his gold changes, so the text follows it.
       static int32_t shown_gold = -2;
@@ -2683,7 +2686,7 @@ REX_HOOK_RAW(sub_826807F0) {
     __imp__sub_826807F0(ctx, base);
     return;
   }
-  if (!g_extras[0].present && !g_extras[0].resting) return;  // no player 3: no panel (it would show his last state)
+  if (!PageShown(0) && !PageShown(1)) return;  // no extra player: no panel (it would show his last state)
   // The pause menu, a cutscene, the cannon view and the portal prompt hide players 1 and 2's panels by the HUD's own
   // bytes (kHudShown, kHudPlayersHidden) and the game's cutscene byte, which the second HUD doesn't get: his panel goes
   // with them (as the lib's did, 2026-12-05).
@@ -2695,7 +2698,8 @@ REX_HOOK_RAW(sub_826807F0) {
   g_hud2_drawing = false;
 }
 
-// A page of record 8: player 3's only, its matrix moved up for this draw and put back after.
+// A page of record 8: player 3's (HUDpage_P1) and player 4's (HUDpage_P2) while each is shown, its matrix moved up
+// for this draw and put back after.
 extern "C" void __imp__sub_82680460(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82680460) {
   if (!g_hud2_drawing) {
@@ -2703,7 +2707,9 @@ REX_HOOK_RAW(sub_82680460) {
     return;
   }
   const uint32_t page = ctx.r3.u32;
-  if (!HeapPointer(page) || Word(base, page + 0x20) != kPageP1) return;
+  if (!HeapPointer(page)) return;
+  const uint32_t name = Word(base, page + 0x20);
+  if (!((name == kPageP1 && PageShown(0)) || (name == kPageP2 && PageShown(1)))) return;
   uint8_t saved[65];
   saved[0] = base[page + 43];
   std::memcpy(saved + 1, base + page + 48, 64);
