@@ -47,6 +47,7 @@
 #include "portal_rex/portal_menu.h"
 
 REXCVAR_DECLARE(bool, extra_players);
+bool FourPlayers();  // extra_players_hook.cpp: a fourth figure can play (player 4, the dev kit only)
 
 namespace ssarecomp {
 namespace {
@@ -159,8 +160,9 @@ void Watch(rex::memory::Memory* memory) {
                     *error == kCheckReasonTooManySkylanders ? "Skylanders" : "toys");
         // The players the game can have: with the third player (extra_players_hook.cpp) three Skylanders
         // aren't too many, and the check stays off the game's screen as with two (skylanders-portal
-        // ShowPortalCheck: that screen is also the one a player joins from).
-        skylanders::SetPortalCheckPlayers(REXCVAR_GET(extra_players) ? 3 : 2);
+        // ShowPortalCheck: that screen is also the one a player joins from). Four with player 4 (the dev kit's
+        // extra_players_four): else the check opened over his join and took his A (kit run ssa_p4_join, 2026-12-09).
+        skylanders::SetPortalCheckPlayers(REXCVAR_GET(extra_players) ? (FourPlayers() ? 4 : 3) : 2);
         skylanders::ShowPortalCheck(*error);
         check_shown = now;
       }
