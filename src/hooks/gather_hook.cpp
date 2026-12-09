@@ -66,6 +66,7 @@ constexpr uint32_t kInCinematic = 0x82BB49F6;
 
 std::atomic<uint32_t> g_main_state{0};
 std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
+std::atomic<bool> g_follow{false};   // RequestThirdToFirst: player 3 to player 1 at the next frame
 
 uint32_t Load32(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
 void Store32(uint8_t* base, uint32_t address, uint32_t value) {
@@ -167,7 +168,43 @@ void InstallGather() {
   });
 }
 
+void RequestThirdToFirst() { g_follow.store(true, std::memory_order_relaxed); }
+
 void GatherFrame(PPCContext& ctx, uint8_t* base) {
+  // Part 29's move (extra_players_hook.cpp): only player 3, also in a cutscene (Gather's own press below stays out
+  // of them). Halfway between players 1 and 2 when they stand within 6 of each other (a spot between two standing
+  // players; at player 1's own spot he stood inside him, kit run ssa_p3_fall_p29b), else 1.5 beside player 1; 0.5
+  // above the higher of them, so he drops onto the ground. The same pcall'd player_obj calls as the press, and its
+  // checks (code review on part 29: a request from the frame a cutscene ended may meet a load or a screen); a
+  // request that fails them is dropped.
+  if (g_follow.load(std::memory_order_relaxed) && g_follow.exchange(false, std::memory_order_relaxed)) {
+    if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) {
+      REXLOG_INFO("Extra players: player 3's move after a cutscene dropped: not in play any more");
+      return;
+    }
+    const std::string follow =
+        "local ok, a = pcall(player_obj, 0) "
+        "if not ok or not a then return 'no player 1' end "
+        "local got, p = pcall(player_obj, 3) "
+        "if not got or not p then return 'no player 3' end "
+        "local x, y, z = a.position() "
+        "local mid = false "
+        "local hb, b = pcall(player_obj, 1) "
+        "if hb and b then "
+        "  local bx, by, bz = b.position() "
+        "  local dx, dy = bx - x, by - y "
+        "  if dx * dx + dy * dy < 36 then "
+        "    x, y = (x + bx) / 2, (y + by) / 2 "
+        "    if bz > z then z = bz end "
+        "    mid = true "
+        "  end "
+        "end "
+        "if not mid then x = x + 1.5 end "
+        "z = z + 0.5 "
+        "p.position(x, y, z) "
+        "return string.format('to %.2f %.2f %.2f', x, y, z)";
+    REXLOG_INFO("Extra players: player 3 to player 1 after a cutscene left him: {}", RunChunk(ctx, base, follow));
+  }
   if (g_pending.load(std::memory_order_relaxed) == 0) return;  // every frame: a plain read
   const uint32_t pending = g_pending.exchange(0, std::memory_order_relaxed);
   if (!pending) return;
