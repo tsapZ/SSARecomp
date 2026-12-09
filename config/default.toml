@@ -1413,3 +1413,13 @@ jump_address_on_true = 0x827362D0
 address = 0x826D5248
 name = "ExtraPlayersSecondHudGold"
 registers = ["r3", "r31"]
+
+# Extra players 28b (code review 2026-12-09): the same for player 4's panel on the second HUD (panel 1). The HUD update
+# stores panel 1's gold at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there, as at 0x826D5248
+# for panel 0) and latches it with +1067 (lbz r10,1067(r31) before the block, stb r18,1067(r31) after the text). The
+# hook puts in the gold of player 4's save object, for the second HUD only; the code clears its +1067 latch when his
+# gold changes. Safe: r3 feeds only that panel's gold field; the game's own HUD is untouched.
+[[midasm_hook]]
+address = 0x826D55E4
+name = "ExtraPlayersSecondHudGoldFour"
+registers = ["r3", "r31"]

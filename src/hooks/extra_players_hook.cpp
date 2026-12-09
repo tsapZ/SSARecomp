@@ -740,7 +740,7 @@ constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;
 // integer at +4, 2 a float at +4, 9 a pointer at +4 to an integer, 10 one to a float). Used only while the object
 // still remembers player 3's toy serial (+132), so a freed one from before a level load is never read.
 // (moved into struct ExtraPlayer above part 4: saver, gold)
-constexpr uint32_t kHudGoldLatch = 1066;  // a HUD's byte: panel 0's gold text is set (28.)
+constexpr uint32_t kHudGoldLatch = 1066;  // a HUD's byte: panel 0's gold text is set (28.); panel 1's is the next
 
 int32_t StatValue(uint8_t* base, uint32_t stat) {
   if (!HeapPointer(stat)) return -1;
@@ -2784,15 +2784,18 @@ REX_HOOK_RAW(sub_826D4788) {
     if (HeapPointer(record0))
       std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
     if (g_extras[0].present || g_extras[1].present) {
-      // 28.: the panel's gold text is set once, then +1066 skips it until the game's gold event clears that, which
-      // reaches only its own HUD: cleared here when his gold changes, so the text follows it.
-      static int32_t shown_gold = -2;
-      const int32_t gold = g_extras[0].gold.load(std::memory_order_relaxed);
-      // -1 (no confirmed save object this frame) keeps what the panel shows: cleared, the HUD would read the bag's 0
-      // (code review 2026-12-09).
-      if (gold >= 0 && gold != shown_gold) {
-        base[g_hud2 + kHudGoldLatch] = 0;
-        shown_gold = gold;
+      // 28.: a panel's gold text is set once, then its latch (+1066 panel 0, player 3's; +1067 panel 1, player 4's)
+      // skips it until the game's gold event clears it, which reaches only its own HUD: cleared here when his gold
+      // changes, so the text follows it.
+      static int32_t shown_gold[kExtras] = {-2, -2};
+      for (int slot = 0; slot < kExtras; ++slot) {
+        const int32_t gold = g_extras[slot].gold.load(std::memory_order_relaxed);
+        // -1 (no confirmed save object this frame) keeps what the panel shows: cleared, the HUD would read the bag's
+        // 0 (code review 2026-12-09).
+        if (gold >= 0 && gold != shown_gold[slot]) {
+          base[g_hud2 + kHudGoldLatch + slot] = 0;
+          shown_gold[slot] = gold;
+        }
       }
       // Its pages find their players by control user (sub_82821220): page 1 player 3's, page 2 player 4's (2, which
       // finds no one without him, as 4 did before he had a pad).
@@ -2975,8 +2978,12 @@ bool ExtraPlayersPickupTarget(PPCRegister& r30) {
 // Runs before 0x826D5248 (loc_826D5248, where the found and the missing-stat paths join, so both pass it): for the
 // second HUD only (r31 = g_hud2), r3 becomes the gold UpdateExtraHud read for his panel, when it has one. The game's
 // own HUD (r31 = 0x82C577B4) and every other value stay as they are; r3 only goes into the panel's gold field.
-void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) {
+void SecondHudGold(PPCRegister& r3, PPCRegister& r31, int slot) {
   if (!g_hud2 || r31.u32 != g_hud2) return;
-  const int32_t gold = g_extras[0].gold.load(std::memory_order_relaxed);
+  const int32_t gold = g_extras[slot].gold.load(std::memory_order_relaxed);
   if (gold >= 0) r3.u64 = uint32_t(gold);
 }
+void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) { SecondHudGold(r3, r31, 0); }
+// 28b. The same for panel 1, player 4's (code review 2026-12-09: it showed the bag's 0): the HUD update stores its gold
+// at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there as at 0x826D5248) and latches +1067.
+void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHudGold(r3, r31, 1); }
