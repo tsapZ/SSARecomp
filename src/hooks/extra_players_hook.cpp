@@ -1192,8 +1192,8 @@ uint32_t RingMaterialByHash(PPCContext& __restrict ctx, uint8_t* base, uint32_t 
 // Player 3's copy: the material with +0x24 at the copy's own records and +0x34 at a list and record of our own that
 // name a copy of the texture object, whose fetch constant points at player 3's pixels. Those are player 1's, read from
 // guest memory at run time, made player 3's by the lib (MakePlayerRing: blue, "P3" in round strokes, the glow rebuilt)
-// and written back as tiled DXT5 into a block of physical memory (the GPU reads textures there; the physical system
-// heap hands out addresses in the 0xA0000000 view like the game's). No picture of the game is in the code. 0 when
+// and written back as tiled DXT5 into a block of physical memory (the GPU reads textures there; the fetch constant
+// takes the block's physical address). No picture of the game is in the code. 0 when
 // anything doesn't look as expected; the line material's band stands in then.
 constexpr uint32_t kRingMaterialP1 = 0xF701AF30;
 constexpr uint32_t kTexFetch = 0x30;   // the D3D header at +0x14, its fetch constant at +0x1C
@@ -1201,7 +1201,7 @@ constexpr uint32_t kTexObject = 0x120; // the texture objects' size (41CBD9B0, t
 constexpr uint32_t kRingSize = 128;
 constexpr uint32_t kRingBytes = kRingSize / 4 * kRingSize / 4 * 16;  // DXT5, 32 x 32 blocks
 constexpr uint32_t kMaxRecords = 64;
-uint32_t g_ring3_pixels = 0;   // physical block with player 3's pixels (made once)
+uint32_t g_ring3_pixels = 0;   // physical address of player 3's pixels (made once)
 uint32_t g_ring3_objects = 0;  // material copy, list, record and texture object copy (filled again each level)
 uint32_t g_ring3_run = 0, g_ring3_material = 0;
 
@@ -1251,9 +1251,18 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
     if (bytes.size() < kRingBytes) return 0;
     const uint32_t block = memory->SystemHeapAlloc(uint32_t(bytes.size()), 4096, rex::memory::kSystemHeapPhysical);
     if (!block) return 0;
-    std::memcpy(memory->TranslatePhysical(block), bytes.data(), bytes.size());
-    g_ring3_pixels = block;
-    REXLOG_INFO("Extra players: player 3's ring made from player 1's (texture {:08X})", block);
+    // The fetch constant's base is a physical address. The block comes from the 0xE0000000 view, which stands 0x1000
+    // off its physical pages (PhysicalHeap::GetPhysicalAddress; masking alone pointed one page low, into another
+    // block: kit 2026-12-09, the ring drawn in pieces): the heap is asked.
+    const uint32_t physical = memory->GetPhysicalAddress(block);
+    if (physical == UINT32_MAX) {
+      memory->SystemHeapFree(block);
+      return 0;
+    }
+    std::memcpy(memory->TranslatePhysical(physical), bytes.data(), bytes.size());
+    g_ring3_pixels = physical;
+    REXLOG_INFO("Extra players: player 3's ring made from player 1's (texture {:08X}, physical {:08X})", block,
+                physical);
   }
   // The material copy, then the list {1, record}, the record, the texture object copy (16-aligned each).
   const uint32_t list_at = 0x40 + 16 * kMaxRecords, record_at = list_at + 16, tex_at = record_at + 32;
