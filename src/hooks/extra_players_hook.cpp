@@ -1985,3 +1985,30 @@ void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30
   const float d = std::sqrt(dx * dx + dy * dy);
   if (d < f29.f64) f29.f64 = double(d);
 }
+
+// ---- 24. Player 3's buttons in a talk -----------------------------------------------------------------------------
+// CoL #183: holding A speeds a talk's text up for players 1 and 2, not for player 3. The talk box's update sub_826C1930 (from the HUD's per-frame sub_826D8448 through sub_826CEE30(HUD + 296)
+// and sub_826C08E8; found with a read watch on pad 2's held buttons while pad 2 held A, run ssa183_watch_p2) takes the
+// buttons it reacts to from pads 0 and 1 only (0x826C1ACC..0x826C1B20, r11 = 0x82BC8DE8, 252 bytes a pad): r25 = the
+// held buttons (+144) and, when the talk's +63 is set, r24 = the pressed ones (+148). The talk's +65 leaves pad 0 out and
+// +66 pad 1 (sub_82688970 copies them from its description's +52 / +53).
+// Runs before 0x826C1B28 (lfs f26,136(r26), right after loc_826C1B24's first instruction; not a branch target): with
+// player 3 in and not resting, and both pads taken (+65 and +66 clear: a talk that leaves a player out leaves him out
+// too), his pad's buttons join r25, and r24 when +63 is set. His pad's state is polled while he plays (the poll's user
+// byte, 7.). Only r24 and r25 change. Kit 2026-12-09 (ssa_talk_p3_hold, Flynn's talk: +63 clear, so only held buttons
+// count): with player 3 holding A a page filled at about 36 letters a second, without the hook about 16.
+constexpr uint32_t kPadStates = 0x82BC8DE8;
+void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r31) {
+  if (!On() || !g_player3 || g_third_resting) return;
+  uint8_t* base = Base();
+  const uint32_t talk = r31.u32;
+  if (!HeapPointer(talk) && (talk < 0x82000000 || talk >= 0x83000000)) return;  // where Word() reads
+  const uint32_t flags = Word(base, talk + 64);  // bytes +64..+67: +65 at bits 16..23, +66 at bits 8..15
+  if ((flags >> 16) & 0xFF || (flags >> 8) & 0xFF) return;
+  const uint32_t third = PlayerThree(base);
+  const int user = third ? UserIndex(base, third) : -1;
+  if (user < 2 || user > 3) return;
+  const uint32_t pad = kPadStates + 252u * uint32_t(user);
+  r25.u64 = r25.u32 | Word(base, pad + 144);
+  if (Word(base, talk + 60) & 0xFF) r24.u64 = r24.u32 | Word(base, pad + 148);  // +63, the lowest byte of +60
+}
