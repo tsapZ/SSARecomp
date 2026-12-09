@@ -249,14 +249,44 @@ namespace {
 constexpr uint32_t kSpawnMgr = 0x82C58DB0;
 uint32_t g_hash_block = 0;  // players 3..5's character hashes, then a scratch word
 bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 (a held spawn node)
-// 8.: set right before player 3's give, cleared when its figure leaves; atomic: the render-state hook (the ring's
-// matrix) reads it on another thread (code review 2026-12-05).
-std::atomic<bool> g_player3{false};
-bool g_third_resting = false;  // 18.: player 3's Skylander is out of health; he is out of the world until it leaves
-uint32_t g_rest_level = 0;     // 18.: the level he rests in (a new level brings him back)
-bool g_rest_reload = false;    // 18.: a load seen while he rests (the same level reloaded: a chapter restart)
-std::chrono::steady_clock::time_point g_rest_load_at{};  // 18.: the last frame of that load
-uint32_t g_given_character = 0;  // 18.: the character of player 3's last give
+// The extra players' own state, one ExtraPlayer each: slot 0 is player 3 (control user 3), slot 1 player 4 (control
+// user 4; not used yet, research/ssa-4p-code-map.md). Each field was a player 3 global until 2026-12-09; the numbers
+// name the part that sets it.
+struct ExtraPlayer {
+  // 8.: set right before his give, cleared when his figure leaves; atomic: the render-state hook (the ring's matrix)
+  // reads it on another thread (code review 2026-12-05).
+  std::atomic<bool> player{false};
+  bool resting = false;      // 18.: his Skylander is out of health; he is out of the world until it leaves
+  uint32_t rest_level = 0;   // 18.: the level he rests in (a new level brings him back)
+  bool rest_reload = false;  // 18.: a load seen while he rests (the same level reloaded: a chapter restart)
+  std::chrono::steady_clock::time_point rest_load_at{};  // 18.: the last frame of that load
+  uint32_t given_character = 0;  // 18.: the character of his last give
+  uint16_t hud_toy = 0;          // his figure id (its picture on our HUD panel), set at the give
+  std::atomic<uint32_t> saver{0};  // 28.: his save object, for his live gold and XP (see where it is captured)
+  std::atomic<int32_t> gold{-1};   // the gold UpdateThirdHud last read for his panel (28.), -1 none
+  std::atomic<uint32_t> hud_frames{0};          // UpdateThirdHud's calls
+  std::atomic<uint32_t> scene_ring_frame{0};    // hud_frames + 1 when the ring was last drawn in the scene, 0 = never
+  std::atomic<bool> scene_ring_game_look{false};  // that ring was the game's own look (its texture names him)
+  bool present = false;  // his object is in the player list now
+  std::chrono::steady_clock::time_point present_since{};  // since when it is (19.: a target for the leash 1.5 s after)
+  bool coop_pending = false;  // 20.: he is apart from both others and the game's co-op teleport is due
+  std::chrono::steady_clock::time_point gone_since{};  // since when he isn't (by time: frames were 0.6 s uncapped)
+  std::chrono::steady_clock::time_point again_at{};    // the last give after a level load
+  bool seen = false;  // he has been in the world since his last give
+  std::chrono::steady_clock::time_point fresh_give_at{};  // the last fresh give (a join), for its retry while he never came
+  int fresh_retries = 0;  // retries of that give so far
+  std::chrono::steady_clock::time_point join_idle_since{};  // since when no join of his is under way (ThirdJoinIdle)
+  bool joined = false;  // 21.: he pressed A: a figure of his comes in without it until he leaves with B
+  std::chrono::steady_clock::time_point join_hint_at{};  // the last "press A to join" hint
+  uint16_t presses = 0;  // his controller's new presses this frame (taken once a frame)
+  uint32_t ring_pixels = 0;   // physical address of his ring's pixels (made once)
+  uint32_t ring_objects = 0;  // material copy, list, record and texture object copy (filled again each level)
+  uint32_t ring_run = 0, ring_material = 0;
+  bool rest_screen_ended = false;  // 18.: the "needs a rest" screen was ended for him once
+  std::chrono::steady_clock::time_point apart_since{}, coop_teleport_sent{};  // 20.: the co-op teleport
+  std::chrono::steady_clock::time_point cut_apart_since{}, cut_follow_sent{};  // the follow after a cutscene
+};
+ExtraPlayer g_extras[2];
 
 uint32_t HashBlock(uint8_t* base) {
   (void)base;
@@ -408,7 +438,7 @@ void ExtraPlayersNameCopy(PPCRegister& dest, PPCRegister& source) {
 // (From right before the give on: the state machine may ask during the give, before player 3's character slot is set.)
 extern "C" void __imp__sub_827EE4B8(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827EE4B8) {
-  if (On() && ctx.r4.u32 == 3 && (g_player3 || ExtraCharacter(base, 3) != 0)) {
+  if (On() && ctx.r4.u32 == 3 && (g_extras[0].player || ExtraCharacter(base, 3) != 0)) {
     ctx.r3.u64 = 1;
     return;
   }
@@ -610,7 +640,7 @@ uint32_t g_given[4] = {};           // the portal manager's toy records given to
 uint32_t g_settled_level = 0;       // the level hash running (state 2) since g_settled_since, 0 while not running
 HandClock::time_point g_settled_since{};
 uint32_t g_settled_frames = 0;      // frames since then (the hook runs once a frame)
-uint16_t g_hud_toy = 0;             // player 3's figure id (its picture on our HUD panel), set at the give
+// (moved into struct ExtraPlayer above part 4: hud_toy)
 
 // Player 3's panel (lib extra_player_hud.h: the game's HUD has two players): the figure's picture and the health as
 // the game's own Lua player_health reads it (sub_82938A08: health at the player object +688, the maximum +476 * +484;
@@ -637,8 +667,7 @@ constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;
 // object's stats at +52 (XP) and +60 (gold), each a typed value at the stat +12 as sub_8220C988 reads it (1 / 4 an
 // integer at +4, 2 a float at +4, 9 a pointer at +4 to an integer, 10 one to a float). Used only while the object
 // still remembers player 3's toy serial (+132), so a freed one from before a level load is never read.
-std::atomic<uint32_t> g_third_saver{0};
-std::atomic<int32_t> g_third_gold{-1};  // the gold UpdateThirdHud last read for his panel (28.), -1 none
+// (moved into struct ExtraPlayer above part 4: saver, gold)
 constexpr uint32_t kHudGoldLatch = 1066;  // a HUD's byte: panel 0's gold text is set (28.)
 
 int32_t StatValue(uint8_t* base, uint32_t stat) {
@@ -698,13 +727,11 @@ constexpr float kRingLift = 0.3f;
 // the dynamic mesh had no room) the lib's overlay ring stands in.
 // Counted in HUD updates (frames), not time: a pause or a long frame mustn't bring the overlay ring back (code review
 // 2026-12-06).
-std::atomic<uint32_t> g_hud_frames{0};        // UpdateThirdHud's calls
-std::atomic<uint32_t> g_scene_ring_frame{0};  // g_hud_frames + 1 when the ring was last drawn in the scene, 0 = never
-std::atomic<bool> g_scene_ring_game_look{false};  // that ring was the game's own look (its texture says "P3")
+// (moved into struct ExtraPlayer above part 4: hud_frames, scene_ring_frame, scene_ring_game_look)
 constexpr uint32_t kSceneRingFrames = 8;
 bool SceneRingLately() {
-  const uint32_t at = g_scene_ring_frame.load(std::memory_order_relaxed);
-  return at != 0 && g_hud_frames.load(std::memory_order_relaxed) + 1 - at <= kSceneRingFrames;
+  const uint32_t at = g_extras[0].scene_ring_frame.load(std::memory_order_relaxed);
+  return at != 0 && g_extras[0].hud_frames.load(std::memory_order_relaxed) + 1 - at <= kSceneRingFrames;
 }
 std::mutex g_view_mutex;
 float g_view_projection[16] = {};
@@ -722,7 +749,7 @@ REX_HOOK_RAW(sub_826340A0) {
   const uint32_t state = ctx.r3.u32;
   __imp__sub_826340A0(ctx, base);
   // A few render states a frame; only the main scene's matrix is kept, and only while player 3 can be in the world.
-  if (!On() || !g_player3 || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
+  if (!On() || !g_extras[0].player || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
   float m[16];
   for (uint32_t k = 0; k < 16; ++k) m[k] = WordFloat(base, state + kViewProjection + 4 * k);
   std::lock_guard lock(g_view_mutex);
@@ -764,7 +791,7 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // (code review 2026-12-05, the hot-path rule).
   static bool shown = false;
   static skylanders::ExtraPlayerHud last;  // his panel as last shown, for while he rests (18.)
-  const bool resting = !third && g_third_resting;
+  const bool resting = !third && g_extras[0].resting;
   if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
       ssarecomp::PortalPromptActive()) {
     if (shown) skylanders::ClearExtraPlayerHud(3);
@@ -780,12 +807,12 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
     return;
   }
   skylanders::ExtraPlayerHud hud;
-  hud.figure_id = g_hud_toy;
+  hud.figure_id = g_extras[0].hud_toy;
   hud.health = WordFloat(base, third + 688);
   hud.max_health = WordFloat(base, third + 476) * WordFloat(base, third + 484);
   // Gold and level from his save object, if it's his: the serial it remembers is his toy's (its first four bytes at
   // mgr + 356 + 32 n read little-endian, as the save compares them).
-  const uint32_t saver = g_third_saver.load(std::memory_order_relaxed);
+  const uint32_t saver = g_extras[0].saver.load(std::memory_order_relaxed);
   uint32_t rec = 0;
   for (uint32_t k = 0; k < 4 && !rec; ++k) rec = g_given[k];
   if (rec >= mgr + 4 && (rec - mgr - 4) % 88 == 0) {
@@ -806,41 +833,33 @@ void UpdateThirdHud(uint8_t* base, uint32_t mgr, uint32_t third) {
   // Without ultrawide_fov the whole picture is 16:9 with black bars, so the HUD is in the middle 16:9 too (code review
   // 2026-12-05: the panel sat out in the bar).
   hud.hud_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov) || REXCVAR_GET(ultrawide_hud);
-  g_hud_frames.fetch_add(1, std::memory_order_relaxed);
+  g_extras[0].hud_frames.fetch_add(1, std::memory_order_relaxed);
   hud.ring = ThirdRing(base, third, hud);
   // The ring drawn in the scene lately: as the band, the lib adds the "P3" badge; in the game's own look the texture
   // has its own "P3" and nothing comes from the lib.
   const bool scene_ring = SceneRingLately();
-  if (scene_ring && g_scene_ring_game_look.load(std::memory_order_relaxed)) hud.ring = false;
+  if (scene_ring && g_extras[0].scene_ring_game_look.load(std::memory_order_relaxed)) hud.ring = false;
   hud.ring_badge_only = scene_ring;
   hud.ring_in_middle_16_9 = !REXCVAR_GET(ultrawide_fov);  // the 3D picture itself is 16:9 then
   hud.panel = !GameHudForThird();
   last = hud;
-  g_third_gold.store(hud.gold, std::memory_order_relaxed);
+  g_extras[0].gold.store(hud.gold, std::memory_order_relaxed);
   skylanders::SetExtraPlayerHud(3, hud);
 }
-bool g_third_present = false;       // player 3's object is in the player list now
-HandClock::time_point g_third_present_since{};  // since when it is (19.: a target for the leash 1.5 s after)
+// (moved into struct ExtraPlayer above part 4: present, present_since)
 // 19. (the leash): the switch margin, player 3's settle time, and each mover's last target by his user index.
 constexpr float kLeashSwitch = 1.5f;  // in ground units; the leash itself starts at about 24.7 (kit run ssa_hold3)
 constexpr uint32_t kLeashTuning = 0x82C4DAA8;  // sub_826EC840: lis r9,-32059; addi r8,r9,-9560; lfs f0,380(r8)
 constexpr auto kThirdSettle = std::chrono::milliseconds(1500);
 int g_leash_target[4] = {-1, -1, -1, -1};
-bool g_coop_pending = false;  // 20.: player 3 is apart from both others and the game's co-op teleport is due
-HandClock::time_point g_third_gone_since{};  // since when it isn't (by time: frames were 0.6 s uncapped, code review)
-HandClock::time_point g_again_at{};  // the last give after a level load
-bool g_third_seen = false;          // player 3 has been in the world since its last give
-HandClock::time_point g_fresh_give_at{};  // the last fresh give (a join), for its retry while he never came
-int g_fresh_retries = 0;                  // retries of that give so far
-HandClock::time_point g_join_idle_since{};  // since when no join of player 3 is under way (ThirdJoinIdle)
+// (moved into struct ExtraPlayer above part 4: coop_pending, gone_since, again_at, seen, fresh_give_at, fresh_retries, join_idle_since)
 // 21. (the hand-over, below): player 3 joins with A on his controller, as player 2 does on the game's screen, and
 // leaves with B while no figure of his is on the portal, as player 2 leaves on the game's "place a Skylander" screen
 // (Toadbros2000, Core of Light #183). The game reads user 3's controller only while player 3 is in (7.), so his
 // presses come from the portal menu's input layer (TakeUserPresses), which sees every controller.
-bool g_third_joined = false;             // he pressed A: a figure of his comes in without it until he leaves with B
+// (moved into struct ExtraPlayer above part 4: joined)
 uint32_t g_join_wait_rec = 0;            // the toy record whose figure waits for his A (0: none)
-HandClock::time_point g_join_hint_at{};  // the last "press A to join" hint
-uint16_t g_third_presses = 0;            // his controller's new presses this frame (taken once a frame)
+// (moved into struct ExtraPlayer above part 4: join_hint_at, presses)
 
 // Player 3's object: the one user 3 plays; else the list's third object if neither player 1 nor 2 plays it.
 uint32_t PlayerThree(uint8_t* base) {
@@ -885,7 +904,7 @@ uint32_t ThirdRecord() {
 }
 
 bool ThirdIndex(PPCRegister& r31, bool load, uint32_t site) {
-  if (!On() || !g_player3) return false;
+  if (!On() || !g_extras[0].player) return false;
   if (r31.u32 != kThirdUser) {
     static std::atomic<bool> told{false};
     if (!told.exchange(true)) {
@@ -936,7 +955,7 @@ bool ExtraPlayersSaveIndex_8275B0EC(PPCRegister& r31) { return ThirdIndex(r31, f
 // 8275A960 also keeps player 3's save object (r29, the load step's this) for his panel's gold and level.
 bool ExtraPlayersLoadIndex_8275A960(PPCRegister& r31, PPCRegister& r29) {
   if (!ThirdIndex(r31, true, 0x8275A960)) return false;
-  g_third_saver.store(r29.u32, std::memory_order_relaxed);
+  g_extras[0].saver.store(r29.u32, std::memory_order_relaxed);
   return true;
 }
 bool ExtraPlayersLoadIndex_8275AA0C(PPCRegister& r31) { return ThirdIndex(r31, true, 0x8275AA0C); }
@@ -949,7 +968,7 @@ bool ExtraPlayersLoadIndex_82767090(PPCRegister& r31) { return ThirdIndex(r31, t
 // The five toy lookups by player index (13.): index 2 with player 3's toy.
 extern "C" void __imp__sub_82645800(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82645800) {
-  if (ctx.r4.u32 == 2 && On() && g_player3) {
+  if (ctx.r4.u32 == 2 && On() && g_extras[0].player) {
     WithThirdInSlot0(ctx, base, __imp__sub_82645800);
   } else {
     __imp__sub_82645800(ctx, base);
@@ -957,7 +976,7 @@ REX_HOOK_RAW(sub_82645800) {
 }
 extern "C" void __imp__sub_826456D8(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_826456D8) {
-  if (ctx.r4.u32 == 2 && On() && g_player3) {
+  if (ctx.r4.u32 == 2 && On() && g_extras[0].player) {
     WithThirdInSlot0(ctx, base, __imp__sub_826456D8);
   } else {
     __imp__sub_826456D8(ctx, base);
@@ -965,7 +984,7 @@ REX_HOOK_RAW(sub_826456D8) {
 }
 extern "C" void __imp__sub_82645620(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82645620) {
-  if (ctx.r4.u32 == 2 && On() && g_player3) {
+  if (ctx.r4.u32 == 2 && On() && g_extras[0].player) {
     WithThirdInSlot0(ctx, base, __imp__sub_82645620);
   } else {
     __imp__sub_82645620(ctx, base);
@@ -973,7 +992,7 @@ REX_HOOK_RAW(sub_82645620) {
 }
 extern "C" void __imp__sub_82649F30(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82649F30) {
-  if (ctx.r4.u32 == 2 && On() && g_player3) {
+  if (ctx.r4.u32 == 2 && On() && g_extras[0].player) {
     WithThirdInSlot0(ctx, base, __imp__sub_82649F30);
   } else {
     __imp__sub_82649F30(ctx, base);
@@ -981,7 +1000,7 @@ REX_HOOK_RAW(sub_82649F30) {
 }
 extern "C" void __imp__sub_82649D58(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82649D58) {
-  if (ctx.r4.u32 == 2 && On() && g_player3) {
+  if (ctx.r4.u32 == 2 && On() && g_extras[0].player) {
     WithThirdInSlot0(ctx, base, __imp__sub_82649D58);
   } else {
     __imp__sub_82649D58(ctx, base);
@@ -1066,7 +1085,7 @@ extern "C" void __imp__sub_8278AFD0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_8214D680(PPCContext& __restrict ctx, uint8_t* base);  // a node's world position(out, object)
 REX_HOOK_RAW(sub_8278AFD0) {
   const uint32_t self = ctx.r3.u32;
-  const uint32_t third = (On() && g_player3) ? PlayerThree(base) : 0;
+  const uint32_t third = (On() && g_extras[0].player) ? PlayerThree(base) : 0;
   const int i3 = third ? UserIndex(base, third) : -1;
   // One call runs one state: a pending change (+196) is made first (sub_8278ACE8 at the logic's start), then the
   // switch runs that state and at most queues the next one in +196.
@@ -1206,16 +1225,14 @@ constexpr uint32_t kTexObject = 0x120; // the texture objects' size (41CBD9B0, t
 constexpr uint32_t kRingSize = 128;
 constexpr uint32_t kRingBytes = kRingSize / 4 * kRingSize / 4 * 16;  // DXT5, 32 x 32 blocks
 constexpr uint32_t kMaxRecords = 64;
-uint32_t g_ring3_pixels = 0;   // physical address of player 3's pixels (made once)
-uint32_t g_ring3_objects = 0;  // material copy, list, record and texture object copy (filled again each level)
-uint32_t g_ring3_run = 0, g_ring3_material = 0;
+// (moved into struct ExtraPlayer above part 4: ring_pixels, ring_objects, ring_run, ring_material)
 
 uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
   // Only while a level runs: during a load the old level's objects go away, and the copy points at some of them.
   if (Word(base, kGameState) != 2) return 0;
-  // Made once per level run; before the first one is counted (run 0, g_ring3_run's start) the band stands in.
+  // Made once per level run; before the first one is counted (run 0, g_extras[0].ring_run's start) the band stands in.
   const uint32_t run = g_level_runs.load(std::memory_order_relaxed);
-  if (run == g_ring3_run) return g_ring3_material;
+  if (run == g_extras[0].ring_run) return g_extras[0].ring_material;
   // Only a made material ends the tries of a level run; a failed one is tried again a second later (code review
   // 2026-12-09: one miss right after a load kept the band for the whole level). Until then the band stands in.
   static HandClock::time_point next_try{};
@@ -1244,7 +1261,7 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
   }
   const bool tiled = (w0 >> 31) != 0;
   auto* memory = rex::system::kernel_state()->memory();
-  if (!g_ring3_pixels) {
+  if (!g_extras[0].ring_pixels) {
     const uint8_t* src = memory->TranslatePhysical(w1 & 0xFFFFF000u);
     const auto p1_image = skylanders::alchemy::DecodeXenosDxt(src, kRingBytes, kRingSize, kRingSize,
                                                               skylanders::alchemy::Dxt::kDxt5, tiled);
@@ -1271,14 +1288,14 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
       return 0;
     }
     std::memcpy(memory->TranslatePhysical(physical), bytes.data(), bytes.size());
-    g_ring3_pixels = physical;
+    g_extras[0].ring_pixels = physical;
     REXLOG_INFO("Extra players: player 3's ring made from player 1's (texture {:08X}, physical {:08X})", block,
                 physical);
   }
   // The material copy, then the list {1, record}, the record, the texture object copy (16-aligned each).
   const uint32_t list_at = 0x40 + 16 * kMaxRecords, record_at = list_at + 16, tex_at = record_at + 32;
-  if (!LazyBlock(g_ring3_objects, tex_at + kTexObject)) return 0;
-  const uint32_t mat = g_ring3_objects, mylist = mat + list_at, myrecord = mat + record_at, mytex = mat + tex_at;
+  if (!LazyBlock(g_extras[0].ring_objects, tex_at + kTexObject)) return 0;
+  const uint32_t mat = g_extras[0].ring_objects, mylist = mat + list_at, myrecord = mat + record_at, mytex = mat + tex_at;
   std::memcpy(base + mat, base + p1, 0x40 + 16 * count);
   std::memcpy(base + myrecord, base + records, 24);
   std::memcpy(base + mytex, base + tex, kTexObject);
@@ -1288,11 +1305,11 @@ uint32_t ThirdRingMaterial(PPCContext& __restrict ctx, uint8_t* base) {
   PutWord(base, mylist + 4, myrecord);
   PutWord(base, myrecord + 12, mytex);
   // Base address -> our pixels; one level (mip_max_level 0, no mip address), as player 1's has.
-  PutWord(base, mytex + kTexFetch + 4, (w1 & 0xFFFu) | (g_ring3_pixels & 0xFFFFF000u));
+  PutWord(base, mytex + kTexFetch + 4, (w1 & 0xFFFu) | (g_extras[0].ring_pixels & 0xFFFFF000u));
   PutWord(base, mytex + kTexFetch + 16, Word(base, fc + 16) & ~(0xFu << 6));
   PutWord(base, mytex + kTexFetch + 20, Word(base, fc + 20) & 0xFFFu);
-  g_ring3_material = mat;
-  g_ring3_run = run;
+  g_extras[0].ring_material = mat;
+  g_extras[0].ring_run = run;
   REXLOG_INFO("Extra players: player 3's ring material {:08X} (from {:08X}, texture object {:08X})", mat, p1, tex);
   return mat;
 }
@@ -1390,8 +1407,8 @@ void DrawThirdRingInScene(PPCContext& __restrict ctx, uint8_t* base, uint32_t th
   ctx.r3.u64 = mesh;
   sub_82903910(ctx, base);
   ctx.r1.u64 = r1;
-  g_scene_ring_game_look.store(quad, std::memory_order_relaxed);
-  g_scene_ring_frame.store(g_hud_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+  g_extras[0].scene_ring_game_look.store(quad, std::memory_order_relaxed);
+  g_extras[0].scene_ring_frame.store(g_extras[0].hud_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 }  // namespace
 
@@ -1399,7 +1416,7 @@ extern "C" void __imp__sub_827EEA08(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827EEA08) {
   const uint64_t self = ctx.r3.u64;
   __imp__sub_827EEA08(ctx, base);
-  if (!On() || !g_player3) return;
+  if (!On() || !g_extras[0].player) return;
   const uint32_t third = PlayerThree(base);
   const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
   if (!third || (!one && !two)) return;
@@ -1430,7 +1447,7 @@ REX_HOOK_RAW(sub_827EEA08) {
 // readers look the player up by sub_82821220 too, or go through the spawn manager reads layer 4 already gives player 3
 // (sub_827F24D8, sub_827F2758). Runs before the cmpw at 0x826D89D0, after the addi set the bound.
 void ExtraPlayersPausePads(PPCRegister& bound) {
-  if (On() && g_player3) bound.u32 += 2 * 252;
+  if (On() && g_extras[0].player) bound.u32 += 2 * 252;
 }
 
 // Back opens the stats only while no player is busy: the loop at loc_826D8828 takes the players by sub_82821220(r31) for
@@ -1440,7 +1457,7 @@ void ExtraPlayersPausePads(PPCRegister& bound) {
 // to 0x826D8828). r31 is written again before its next read (mr r31,r14 before the loop, addi r31,r30,424 after
 // it), so its end value doesn't matter.
 bool ExtraPlayersBusyCheck(PPCRegister& r31) {
-  if (r31.u32 != 2 || !On() || !g_player3) return false;
+  if (r31.u32 != 2 || !On() || !g_extras[0].player) return false;
   uint8_t* base = Base();
   const uint32_t third = PlayerThree(base);
   const int i3 = third ? UserIndex(base, third) : -1;
@@ -1460,7 +1477,7 @@ REX_HOOK_RAW(sub_82824068) {
   const uint32_t lr = uint32_t(ctx.lr);
   const bool at_open = lr == 0x826D8C9C || (lr == 0x826D8C70 && PlayerOfUser(base, 1) == 0);
   __imp__sub_82824068(ctx, base);
-  if (!at_open || !On() || !g_player3) return;
+  if (!at_open || !On() || !g_extras[0].player) return;
   const uint32_t third = PlayerThree(base);
   if (!third || UserIndex(base, third) < 2) return;
   const uint64_t saved_r3 = ctx.r3.u64;
@@ -1494,7 +1511,7 @@ extern "C" void __imp__sub_8272FD38(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_8272FD38) {
   const uint64_t item = ctx.r3.u64;
   __imp__sub_8272FD38(ctx, base);
-  if (ctx.r3.s32 != -1 || !On() || !g_player3) return;
+  if (ctx.r3.s32 != -1 || !On() || !g_extras[0].player) return;
   const uint32_t third = PlayerThree(base);
   const int i3 = third ? UserIndex(base, third) : -1;
   if (i3 < 2) return;  // no player 3, or the game's own check already saw him
@@ -1519,7 +1536,7 @@ REX_HOOK_RAW(sub_8272FD38) {
 // through sub_8272F518 / sub_82821220 too. His index comes from the same lookup as the pickup's holder above (code
 // review 2026-12-05: a fixed 3 would miss a player 3 found with another control user).
 bool ExtraPlayersKeyLock(PPCRegister& r28) {
-  if (r28.u32 != 2 || !On() || !g_player3) return false;
+  if (r28.u32 != 2 || !On() || !g_extras[0].player) return false;
   uint8_t* base = Base();
   const uint32_t third = PlayerThree(base);
   const int i3 = third ? UserIndex(base, third) : -1;
@@ -1545,7 +1562,7 @@ bool InArena(uint8_t* base) {
 
 // For the gather button (gather_hook.cpp): player 3 given and not left, and a session screen up (a join or a
 // needs-rest screen: session +52 not 0, as ThirdJoinIdle reads it).
-bool ThirdPlayerIn() { return g_player3.load(); }
+bool ThirdPlayerIn() { return g_extras[0].player.load(); }
 bool SessionScreenUp(uint8_t* base) { return Word(base, kSession + 52) != 0; }
 
 // The main menu has no player 3 either: Battle Mode's figure screen is part of it. Its level hash is that of
@@ -1604,7 +1621,7 @@ void QueueThirdRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, 
   }
   ctx.r3.u64 = kSession;
   ctx.r4.u64 = 3;  // player 3's player index (1.)
-  ctx.r5.u64 = g_given_character;
+  ctx.r5.u64 = g_extras[0].given_character;
   ctx.r6.u64 = buf;
   sub_827E24E8(ctx, base);
   ctx.r1.u64 = old_r1;
@@ -1616,23 +1633,23 @@ void QueueThirdRemoved(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr, 
 // 2026-12-05: session +36, player 2's slot, went to 0 at player 3's B). So it never stays up for user 3: the frame it
 // comes, the removal event ends it through the game's own code, and player 3 rests as after his death (his figure
 // must leave before one joins again). Once per screen: the event waits a frame in the queue.
-bool g_rest_screen_ended = false;
+// (moved into struct ExtraPlayer above part 4: rest_screen_ended)
 void EndThirdRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr) {
   const bool up = Word(base, kSession + 52) == 4 && Word(base, kSession + 72) == kThirdUser;
   if (!up) {
-    g_rest_screen_ended = false;
+    g_extras[0].rest_screen_ended = false;
     return;
   }
-  if (g_rest_screen_ended || !g_player3) return;
-  g_rest_screen_ended = true;
+  if (g_extras[0].rest_screen_ended || !g_extras[0].player) return;
+  g_extras[0].rest_screen_ended = true;
   uint32_t n = 4;
   for (uint32_t k = 0; k < 4; ++k) {
     if (g_given[k]) n = k;
   }
   QueueThirdRemoved(ctx, base, mgr, n);
-  g_third_resting = true;
-  g_rest_level = Word(base, kCurrentLevelHash);
-  g_rest_reload = false;
+  g_extras[0].resting = true;
+  g_extras[0].rest_level = Word(base, kCurrentLevelHash);
+  g_extras[0].rest_reload = false;
   DeletePlayerThree(ctx, base);
   ForgetView();
   REXLOG_INFO("Extra players: the game's needs-rest screen for player 3 ended at once; he rests until his figure leaves");
@@ -1707,12 +1724,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const HandClock::time_point now = HandClock::now();
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepThirdPort(base);  // 30.: before player 3's presses are taken
-  g_third_presses = skylanders::menu_input::TakeUserPresses(kThirdUser);
+  g_extras[0].presses = skylanders::menu_input::TakeUserPresses(kThirdUser);
   const uint32_t third = PlayerThree(base);  // once a frame (code review 2026-12-05: it walks the player list)
   const bool third_now = third != 0;
-  if (!third_now && g_third_present) g_third_gone_since = now;
-  if (third_now && !g_third_present) g_third_present_since = now;
-  g_third_present = third_now;
+  if (!third_now && g_extras[0].present) g_extras[0].gone_since = now;
+  if (third_now && !g_extras[0].present) g_extras[0].present_since = now;
+  g_extras[0].present = third_now;
   // How long the same level has run (state 2): a first give waits for 2 s and 120 frames of it (below; the window
   // before a load was about 1 s at 60 FPS, and the game may count it in frames, code review 2026-12-05). Before the
   // early returns, so every frame of a load or a level change resets it.
@@ -1729,17 +1746,17 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // A fresh give's retry (below) waits for 2 s in a row with no join of player 3 under way (code review on 25459f7: a
   // frame between the game taking his event and showing its prompt would pass ThirdJoinIdle once); a load breaks it.
   // Looked at only while such a give waits for him.
-  if (g_fresh_give_at == HandClock::time_point{} || g_third_seen || Word(base, kGameState) != 2 ||
+  if (g_extras[0].fresh_give_at == HandClock::time_point{} || g_extras[0].seen || Word(base, kGameState) != 2 ||
       !ThirdJoinIdle(base)) {
-    g_join_idle_since = now;
+    g_extras[0].join_idle_since = now;
   }
   // 18.: a reload of the same level (a chapter restart) keeps the level hash, so a load seen while he rests ends the
   // rest too (code review 2026-12-05), 3 s after its last frame: right after the load starts the old level's player 1
   // is still there, and a give then was lost and came twice (kit run ssa_reload1: the state goes 1, 2 with the old
   // level for about a second, 0, then 2).
-  if (g_third_resting && Word(base, kGameState) != 2) {
-    g_rest_reload = true;
-    g_rest_load_at = now;
+  if (g_extras[0].resting && Word(base, kGameState) != 2) {
+    g_extras[0].rest_reload = true;
+    g_extras[0].rest_load_at = now;
   }
   EndThirdRestScreen(ctx, base, mgr);
   UpdateThirdHud(base, mgr, third);
@@ -1749,9 +1766,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
   bool given = false;
   for (uint32_t k = 0; k < 4; ++k) given = given || g_given[k] != 0;
   if (third_now && given) {
-    g_third_seen = true;
-    g_fresh_give_at = HandClock::time_point{};  // he came: no retry of that give (code review on 25459f7)
-    g_fresh_retries = 0;
+    g_extras[0].seen = true;
+    g_extras[0].fresh_give_at = HandClock::time_point{};  // he came: no retry of that give (code review on 25459f7)
+    g_extras[0].fresh_retries = 0;
   }
   auto present = [&](uint32_t record) {
     const uint32_t holder = record ? Word(base, record) : 0;
@@ -1760,20 +1777,20 @@ REX_HOOK_RAW(sub_8264A2D0) {
   };
   auto leave = [&](uint32_t n) {  // player 3's figure left the portal
     // Not a second removal event while the screen we ended still shows (its event waits a frame in the queue).
-    if (!g_rest_screen_ended) QueueThirdRemoved(ctx, base, mgr, n);
+    if (!g_extras[0].rest_screen_ended) QueueThirdRemoved(ctx, base, mgr, n);
     g_given[n] = 0;
     DeletePlayerThree(ctx, base);
     SetExtraCharacter(3, 0);
     ForgetView();
-    g_third_seen = false;
-    g_player3 = false;
-    g_third_resting = false;
-    g_rest_reload = false;
-    g_fresh_give_at = HandClock::time_point{};
-    g_fresh_retries = 0;
+    g_extras[0].seen = false;
+    g_extras[0].player = false;
+    g_extras[0].resting = false;
+    g_extras[0].rest_reload = false;
+    g_extras[0].fresh_give_at = HandClock::time_point{};
+    g_extras[0].fresh_retries = 0;
     REXLOG_INFO("Extra players: player 3's figure left the portal; player 3 leaves");
     // 21.: still joined: his next figure comes in without A, or B leaves.
-    if (g_third_joined) {
+    if (g_extras[0].joined) {
       skylanders::PostPortalToast("Player 3: put a Skylander on the portal, or press B to leave.",
                                   "Spieler 3: Setze einen Skylander auf das Portal oder dr\xC3\xBC"
                                   "cke B zum Verlassen.");
@@ -1785,7 +1802,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // while the game runs (state 2), so his figure lifted with a player slot empty isn't missed (code review 2026-12-05),
   // and only in a settled level: his rest lasts into the next level now (below), whose first running frames come
   // before the game fills the toy records again (code review 2026-12-05 on 78e57b0).
-  if (third_now || (g_third_resting && settled)) {
+  if (third_now || (g_extras[0].resting && settled)) {
     for (uint32_t n = 0; n < 4; ++n) {
       if (g_given[n] && !present(mgr + 4 + 88 * n)) leave(n);
     }
@@ -1794,8 +1811,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // his controller leaves; his next figure waits for A again.
   bool given_now = false;
   for (uint32_t k = 0; k < 4; ++k) given_now = given_now || g_given[k] != 0;
-  if (g_third_joined && !given_now && !g_player3 && (g_third_presses & rex::input::X_INPUT_GAMEPAD_B) != 0) {
-    g_third_joined = false;
+  if (g_extras[0].joined && !given_now && !g_extras[0].player && (g_extras[0].presses & rex::input::X_INPUT_GAMEPAD_B) != 0) {
+    g_extras[0].joined = false;
     skylanders::PostPortalToast("Player 3 left the game.", "Spieler 3 hat das Spiel verlassen.");
     REXLOG_INFO("Extra players: player 3 pressed B with no figure of his on the portal; he left the game");
   }
@@ -1824,25 +1841,25 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // that level has settled and player 1 is in it, give or not (the give below can follow in the same frame): ended
     // at once, it ended in the second before a new level's load, and from then on his figure lifted with a player
     // slot empty went unseen (code review 2026-12-05; player 1 can take ~10 s after a chapter's load, ssa61_chapter6).
-    if (g_third_resting) {
-      const bool reloaded = g_rest_reload && now - g_rest_load_at > std::chrono::seconds(3);
-      if (Word(base, kCurrentLevelHash) == g_rest_level && !reloaded) continue;
+    if (g_extras[0].resting) {
+      const bool reloaded = g_extras[0].rest_reload && now - g_extras[0].rest_load_at > std::chrono::seconds(3);
+      if (Word(base, kCurrentLevelHash) == g_extras[0].rest_level && !reloaded) continue;
       if (!settled || PlayerOfUser(base, 0) == 0) continue;
-      g_third_resting = false;
-      g_rest_reload = false;
+      g_extras[0].resting = false;
+      g_extras[0].rest_reload = false;
     }
     const uint32_t field = Word(base, mgr + 5060 + 4 * n);
     // After a level load the game spawns two players; the toy waits for nothing (no 32). Player 3 is given and queued
     // again once it has been gone 3 s after it was in the world; once more only after it was seen again, or as a retry
     // 15 s after the last one (a queued node may wait for player 1: two gives then queued two, code review 2026-12-04).
-    const bool gone_long = !third_now && now - g_third_gone_since > std::chrono::seconds(3);
-    const bool retry = g_again_at != HandClock::time_point{} && now - g_again_at > std::chrono::seconds(15);
+    const bool gone_long = !third_now && now - g_extras[0].gone_since > std::chrono::seconds(3);
+    const bool retry = g_extras[0].again_at != HandClock::time_point{} && now - g_extras[0].again_at > std::chrono::seconds(15);
     // And only with player 1 in the world: back from an arena battle (player 3 long gone) the give came the moment the
     // level hash changed, in the middle of the load, and that spawn was lost until the retry (kit run ssa_arena1).
     // And, as a first give, only in a settled level: in the second before a new level's load the old player 1 is still
     // in the list, and a resting player 3 (seen before his rest, gone long) was given into the unload there (code
     // review 2026-12-05; back only with the 15 s retry).
-    const bool again = g_given[n] && gone_long && (g_third_seen || retry) && PlayerOfUser(base, 0) != 0 && settled;
+    const bool again = g_given[n] && gone_long && (g_extras[0].seen || retry) && PlayerOfUser(base, 0) != 0 && settled;
     // A first give only once the level has run 2 s and 120 frames: a figure put on in the main menu waits there
     // (above) and was given the moment the story asked for the hub (hash already the hub's, state still 2 for about
     // a second before the load), and the game's join flow went into the load: no player 3 in the hub, no retry (kit
@@ -1854,14 +1871,14 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // (ThirdJoinIdle, for 2 s in a row). A slow join isn't doubled by it: a join waiting as an event, as its screen
     // or as a queued spawn keeps the retry back; the join call also drops a waiting event of the same user, character
     // and toy itself while +72 is -1 (sub_827E2768), and the spawn queue keeps one node per user (sub_827F3080).
-    const bool fresh_due = g_given[n] && !g_third_seen && !third_now && g_fresh_give_at != HandClock::time_point{} &&
-                           now - g_fresh_give_at > std::chrono::seconds(15);
-    if (fresh_due && g_fresh_retries >= 3) {  // said once, so a player's log shows it (code review on 25459f7)
+    const bool fresh_due = g_given[n] && !g_extras[0].seen && !third_now && g_extras[0].fresh_give_at != HandClock::time_point{} &&
+                           now - g_extras[0].fresh_give_at > std::chrono::seconds(15);
+    if (fresh_due && g_extras[0].fresh_retries >= 3) {  // said once, so a player's log shows it (code review on 25459f7)
       REXLOG_WARN("Extra players: player 3 didn't come after three more tries; lift his figure and put it back");
-      g_fresh_give_at = HandClock::time_point{};
+      g_extras[0].fresh_give_at = HandClock::time_point{};
     }
-    const bool fresh_retry = fresh_due && g_fresh_retries < 3 && settled && PlayerOfUser(base, 0) != 0 &&
-                             now - g_join_idle_since > std::chrono::seconds(2);
+    const bool fresh_retry = fresh_due && g_extras[0].fresh_retries < 3 && settled && PlayerOfUser(base, 0) != 0 &&
+                             now - g_extras[0].join_idle_since > std::chrono::seconds(2);
     if (!again && !fresh_retry && (g_given[n] || field != 32 || !settled)) continue;
     bool other = false;  // one extra player for now: a fourth figure stays "too many" as in the game
     for (uint32_t k = 0; k < 4; ++k) other = other || (k != n && g_given[k]);
@@ -1872,24 +1889,24 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // 21.: a first give waits for his A, as player 2's join waits on the game's "too many Skylanders" screen (which the
     // game shows meanwhile: for it his figure is one too many). Not after a level load or as a retry: he joined then
     // already; and not once he joined, until he leaves with B (above).
-    if (!again && !fresh_retry && !g_third_joined) {
+    if (!again && !fresh_retry && !g_extras[0].joined) {
       if (join_looked) continue;
       join_looked = true;
-      const bool pressed = g_join_wait_rec == rec && (g_third_presses & rex::input::X_INPUT_GAMEPAD_A) != 0;
+      const bool pressed = g_join_wait_rec == rec && (g_extras[0].presses & rex::input::X_INPUT_GAMEPAD_A) != 0;
       if (g_join_wait_rec != rec) {
         g_join_wait_rec = rec;
-        g_join_hint_at = HandClock::time_point{};
+        g_extras[0].join_hint_at = HandClock::time_point{};
         REXLOG_INFO("Extra players: a third Skylander is on the portal; it waits for player 3's A");
       }
       if (!pressed) {
-        if (now - g_join_hint_at > std::chrono::seconds(6)) {
+        if (now - g_extras[0].join_hint_at > std::chrono::seconds(6)) {
           skylanders::PostPortalToast("Player 3: press A to join.", "Spieler 3: Dr\xC3\xBC"
                                                                     "cke A zum Mitspielen.");
-          g_join_hint_at = now;
+          g_extras[0].join_hint_at = now;
         }
         continue;
       }
-      g_third_joined = true;
+      g_extras[0].joined = true;
       g_join_wait_rec = 0;
       REXLOG_INFO("Extra players: player 3 pressed A to join");
     }
@@ -1908,11 +1925,11 @@ REX_HOOK_RAW(sub_8264A2D0) {
     if (!character && fresh_retry) {
       // The record gave no character this time: still a try, or this would run every frame and never warn (code review
       // on the next41 branch).
-      g_fresh_give_at = now;
-      ++g_fresh_retries;
+      g_extras[0].fresh_give_at = now;
+      ++g_extras[0].fresh_retries;
     }
     if (character) {
-      g_player3 = true;
+      g_extras[0].player = true;
       // A fresh join: player 3's character slot empty, the game's own flow fills it when it spawns player 3. Its
       // sub_827F38F8 (layer 10) reads the old character there, and the same one as the new means "nothing to do":
       // set beforehand, player 3 never spawned (2026-12-04 soak with layer 10). After a level load this code queues
@@ -1926,15 +1943,15 @@ REX_HOOK_RAW(sub_8264A2D0) {
       rex::memory::store_and_swap<uint32_t>(base + mgr + 5060 + 4 * n, field & ~32u);
       if (again) SetExtraCharacter(3, character);
       g_given[n] = rec;
-      g_hud_toy = uint16_t(toy);
-      g_given_character = character;
-      g_third_seen = false;  // counts from this give on
-      g_third_gone_since = now;
-      if (!again) g_again_at = HandClock::time_point{};
-      g_fresh_give_at = again ? HandClock::time_point{} : now;
-      g_fresh_retries = fresh_retry ? g_fresh_retries + 1 : 0;
+      g_extras[0].hud_toy = uint16_t(toy);
+      g_extras[0].given_character = character;
+      g_extras[0].seen = false;  // counts from this give on
+      g_extras[0].gone_since = now;
+      if (!again) g_extras[0].again_at = HandClock::time_point{};
+      g_extras[0].fresh_give_at = again ? HandClock::time_point{} : now;
+      g_extras[0].fresh_retries = fresh_retry ? g_extras[0].fresh_retries + 1 : 0;
       if (again) {
-        g_again_at = now;
+        g_extras[0].again_at = now;
         if (PlayerOneMatrix(base, buf + 64)) {  // queued as the join flow does (no flag: a node in the queue)
           ctx.r3.u64 = kSpawnMgr;
           ctx.r4.u64 = 3;
@@ -1948,7 +1965,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
       REXLOG_INFO("Extra players: toy {} (serial {:08X}) plays as player 3 (character {:08X}){}", toy,
                   uint32_t(sn[0]) | uint32_t(sn[1]) << 8 | uint32_t(sn[2]) << 16 | uint32_t(sn[3]) << 24, character,
                   again         ? ", again after a level load"
-                  : fresh_retry ? fmt::format(", once more ({}): he never came into the world", g_fresh_retries)
+                  : fresh_retry ? fmt::format(", once more ({}): he never came into the world", g_extras[0].fresh_retries)
                                 : std::string());
     }
     ctx.r1.u64 = old_r1;
@@ -1969,16 +1986,16 @@ REX_HOOK_RAW(sub_8264A2D0) {
 // (the same one too), or in a new level. Players 1 and 2 keep the game's screen; the call is only skipped for user 3.
 extern "C" void __imp__sub_827E8D08(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827E8D08) {
-  if (!On() || ctx.r4.u32 != kThirdUser || !g_player3) {
+  if (!On() || ctx.r4.u32 != kThirdUser || !g_extras[0].player) {
     __imp__sub_827E8D08(ctx, base);
     return;
   }
   // Once per death: a second call while he rests does nothing (code review 2026-12-05: each would queue another
   // deletion of the same object).
-  if (g_third_resting) return;
-  g_third_resting = true;
-  g_rest_level = Word(base, kCurrentLevelHash);
-  g_rest_reload = false;
+  if (g_extras[0].resting) return;
+  g_extras[0].resting = true;
+  g_extras[0].rest_level = Word(base, kCurrentLevelHash);
+  g_extras[0].rest_reload = false;
   DeletePlayerThree(ctx, base);
   ForgetView();
   REXLOG_INFO("Extra players: player 3's Skylander is out of health; he rests until his figure leaves the portal");
@@ -2006,19 +2023,19 @@ REX_HOOK_RAW(sub_827E0700) {
     SeedSessionBlock(base, g_session_block);
   }
   for (uint32_t& given : g_given) given = 0;
-  g_player3 = false;
-  g_third_resting = false;
-  g_rest_reload = false;
-  g_rest_screen_ended = false;
-  g_given_character = 0;
+  g_extras[0].player = false;
+  g_extras[0].resting = false;
+  g_extras[0].rest_reload = false;
+  g_extras[0].rest_screen_ended = false;
+  g_extras[0].given_character = 0;
   ForgetView();
-  g_third_seen = false;
-  g_third_present = false;
+  g_extras[0].seen = false;
+  g_extras[0].present = false;
   g_hold_next = false;
-  g_again_at = {};
-  g_fresh_give_at = {};
-  g_fresh_retries = 0;
-  g_third_joined = false;  // 21.: a new session, a new join (as player 2's)
+  g_extras[0].again_at = {};
+  g_extras[0].fresh_give_at = {};
+  g_extras[0].fresh_retries = 0;
+  g_extras[0].joined = false;  // 21.: a new session, a new join (as player 2's)
   g_join_wait_rec = 0;
   for (int& target : g_leash_target) target = -1;
   REXLOG_INFO("Extra players: a new session; player 3's state cleared");
@@ -2043,12 +2060,12 @@ REX_HOOK_RAW(sub_827E0700) {
 // old level's spot); and each mover keeps his last target until another is farther by kLeashSwitch, so with two
 // players at about the same distance the pull doesn't change sides every frame (its smoothing at +912 builds up).
 void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
-  if (!On() || !g_player3 || g_third_resting) return;
+  if (!On() || !g_extras[0].player || g_extras[0].resting) return;
   uint8_t* base = Base();
   const uint32_t mover = self.u32;
   const int mover_user = HeapPointer(mover) ? UserIndex(base, mover) : -1;
   if (mover_user != 0 && mover_user != 1 && mover_user != 3) return;
-  const bool third_settled = g_third_present && HandClock::now() - g_third_present_since >= kThirdSettle;
+  const bool third_settled = g_extras[0].present && HandClock::now() - g_extras[0].present_since >= kThirdSettle;
   const float leash_start = WordFloat(base, kLeashTuning + 380);
   int best = -1, kept = -1;
   float best_d2 = -1.f, kept_d2 = -1.f;
@@ -2061,7 +2078,7 @@ void ExtraPlayersLeashOther(PPCRegister& index, PPCRegister& self) {
     if (d2 >= 1e38f) continue;  // a transform missing (his or the mover's)
     // 20.: a player 3 the game moved away from (a teleporter, a skipped talk) holds nobody while the co-op teleport
     // below is due; else players 1 and 2 would be pulled towards a spot they can't reach.
-    if (user == 3 && g_coop_pending) continue;
+    if (user == 3 && g_extras[0].coop_pending) continue;
     if (int(user) == g_leash_target[mover_user]) {
       kept = int(user);
       kept_d2 = d2;
@@ -2113,8 +2130,7 @@ constexpr uint32_t kCoopTeleportState = 0xE23ED288;
 constexpr uint32_t kCoopConstants = 0x820A5E40;  // the update's r16 (addi r16,r11,24128)
 constexpr auto kApartFor = std::chrono::milliseconds(500);
 constexpr auto kCoopTeleportGap = std::chrono::seconds(3);
-HandClock::time_point g_apart_since{};
-HandClock::time_point g_coop_teleport_sent{};
+// (moved into struct ExtraPlayer above part 4: apart_since, coop_teleport_sent)
 
 bool HeldBack(uint8_t* base, uint32_t player) {
   return (Word(base, player + 424) & 0x40000000u) != 0 || (Word(base, player + 428) & 1u) != 0;
@@ -2159,24 +2175,23 @@ bool CoopStateAllows(PPCContext& __restrict ctx, uint8_t* base) {
 // like Gather (gather_hook.cpp), at most every 3 s; not in an arena or the front end, nor while the game holds him.
 // A held-back player 1 or 2 counts as near, as in the co-op teleport below (his place may be a placeholder then).
 // Player 1 is always there in a level, so player 3 follows him.
-HandClock::time_point g_cut_apart_since{};
-HandClock::time_point g_cut_follow_sent{};
+// (moved into struct ExtraPlayer above part 4: cut_apart_since, cut_follow_sent)
 
 void CutsceneFollow(uint8_t* base, uint32_t third, HandClock::time_point now) {
   const uint32_t first = PlayerOfUser(base, 0);
   if (InArena(base) || InFrontEnd(base) || HeldBack(base, third) || !HeapPointer(first) || first == third ||
       HeldBack(base, first) || !Apart(base, third, first)) {
-    g_cut_apart_since = {};
+    g_extras[0].cut_apart_since = {};
     return;
   }
   const uint32_t second = PlayerOfUser(base, 1);
   if (HeapPointer(second) && second != third && (HeldBack(base, second) || !Apart(base, third, second))) {
-    g_cut_apart_since = {};
+    g_extras[0].cut_apart_since = {};
     return;
   }
-  if (g_cut_apart_since == HandClock::time_point{}) g_cut_apart_since = now;
-  if (now - g_cut_apart_since < kApartFor || now - g_cut_follow_sent < kCoopTeleportGap) return;
-  g_cut_follow_sent = now;
+  if (g_extras[0].cut_apart_since == HandClock::time_point{}) g_extras[0].cut_apart_since = now;
+  if (now - g_extras[0].cut_apart_since < kApartFor || now - g_extras[0].cut_follow_sent < kCoopTeleportGap) return;
+  g_extras[0].cut_follow_sent = now;
   REXLOG_INFO("Extra players: a cutscene left player 3 behind; asking to move him to player 1");
   ssarecomp::RequestThirdToFirst();
 }
@@ -2184,25 +2199,25 @@ void CutsceneFollow(uint8_t* base, uint32_t third, HandClock::time_point now) {
 
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
-  g_coop_pending = false;
-  if (!On() || !g_player3 || g_third_resting) {
-    g_cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
+  g_extras[0].coop_pending = false;
+  if (!On() || !g_extras[0].player || g_extras[0].resting) {
+    g_extras[0].cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
     return;
   }
   const auto now = HandClock::now();
-  if (!g_third_present || now - g_third_present_since < kThirdSettle) {
-    g_cut_apart_since = {};
+  if (!g_extras[0].present || now - g_extras[0].present_since < kThirdSettle) {
+    g_extras[0].cut_apart_since = {};
     return;
   }
   const uint32_t third = PlayerOfUser(base, 3);
   if (HeapPointer(third) && base[kInCinematic] != 0) {
     CutsceneFollow(base, third, now);  // 29.
   } else {
-    g_cut_apart_since = {};
+    g_extras[0].cut_apart_since = {};
   }
   if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
       InFrontEnd(base) || HeldBack(base, third)) {
-    g_apart_since = {};
+    g_extras[0].apart_since = {};
     return;
   }
   int others = 0;
@@ -2214,14 +2229,14 @@ REX_HOOK_RAW(sub_827EF120) {
     if (HeldBack(base, other) || !Apart(base, third, other)) apart = false;
   }
   if (others == 0 || !apart) {
-    g_apart_since = {};
+    g_extras[0].apart_since = {};
     return;
   }
-  if (g_apart_since == HandClock::time_point{}) g_apart_since = now;
+  if (g_extras[0].apart_since == HandClock::time_point{}) g_extras[0].apart_since = now;
   if (!MayCoopTeleport(base, third) || !CoopStateAllows(ctx, base)) return;
-  g_coop_pending = true;
-  if (now - g_apart_since < kApartFor || now - g_coop_teleport_sent < kCoopTeleportGap) return;
-  g_coop_teleport_sent = now;
+  g_extras[0].coop_pending = true;
+  if (now - g_extras[0].apart_since < kApartFor || now - g_extras[0].coop_teleport_sent < kCoopTeleportGap) return;
+  g_extras[0].coop_teleport_sent = now;
   REXLOG_INFO("Extra players: player 3 got away from the others; the game's co-op teleport brings him over");
   ctx.r3.u64 = third;
   ctx.r4.u64 = kCoopTeleportState;
@@ -2386,7 +2401,7 @@ REX_HOOK_RAW(sub_826D4788) {
   const double dt = ctx.f1.f64;
   __imp__sub_826D4788(ctx, base);
   if (hud != kHudMenu || g_hud2_failed || !On()) return;
-  if (!g_hud2 && (!g_third_present || Word(base, kGameState) != 2)) return;  // built once he is there, in play
+  if (!g_hud2 && (!g_extras[0].present || Word(base, kGameState) != 2)) return;  // built once he is there, in play
   const uint64_t r3 = ctx.r3.u64;
   const double f1 = ctx.f1.f64;
   if (g_hud2 && UiRecord(base, kSecondRecord) != g_hud2_record) {
@@ -2398,11 +2413,11 @@ REX_HOOK_RAW(sub_826D4788) {
     const uint32_t record0 = UiRecord(base, 0);
     if (HeapPointer(record0))
       std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
-    if (g_third_present) {
+    if (g_extras[0].present) {
       // 28.: the panel's gold text is set once, then +1066 skips it until the game's gold event clears that, which
       // reaches only its own HUD: cleared here when his gold changes, so the text follows it.
       static int32_t shown_gold = -2;
-      const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
+      const int32_t gold = g_extras[0].gold.load(std::memory_order_relaxed);
       // -1 (no confirmed save object this frame) keeps what the panel shows: cleared, the HUD would read the bag's 0
       // (code review 2026-12-09).
       if (gold >= 0 && gold != shown_gold) {
@@ -2428,7 +2443,7 @@ REX_HOOK_RAW(sub_826807F0) {
     __imp__sub_826807F0(ctx, base);
     return;
   }
-  if (!g_third_present && !g_third_resting) return;  // no player 3: no panel (it would show his last state)
+  if (!g_extras[0].present && !g_extras[0].resting) return;  // no player 3: no panel (it would show his last state)
   // The pause menu, a cutscene, the cannon view and the portal prompt hide players 1 and 2's panels by the HUD's own
   // bytes (kHudShown, kHudPlayersHidden) and the game's cutscene byte, which the second HUD doesn't get: his panel goes
   // with them (as the lib's did, 2026-12-05).
@@ -2497,7 +2512,7 @@ constexpr uint32_t kElementTable = 0x82AA5A38;
 constexpr double kGateNobodyNear = 99999.0;  // f29's start value in sub_82754D20 (the float at 0x820A65CC)
 void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30, PPCRegister& r31,
                              PPCRegister& f29) {
-  if (!On() || !g_player3 || g_third_resting) return;
+  if (!On() || !g_extras[0].player || g_extras[0].resting) return;
   uint8_t* base = Base();
   const uint32_t third = PlayerThree(base);
   const uint32_t gate = r30.u32;
@@ -2529,7 +2544,7 @@ void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30
 // count): with player 3 holding A a page filled at about 36 letters a second, without the hook about 16.
 constexpr uint32_t kPadStates = 0x82BC8DE8;
 void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r31) {
-  if (!On() || !g_player3 || g_third_resting) return;
+  if (!On() || !g_extras[0].player || g_extras[0].resting) return;
   uint8_t* base = Base();
   const uint32_t talk = r31.u32;
   if (!HeapPointer(talk) && (talk < 0x82000000 || talk >= 0x83000000)) return;  // where Word() reads
@@ -2553,7 +2568,7 @@ void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r3
 // user 3 (sub_82821220 takes the control user: HUD diag 2026-12-05). r30 = 4 after that pass falls through the game's
 // own compare and ends the loop. Only r30 changes; the lookup and the handle copy are the game's own.
 bool ExtraPlayersPickupTarget(PPCRegister& r30) {
-  if (!On() || !g_player3 || g_third_resting || r30.u32 != 2) return false;
+  if (!On() || !g_extras[0].player || g_extras[0].resting || r30.u32 != 2) return false;
   r30.u64 = 3;
   return true;
 }
@@ -2563,7 +2578,7 @@ bool ExtraPlayersPickupTarget(PPCRegister& r30) {
 // property bag (his +300, resolved by sub_8223b830), its gold stat (sub_82954d28, read by sub_8220C988; 826D51DC..
 // 826D5244; a missing stat gives r30). Our second UIHUDMenu runs it with users 3/4 read for 0/1 (RemapScope), so that is
 // player 3's bag, and that is not his save object: a kit TEMP DIAG 2026-12-09 (run ssa_gold_p3_diag1): the second HUD
-// read 0 from object 46C83070 while g_third_saver was 476755C0, whose gold (the lib panel's, serial-checked in
+// read 0 from object 46C83070 while g_extras[0].saver was 476755C0, whose gold (the lib panel's, serial-checked in
 // UpdateThirdHud) is right; the coins he takes reach his figure (part 25 runs: figure gold 60).
 // The HUD sets the text from it once and latches +1066 (826D525C..826D5280); the game's gold event clears that only
 // for its own HUD, so the second HUD's latch is cleared where its update is called, when his gold changes.
@@ -2572,6 +2587,6 @@ bool ExtraPlayersPickupTarget(PPCRegister& r30) {
 // own HUD (r31 = 0x82C577B4) and every other value stay as they are; r3 only goes into the panel's gold field.
 void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) {
   if (!g_hud2 || r31.u32 != g_hud2) return;
-  const int32_t gold = g_third_gold.load(std::memory_order_relaxed);
+  const int32_t gold = g_extras[0].gold.load(std::memory_order_relaxed);
   if (gold >= 0) r3.u64 = uint32_t(gold);
 }
