@@ -276,12 +276,14 @@ registers = ["r29", "r30"]
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value
-# (0-3) in bits 11-12 of the same field (sub_82765BD0), so with several Skylanders of an element in the save the test
-# never matched. Found statically (2026-12-10): the field's layout from sub_82766FF8 / sub_82765BD0, the value at 3
-# on copies of the owner's real figures (Flags1 000C00). src/hooks/achievement_fix_hook.cpp masks r30 to bits 0-9
-# before the compare. Safe: r30 is read only by the two compares (the branches after them never use it, and the
-# epilogue restores the caller's r30); the field the game writes and saves is not touched. The label is reached from
-# two places (after "I love shopping" and when it is skipped); the hook sits on the instruction, so both run it.
+# (0-3) in bits 11-12 of the same field (mask 0x1800, sub_82765BD0), so with that value above 0 the test never
+# matched. Found statically (2026-12-10): the field's layout from sub_82766FF8 / sub_82765BD0; on a figure the value is
+# Flags1 bits 10-11 (the figure orders its bits differently: path in bits 0/1, upgrades in 2-9), and test figures
+# from a real collection carry it at 3 (Flags1 000C00). src/hooks/achievement_fix_hook.cpp clears bits 11-12 in r30
+# before the compare; every other bit counts as before. Safe: r30 is read only by the two compares (the branches after
+# them never use it, and the epilogue restores the caller's r30); the field the game writes and saves is not touched.
+# The label is reached from two places (after "I love shopping" and when it is skipped); the generator puts a midasm
+# hook after its label (ElementLevelHook at loc_8276219C is one), so both run it.
 [[midasm_hook]]
 address = 0x8274B1DC
 name = "BuyThemAllMask"
