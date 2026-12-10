@@ -874,6 +874,30 @@ bool GameHudForThird();  // 22.: the game's own HUD shows player 3's panel, the 
 
 uint32_t ExtraRecord(int slot);  // 13.: the toy record given to that extra player, or 0
 
+// 33. The level-exit fade (kit n51 2026-12-10, runs/n51_fade_p3.png): after a level request the game darkens its scene
+// and its own HUD for about a second, but the lib draws player 3's panel and badge over everything, so they stayed
+// bright in a nearly black picture. The game state reads 1 only at a level request (kit logs of that day: 2, then 1
+// for about 0.2 s, 2 again through the fade, 0 at the unload, 2 in the new level), so from a 1 until the next level
+// is in, the extra HUD is cleared (the lib fades it out in 0.3 s, about as the scene goes dark). A 1 with no unload
+// within 5 s (a request the game dropped) lets go again. A word read per frame (the hot-path rule).
+bool LeavingLevel(uint8_t* base) {
+  enum Phase { kPlaying, kRequested, kUnloaded };
+  static Phase phase = kPlaying;
+  static HandClock::time_point requested_at;
+  const uint32_t state = Word(base, kGameState);
+  if (state == 1) {
+    if (phase != kRequested) requested_at = HandClock::now();
+    phase = kRequested;
+  } else if (state == 0 && phase != kPlaying) {
+    phase = kUnloaded;
+  } else if (state == 2 && phase == kUnloaded) {
+    phase = kPlaying;
+  } else if (state == 2 && phase == kRequested && HandClock::now() - requested_at > std::chrono::seconds(5)) {
+    phase = kPlaying;
+  }
+  return phase != kPlaying;
+}
+
 // An extra player's panel (slot 0 player 3, 1 player 4); `third` is his object, 0 while he isn't in the world.
 void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
   ExtraPlayer& extra = g_extras[slot];
@@ -885,8 +909,9 @@ void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
   bool& shown = shown_by_slot[slot];
   skylanders::ExtraPlayerHud& last = last_by_slot[slot];
   const bool resting = !third && extra.resting;
+  const bool leaving = LeavingLevel(base);  // 33., first: it has to see every state change
   if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
-      ssarecomp::PortalPromptActive()) {
+      ssarecomp::PortalPromptActive() || leaving) {
     if (shown) skylanders::ClearExtraPlayerHud(number);
     shown = false;
     return;
