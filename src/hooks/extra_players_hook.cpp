@@ -305,6 +305,8 @@ struct ExtraPlayer {
   bool rest_screen_ended = false;  // 18.: the "needs a rest" screen was ended for him once
   std::chrono::steady_clock::time_point apart_since{}, coop_teleport_sent{};  // 20.: the co-op teleport
   std::chrono::steady_clock::time_point cut_apart_since{}, cut_follow_sent{};  // the follow after a cutscene
+  std::atomic<bool> catch_up_pending{false};  // 31.: the level's start spawned him (set there, maybe off the main thread)
+  std::chrono::steady_clock::time_point catch_up_since{};  // 29b.: when the frame hook saw that
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
@@ -2612,24 +2614,21 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
   REXLOG_INFO("Extra players: a cutscene left player {} behind; asking to move him to player 1", kExtraPlayer[slot]);
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
-// 29b. And for a few seconds after a cutscene ends (31.): spawned with the level, player 3 starts where the game parks
-// players 1/2 for a level's opening cutscene, but isn't held there as they are, so he falls; the game then moves them
-// to the level's start as the cutscene ends (or is skipped) and him not. Kit run ls2 (2026-12-10, Level_027, the opening
-// skipped with B): players 1/2 moved to 87.7 -48.0, player 3 stayed and fell to z -81; part 29 had moved him once, at
-// 1.5 s, before player 1 was held. In the window the same follow runs (apart from both for 0.5 s, player 1 not held
-// back), so he comes to player 1 at the start. Six seconds: player 1 may still be held a moment after the end.
-constexpr auto kAfterCutscene = std::chrono::seconds(6);
-bool g_cut_on = false;               // kInCinematic in the last frame
-HandClock::time_point g_cut_end_at{};  // when it last went off
+// 29b. And for a while after the level's start spawned him (31.): he starts where the game parks players 1/2 for a
+// level's opening, but isn't held there as they are, so he falls; the game then moves them to the level's start when
+// the opening ends (or is skipped) and him not. Kit runs ls2/ls3 (2026-12-10, Level_027, the opening skipped with B):
+// players 1/2 moved to 87.7 -48.0, player 3 stayed and fell to z -81; part 29 had moved him once, at 1.5 s, before
+// player 1 was held, and a window of 6 s after the cutscene flag went off missed the move. So for 90 s after that
+// spawn the same follow runs, cutscene or not: apart from both for 0.5 s (the co-op teleport's own distance and
+// height test) with neither him nor player 1 held, he is put by player 1, at most every 3 s. 90 s covers an opening
+// watched to its end. The level start's hook may run on the loading thread, so it only sets catch_up_pending.
+constexpr auto kCatchUpFor = std::chrono::seconds(90);
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
   const auto now = HandClock::now();
   const bool cut = base[kInCinematic] != 0;
-  if (g_cut_on && !cut) g_cut_end_at = now;
-  g_cut_on = cut;
-  const bool after_cut = !cut && g_cut_end_at != HandClock::time_point{} && now - g_cut_end_at < kAfterCutscene;
   for (int slot = 0; slot < kExtras; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
     const uint32_t number = kExtraPlayer[slot];
@@ -2643,7 +2642,10 @@ REX_HOOK_RAW(sub_827EF120) {
       continue;
     }
     const uint32_t third = PlayerOfUser(base, kExtraUser[slot]);
-    if (HeapPointer(third) && (cut || after_cut)) {
+    if (extra.catch_up_pending.exchange(false)) extra.catch_up_since = now;  // 29b.
+    const bool catch_up =
+        extra.catch_up_since != HandClock::time_point{} && now - extra.catch_up_since < kCatchUpFor;
+    if (HeapPointer(third) && (cut || catch_up)) {
       CutsceneFollow(base, slot, third, now);  // 29., 29b.
     } else {
       extra.cut_apart_since = {};
@@ -3075,12 +3077,14 @@ void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHu
 bool LevelStartSpawn(PPCRegister& r31) {
   if (r31.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
   uint32_t next = 0;
+  int next_slot = -1;
   for (int slot = 0; slot < kExtras; ++slot) {
     const uint32_t number = kExtraPlayer[slot];
     if (!g_extras[slot].player || g_extras[slot].resting || number < r31.u32) continue;
-    if (next == 0 || number < next) next = number;
+    if (next == 0 || number < next) next = number, next_slot = slot;
   }
   if (next == 0) return false;
+  g_extras[next_slot].catch_up_pending.store(true);  // 29b.: he starts where an opening parks players 1/2
   r31.u64 = next;
   return true;
 }
