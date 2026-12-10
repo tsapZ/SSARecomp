@@ -2614,15 +2614,15 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
   REXLOG_INFO("Extra players: a cutscene left player {} behind; asking to move him to player 1", kExtraPlayer[slot]);
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
-// 29b. And for a while after the level's start spawned him (31.): he starts where the game parks players 1/2 for a
-// level's opening, but isn't held there as they are, so he falls; the game then moves them to the level's start when
-// the opening ends (or is skipped) and him not. Kit runs ls2/ls3 (2026-12-10, Level_027, the opening skipped with B):
-// players 1/2 moved to 87.7 -48.0, player 3 stayed and fell to z -81; part 29 had moved him once, at 1.5 s, before
-// player 1 was held, and a window of 6 s after the cutscene flag went off missed the move. So for 90 s after that
-// spawn the same follow runs, cutscene or not: apart from both for 0.5 s (the co-op teleport's own distance and
-// height test) with neither him nor player 1 held, he is put by player 1, at most every 3 s. 90 s covers an opening
-// watched to its end. The level start's hook may run on the loading thread, so it only sets catch_up_pending.
-constexpr auto kCatchUpFor = std::chrono::seconds(90);
+// 29b. But not when the level's start spawned him (31.): he then stands at the level's real start, while a level's
+// opening parks players 1/2 somewhere else and moves them to the start when it ends (or is skipped). Kit run lsreg
+// (2026-12-10, Shattered Island): 1.8 s after the load player 3 stood at 90.0 -43.3 10.6, players 1/2 parked at 9.3
+// 2.6 0.7; part 29 then "followed" him to player 1, where nothing holds him, and he fell to z -147 while the game moved
+// players 1/2 to 87.6 -47.9 beside where he had stood. So after that spawn part 29 waits until player 1, not held,
+// stands near him (the co-op teleport's own distance and height test), at most 90 s (an opening watched to its end);
+// with no opening that is at once. The level start's hook may run on the loading thread, so it only sets
+// catch_up_pending; the frame hook here takes it.
+constexpr auto kWaitForFirst = std::chrono::seconds(90);
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
@@ -2643,10 +2643,17 @@ REX_HOOK_RAW(sub_827EF120) {
     }
     const uint32_t third = PlayerOfUser(base, kExtraUser[slot]);
     if (extra.catch_up_pending.exchange(false)) extra.catch_up_since = now;  // 29b.
-    const bool catch_up =
-        extra.catch_up_since != HandClock::time_point{} && now - extra.catch_up_since < kCatchUpFor;
-    if (HeapPointer(third) && (cut || catch_up)) {
-      CutsceneFollow(base, slot, third, now);  // 29., 29b.
+    bool waiting = extra.catch_up_since != HandClock::time_point{} && now - extra.catch_up_since < kWaitForFirst;
+    if (waiting) {
+      const uint32_t first = PlayerOfUser(base, 0);
+      if (HeapPointer(third) && HeapPointer(first) && first != third && !HeldBack(base, first) &&
+          !Apart(base, third, first)) {
+        extra.catch_up_since = {};  // player 1 has come to him
+        waiting = false;
+      }
+    }
+    if (HeapPointer(third) && cut && !waiting) {
+      CutsceneFollow(base, slot, third, now);  // 29.
     } else {
       extra.cut_apart_since = {};
     }
@@ -3068,7 +3075,7 @@ void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHu
 // (sub_827F38F8), and that shows the summon. A (1, 1) from the give itself ran out of that thread's stack in the
 // spawn (kit TEMP run summon, 2026-12-10), so the level start's own loops run on for him instead (kit TEMP run
 // levelstart: no summon screen, no after-load give needed). A level whose opening cutscene parks players 1/2 leaves him
-// at that spot when it moves them on; 29b brings him after.
+// elsewhere and moves them to him at its end; 29b keeps part 29 from taking him to their parked spot meanwhile.
 // Runs before each loop's cmpwi cr6,r31,2 (0x8281F128 at one place, the usual one; 0x8281F0E8 at spread places; after
 // the loop's addi, neither a branch target): with r31 at 2 or more (players 1 and 2 done; 2 is the companion's number,
 // not a player's), r31 becomes the next extra player's number (3, then 4) that has a figure and isn't resting, and the
@@ -3084,7 +3091,7 @@ bool LevelStartSpawn(PPCRegister& r31) {
     if (next == 0 || number < next) next = number, next_slot = slot;
   }
   if (next == 0) return false;
-  g_extras[next_slot].catch_up_pending.store(true);  // 29b.: he starts where an opening parks players 1/2
+  g_extras[next_slot].catch_up_pending.store(true);  // 29b.: part 29 waits until player 1 is by him
   r31.u64 = next;
   return true;
 }
