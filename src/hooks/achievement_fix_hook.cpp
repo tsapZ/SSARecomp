@@ -21,8 +21,8 @@
 // before this fix need one more purchase on that Skylander (the game checks only when one is bought), for example
 // after Figures > Reset in Core of Light.
 //
-// Spyro's Adventure only for now: Giants, Swap Force and SuperChargers have no cmplwi with 511 at all; Trap Team and
-// Imaginators have one each, not looked at yet (no report from those games).
+// Spyro's Adventure only: Giants, Swap Force and SuperChargers have no cmplwi with 511 at all; Trap Team's one is a
+// clamp (sub_821FA4E8: ble, then li 511) and Imaginators' a range check (sub_831F9868: 315..511), no achievement test.
 
 #include <cstdint>
 
