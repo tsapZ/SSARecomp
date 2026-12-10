@@ -1510,22 +1510,34 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   const uint32_t material = quad ? game_look : Word(base, kLineMaterial);
   if (!HeapPointer(entity) || material == 0) return;
   const float cx = WordFloat(base, entity + 52), cy = WordFloat(base, entity + 56), cz = WordFloat(base, entity + 60);
-  // The square's two axes: the game's ring instance takes its player's transform rows, each made one long
-  // (sub_827F0540 from 0x827F0800: rows +16 and +28 through sub_82146F00); world x and y when a row isn't usable. Kit
-  // pictures (ssa_p3_ring_game_n49) show the game's "P2" staying on the camera's side while its Skylander faces away
-  // or to the left, so these rows don't turn with the facing.
-  // Only the first row is read, laid flat and made one long; the second is it turned a quarter to the left (so +y for
-  // +x, as the rows of an unturned transform). The square then always lies flat, square and the right way round, also
-  // for a tilted, skewed or mirrored row pair (code review 2026-12-10); world x and y when the row isn't usable.
+  // The square's two axes, as the game builds its own "P1"/"P2" ring (PlayerIdentifier_%d_Instance, table 0x82C4D8C4;
+  // sub_827F0540 at 0x827F0D74..0x827F0EC8): the first is the camera's first row reversed, crossed with the player's
+  // up; the second is the up crossed with the first. So the ring stays square to the camera whichever way its
+  // Skylander faces. Kit run arrival2 (2026-12-10, a TEMP DIAG): player 2's own rows turned with him while his ring
+  // didn't; the earlier code here took the Skylander's rows and turned player 3's label with him.
+  // The game takes the camera's second row instead when the first is within about 18 degrees of the up
+  // (|dot| > 0.95, 0x827F0DC8), and the camera from sub_82856AA8()'s 0x82C7CD20 + 1108: the object at +0 when +20 > 0
+  // and +16 bit 0 (0x827F0A94..). Our square lies flat, so the up is world z and the first axis is (-c.y, c.x) of the
+  // camera row c, made one long. The second is it turned a quarter to the left, as there (up x first). World x and y
+  // without a usable camera.
   float ax[2] = {1.0f, 0.0f};
   {
-    const float x = WordFloat(base, entity + 16), y = WordFloat(base, entity + 20);
-    const float len = std::sqrt(x * x + y * y);
-    if (len > 0.5f && len < 2.0f) ax[0] = x / len, ax[1] = y / len;  // a NaN fails here too
+    constexpr uint32_t kCameraSlot = 0x82C7CD20u + 1108u;
+    const uint32_t camera = Word(base, kCameraSlot);
+    if (int32_t(Word(base, kCameraSlot + 20)) > 0 && (Word(base, kCameraSlot + 16) & 1u) != 0 &&
+        HeapPointer(camera)) {
+      float c[2][3];
+      for (int r = 0; r < 2; ++r)
+        for (int i = 0; i < 3; ++i) c[r][i] = WordFloat(base, camera + 16 + 12 * r + 4 * i);
+      const float* row = std::fabs(c[0][2]) > 0.95f ? c[1] : c[0];
+      const float x = -row[1], y = row[0];
+      const float len = std::sqrt(x * x + y * y);
+      if (len > 1e-3f && len < 2.0f) ax[0] = x / len, ax[1] = y / len;  // a NaN fails here too
+    }
   }
   const float ay[2] = {-ax[1], ax[0]};
-  // Logged when the axes turn by more than about 6 degrees, at most 12 times per player: a run's log shows whether
-  // they follow the Skylander's facing (code review 2026-12-10; the label would then circle with him).
+  // Logged when the axes turn by more than about 6 degrees, at most 12 times per player: a run's log shows that they
+  // follow the camera only, not the Skylander's facing (code review 2026-12-10).
   static float told_x[kExtras] = {}, told_y[kExtras] = {};
   static int told[kExtras] = {};
   if (told[slot] < 12 && (told[slot] == 0 || ax[0] * told_x[slot] + ax[1] * told_y[slot] < 0.995f)) {
