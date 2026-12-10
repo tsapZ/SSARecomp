@@ -1510,10 +1510,26 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   const uint32_t material = quad ? game_look : Word(base, kLineMaterial);
   if (!HeapPointer(entity) || material == 0) return;
   const float cx = WordFloat(base, entity + 52), cy = WordFloat(base, entity + 56), cz = WordFloat(base, entity + 60);
+  // The square's two axes: the game's ring instance takes its player's transform rows, each made one long
+  // (sub_827F0540 from 0x827F0800: rows +16 and +28 through sub_82146F00); world x and y when a row isn't usable. Kit
+  // pictures (ssa_p3_ring_game_n49) show the game's "P2" staying on the camera's side while its Skylander faces away
+  // or to the left, so these rows don't turn with the facing.
+  float ax[3] = {1.0f, 0.0f, 0.0f}, ay[3] = {0.0f, 1.0f, 0.0f};
+  const auto row = [&](uint32_t at, float (&out)[3]) {
+    const float x = WordFloat(base, entity + at), y = WordFloat(base, entity + at + 4),
+                z = WordFloat(base, entity + at + 8);
+    const float len = std::sqrt(x * x + y * y + z * z);
+    if (!(len > 0.5f && len < 2.0f)) return;  // a NaN fails here too
+    out[0] = x / len, out[1] = y / len, out[2] = z / len;
+  };
+  row(16, ax);
+  row(28, ay);
   static std::atomic<bool> told[kExtras] = {};
   if (!told[slot].exchange(true)) {
-    REXLOG_INFO("Extra players: player {}'s ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f})",
-                kExtraPlayer[slot], quad ? "the game's look" : "band", material, cx, cy, cz);
+    REXLOG_INFO("Extra players: player {}'s ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f}, axes "
+                "{:.2f} {:.2f} {:.2f} / {:.2f} {:.2f} {:.2f})",
+                kExtraPlayer[slot], quad ? "the game's look" : "band", material, cx, cy, cz, ax[0], ax[1], ax[2], ay[0],
+                ay[1], ay[2]);
   }
   const uint64_t r1 = ctx.r1.u64;
   const uint32_t frame = uint32_t((r1 - 1024) & ~uint64_t(15));
@@ -1536,7 +1552,7 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   }
   const uint32_t desc = Word(base, mesh + 112);
   // White, as the game's line and rings write it: the texture brings the colour (kit run ssa_ring_white).
-  const auto vertex = [&](float x, float y, float u, float v) {
+  const auto vertex = [&](float x, float y, float u, float v, float rise = 0.0f) {
     const uint32_t slot = Word(base, mesh + 124);
     const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
     PutFloat(base, colour + 0, 1.0f);
@@ -1547,7 +1563,7 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
     PutFloat(base, uv + 4, v);
     PutFloat(base, pos + 0, x);
     PutFloat(base, pos + 4, y);
-    PutFloat(base, pos + 8, cz + kRingLift);
+    PutFloat(base, pos + 8, cz + kRingLift + rise);
     ctx.r3.u64 = mesh;
     ctx.r4.u64 = pos;
     sub_82147EB0(ctx, base);
@@ -1560,11 +1576,17 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   };
   if (quad) {
     // One square under the player, the texture's whole 0..1 (kit run ssa_ring_hash_quad: player 1's material drawn so
-    // matched his own ring's look and size at kRingRadius).
-    vertex(cx - kRingRadius, cy - kRingRadius, 0.0f, 0.0f);
-    vertex(cx + kRingRadius, cy - kRingRadius, 1.0f, 0.0f);
-    vertex(cx - kRingRadius, cy + kRingRadius, 0.0f, 1.0f);
-    vertex(cx + kRingRadius, cy + kRingRadius, 1.0f, 1.0f);
+    // matched his own ring's look and size at kRingRadius). u runs along the first axis and v against the second, so
+    // the label (the texture's bottom) lies on the second axis' minus side, where the game's own sits in the kit
+    // pictures, and reads the right way round from above. With v along +y it was a mirror image: "P3" read backwards
+    // (CoL #183 picture, 2026-12-10).
+    const auto corner = [&](float a, float b, float u, float v) {
+      vertex(cx + a * ax[0] + b * ay[0], cy + a * ax[1] + b * ay[1], u, v, a * ax[2] + b * ay[2]);
+    };
+    corner(-kRingRadius, -kRingRadius, 0.0f, 1.0f);
+    corner(kRingRadius, -kRingRadius, 1.0f, 1.0f);
+    corner(-kRingRadius, kRingRadius, 0.0f, 0.0f);
+    corner(kRingRadius, kRingRadius, 1.0f, 0.0f);
     at = Word(base, mesh + 128);
     for (const uint16_t i : {0, 1, 2, 2, 1, 3}) index(i);
   } else {
