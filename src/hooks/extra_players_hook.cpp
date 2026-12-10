@@ -311,6 +311,7 @@ struct ExtraPlayer {
   // and since when play has run on after it (no cutscene, player 1 not held).
   std::atomic<int64_t> start_spawn_ticks{0};
   std::chrono::steady_clock::time_point start_played_since{};
+  uint32_t held_object = 0;  // 32.: the object we gave the scene's hold bit, 0 none
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
@@ -2036,6 +2037,36 @@ void KeepExtraPorts(uint8_t* base) {
   }
 }
 
+// 32. Player 3 in cutscenes and pickup scenes (found reading the code for the three-player test matrix, 2026-12-09; no
+// player report yet). The game holds its players still there with bit 0x10 of the player object's +424 (`ori 16` sets it,
+// `rlwinm ...,0,28,26` clears it), and every place that sets or clears it does so for users 0 and 1 only: a loop over
+// the two (a CinemaTrigger, sub_827C4DE8 at 0x827C6CF4; a pickup scene, sub_8273A920 at 0x8273AC48; cleared at
+// 0x827C3F2C in sub_827C3338, 0x827C4CE4 in sub_827C4748, 0x82739B10 in sub_827395F8) or the one player a scene casts
+// ('Player' = user 0, 'Player2' = user 1, sub_827C4DE8 near 0x827C5CA0); found 2026-12-09 from the 19 sets and 21
+// clears after a +424 load in the generated code. So an extra player gets the bit while player 1 has it and player 2
+// has it too (or there is no player 2): a scene that holds only the one player it casts leaves him free, as it leaves
+// player 2. Only the bit we gave is taken off again (on the same object), so a hold the game gives him some other way
+// stays. The portal manager's update, every frame, on the game's thread like the game's own sets and clears.
+constexpr uint32_t kSceneHold = 0x10;
+void MirrorSceneHold(uint8_t* base, int slot, uint32_t object) {
+  ExtraPlayer& extra = g_extras[slot];
+  if (extra.held_object != 0 && extra.held_object != object) extra.held_object = 0;  // another object: ours went with it
+  if (!HeapPointer(object)) return;
+  const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
+  const auto held = [&](uint32_t player) { return (Word(base, player + 424) & kSceneHold) != 0; };
+  const bool hold = HeapPointer(one) && one != object && held(one) && (!HeapPointer(two) || two == object || held(two));
+  const uint32_t flags = Word(base, object + 424);
+  if (hold && !(flags & kSceneHold)) {
+    PutWord(base, object + 424, flags | kSceneHold);
+    extra.held_object = object;
+    REXLOG_INFO("Extra players: player {} held still with players 1 and 2 (a scene's hold)", kExtraPlayer[slot]);
+  } else if (!hold && extra.held_object == object) {
+    if (flags & kSceneHold) PutWord(base, object + 424, flags & ~kSceneHold);
+    extra.held_object = 0;
+    REXLOG_INFO("Extra players: player {} free again with players 1 and 2", kExtraPlayer[slot]);
+  }
+}
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   __imp__sub_8264A2D0(ctx, base);
@@ -2120,6 +2151,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
     EndExtraRestScreen(ctx, base, mgr, slot);
     UpdateExtraHud(base, mgr, slot, object);
+    MirrorSceneHold(base, slot, object);  // 32.
     // "Seen" only while a figure is his: right after its figure left, the deleted player stays in the list for a few
     // frames, and a "seen" from then made the next give look like one after a level load (a second give and spawn,
     // 2026-12-04 port test: players 1 and 2 were gone after it).
