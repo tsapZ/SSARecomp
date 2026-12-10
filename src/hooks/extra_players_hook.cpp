@@ -1518,9 +1518,14 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   // The game takes the camera's second row instead when the first is within about 18 degrees of the up
   // (|dot| > 0.95, 0x827F0DC8), and the camera from sub_82856AA8()'s 0x82C7CD20 + 1108: the object at +0 when +20 > 0
   // and +16 bit 0 (0x827F0A94..). Our square lies flat, so the up is world z and the first axis is (-c.y, c.x) of the
-  // camera row c, made one long. The second is it turned a quarter to the left, as there (up x first). World x and y
-  // without a usable camera.
-  float ax[2] = {1.0f, 0.0f};
+  // camera row c, made one long. The second is it turned a quarter to the left, as there (up x first).
+  // The row is measured against its own length (the game's rows are unit rows, so its 0.95 means the same). The
+  // camera object is a heap object (the game checks only non-zero; every kit run's logged axes followed the camera,
+  // so the heap range test passed there) and it is read only through that test. Without a usable camera each player
+  // keeps his last axes, world x and y before the first (code review 2026-12-10).
+  // This function runs from one hook in the game's scene draw (one thread), so its statics need no lock.
+  static float kept[kExtras][2] = {{1.0f, 0.0f}, {1.0f, 0.0f}};
+  float* const ax = kept[slot];
   {
     constexpr uint32_t kCameraSlot = 0x82C7CD20u + 1108u;
     const uint32_t camera = Word(base, kCameraSlot);
@@ -1529,7 +1534,8 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
       float c[2][3];
       for (int r = 0; r < 2; ++r)
         for (int i = 0; i < 3; ++i) c[r][i] = WordFloat(base, camera + 16 + 12 * r + 4 * i);
-      const float* row = std::fabs(c[0][2]) > 0.95f ? c[1] : c[0];
+      const float len0 = std::sqrt(c[0][0] * c[0][0] + c[0][1] * c[0][1] + c[0][2] * c[0][2]);
+      const float* row = std::fabs(c[0][2]) > 0.95f * len0 ? c[1] : c[0];
       const float x = -row[1], y = row[0];
       const float len = std::sqrt(x * x + y * y);
       if (len > 1e-3f && len < 2.0f) ax[0] = x / len, ax[1] = y / len;  // a NaN fails here too
