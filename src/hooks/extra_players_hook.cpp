@@ -1592,17 +1592,19 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   };
   if (quad) {
     // One square under the player, the texture's whole 0..1 (kit run ssa_ring_hash_quad: player 1's material drawn so
-    // matched his own ring's look and size at kRingRadius). u runs along the first axis and v against the second, so
-    // the label (the texture's bottom) lies on the second axis' minus side, where the game's own sits in the kit
-    // pictures, and reads the right way round from above. With v along +y it was a mirror image: "P3" read backwards
-    // (CoL #183 picture, 2026-12-10).
+    // matched his own ring's look and size at kRingRadius). With the game's axes (above) the first points to the
+    // screen's left and the second toward the camera (the camera's first row points into the screen: kit run
+    // arrival2, the turn steps' moves against it), and the game's "P1"/"P2" lies on the camera's side, reading left to
+    // right. So u runs against the first axis and v along the second: the label (the texture's bottom) lies toward
+    // the camera. The other way round it lay behind the Skylander, upside down (kit run ringcam 2026-12-10); with v
+    // along +y of the Skylander's rows it was a mirror image (CoL #183 picture, 2026-12-10).
     const auto corner = [&](float a, float b, float u, float v) {
       vertex(cx + a * ax[0] + b * ay[0], cy + a * ax[1] + b * ay[1], u, v);
     };
-    corner(-kRingRadius, -kRingRadius, 0.0f, 1.0f);
-    corner(kRingRadius, -kRingRadius, 1.0f, 1.0f);
-    corner(-kRingRadius, kRingRadius, 0.0f, 0.0f);
-    corner(kRingRadius, kRingRadius, 1.0f, 0.0f);
+    corner(-kRingRadius, -kRingRadius, 1.0f, 0.0f);
+    corner(kRingRadius, -kRingRadius, 0.0f, 0.0f);
+    corner(-kRingRadius, kRingRadius, 1.0f, 1.0f);
+    corner(kRingRadius, kRingRadius, 0.0f, 1.0f);
     at = Word(base, mesh + 128);
     for (const uint16_t i : {0, 1, 2, 2, 1, 3}) index(i);
   } else {
