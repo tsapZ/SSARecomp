@@ -3044,3 +3044,31 @@ void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) { SecondHudGol
 // 28b. The same for panel 1, player 4's (code review 2026-12-09: it showed the bag's 0): the HUD update stores its gold
 // at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there as at 0x826D5248) and latches +1067.
 void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHudGold(r3, r31, 1); }
+
+// ---- 31. Player 3 comes with the level ------------------------------------------------------------------------------
+// CoL #183 (LogicalMarcochip 2026-12-07): player 3's "placed on the portal" summon screen played on every level load
+// and hub return. The game spawns its own players at a level's start in sub_8281EEA8 with sub_827F3080(spawn manager,
+// number, matrix, 1, 1): the 1s spawn at once (sub_827F2A68), without the summon. Player 3 came back afterwards through
+// the after-load give ("again after a level load"), whose spawn is queued with (0, 0) as a figure put on mid-level is
+// (sub_827F38F8), and that shows the summon. A (1, 1) from the give itself ran out of that thread's stack in the
+// spawn (kit TEMP run summon, 2026-12-10), so the level start's own loops run on for him instead (kit TEMP run
+// levelstart: no summon screen, no after-load give needed).
+// Runs before each loop's cmpwi cr6,r31,2 (0x8281F128 at one place, the usual one; 0x8281F0E8 at spread places; after
+// the loop's addi, neither a branch target): with r31 at 2 or more (players 1 and 2 done; 2 is the companion's number,
+// not a player's), r31 becomes the next extra player's number (3, then 4) that has a figure and isn't resting, and the
+// loop runs once more from its top; past the last one the game's own compare ends it. Players 1 and 2 alone: nothing
+// changes. Only r31 changes; the spawn call is the game's own.
+bool LevelStartSpawn(PPCRegister& r31) {
+  if (r31.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
+  uint32_t next = 0;
+  for (int slot = 0; slot < kExtras; ++slot) {
+    const uint32_t number = kExtraPlayer[slot];
+    if (!g_extras[slot].player || g_extras[slot].resting || number < r31.u32) continue;
+    if (next == 0 || number < next) next = number;
+  }
+  if (next == 0) return false;
+  r31.u64 = next;
+  return true;
+}
+bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) { return LevelStartSpawn(r31); }
+bool ExtraPlayersLevelStartSpread(PPCRegister& r31) { return LevelStartSpawn(r31); }

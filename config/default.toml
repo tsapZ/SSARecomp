@@ -1423,3 +1423,28 @@ registers = ["r3", "r31"]
 address = 0x826D55E4
 name = "ExtraPlayersSecondHudGoldFour"
 registers = ["r3", "r31"]
+
+# Extra players 31 (CoL #183, 2026-12-10): player 3 comes with the level, without his summon screen. The game spawns
+# its players at a level's start in sub_8281EEA8 (one caller, sub_8281F150), each with sub_827F3080(spawn manager,
+# number, matrix, 1, 1), which spawns at once; the only other caller, sub_827F38F8 (a figure put on mid-level), passes
+# 0 and queues the summon. Usually (sub_828084C0 false: the hub in the kit runs) a loop over r31 = 0..1 at one place
+# (loc_8281F0F8); with sub_828084C0 true (level hash BD608A50, or the front end) a loop at spread places
+# (loc_8281F030), or player 1 alone when [0x82C5E2E4] > 1 (left as it is). Player 3 came back later through our
+# after-load give, queued with (0, 0) like a figure put on mid-level: his summon screen on every load. Before each
+# loop's cmpwi cr6,r31,2 (0x8281F128 / 0x8281F0E8, after its addi; neither a branch target) r31 goes on to player 3's
+# number (3), then player 4's (4), each only while he has a figure and isn't resting, and the loop's top runs once
+# more for each; past the last one the game's own compare ends it. Kit TEMP run levelstart 2026-12-10: two hub loads,
+# player 3 in the world with the level, no summon screen, no after-load give. Safe: the spawn call is the game's own,
+# on its own path; a number without a character is the game's own case (its player 2 in a one-player game takes the
+# same call). Where he isn't spawned so (the player-1-alone path), the after-load give still brings him.
+[[midasm_hook]]
+address = 0x8281F0E8
+name = "ExtraPlayersLevelStartSpread"
+registers = ["r31"]
+jump_address_on_true = 0x8281F030
+
+[[midasm_hook]]
+address = 0x8281F128
+name = "ExtraPlayersLevelStartOnePlace"
+registers = ["r31"]
+jump_address_on_true = 0x8281F0F8
