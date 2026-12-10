@@ -1514,22 +1514,26 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   // (sub_827F0540 from 0x827F0800: rows +16 and +28 through sub_82146F00); world x and y when a row isn't usable. Kit
   // pictures (ssa_p3_ring_game_n49) show the game's "P2" staying on the camera's side while its Skylander faces away
   // or to the left, so these rows don't turn with the facing.
-  float ax[3] = {1.0f, 0.0f, 0.0f}, ay[3] = {0.0f, 1.0f, 0.0f};
-  const auto row = [&](uint32_t at, float (&out)[3]) {
-    const float x = WordFloat(base, entity + at), y = WordFloat(base, entity + at + 4),
-                z = WordFloat(base, entity + at + 8);
-    const float len = std::sqrt(x * x + y * y + z * z);
-    if (!(len > 0.5f && len < 2.0f)) return;  // a NaN fails here too
-    out[0] = x / len, out[1] = y / len, out[2] = z / len;
-  };
-  row(16, ax);
-  row(28, ay);
-  static std::atomic<bool> told[kExtras] = {};
-  if (!told[slot].exchange(true)) {
-    REXLOG_INFO("Extra players: player {}'s ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f}, axes "
-                "{:.2f} {:.2f} {:.2f} / {:.2f} {:.2f} {:.2f})",
-                kExtraPlayer[slot], quad ? "the game's look" : "band", material, cx, cy, cz, ax[0], ax[1], ax[2], ay[0],
-                ay[1], ay[2]);
+  // Only the first row is read, laid flat and made one long; the second is it turned a quarter to the left (so +y for
+  // +x, as the rows of an unturned transform). The square then always lies flat, square and the right way round, also
+  // for a tilted, skewed or mirrored row pair (code review 2026-12-10); world x and y when the row isn't usable.
+  float ax[2] = {1.0f, 0.0f};
+  {
+    const float x = WordFloat(base, entity + 16), y = WordFloat(base, entity + 20);
+    const float len = std::sqrt(x * x + y * y);
+    if (len > 0.5f && len < 2.0f) ax[0] = x / len, ax[1] = y / len;  // a NaN fails here too
+  }
+  const float ay[2] = {-ax[1], ax[0]};
+  // Logged when the axes turn by more than about 6 degrees, at most 12 times per player: a run's log shows whether
+  // they follow the Skylander's facing (code review 2026-12-10; the label would then circle with him).
+  static float told_x[kExtras] = {}, told_y[kExtras] = {};
+  static int told[kExtras] = {};
+  if (told[slot] < 12 && (told[slot] == 0 || ax[0] * told_x[slot] + ax[1] * told_y[slot] < 0.995f)) {
+    ++told[slot];
+    told_x[slot] = ax[0], told_y[slot] = ax[1];
+    REXLOG_INFO("Extra players: player {}'s ring in the scene ({}, material {:08X}, at {:.1f} {:.1f} {:.1f}, first "
+                "axis {:.2f} {:.2f})",
+                kExtraPlayer[slot], quad ? "the game's look" : "band", material, cx, cy, cz, ax[0], ax[1]);
   }
   const uint64_t r1 = ctx.r1.u64;
   const uint32_t frame = uint32_t((r1 - 1024) & ~uint64_t(15));
@@ -1552,7 +1556,7 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   }
   const uint32_t desc = Word(base, mesh + 112);
   // White, as the game's line and rings write it: the texture brings the colour (kit run ssa_ring_white).
-  const auto vertex = [&](float x, float y, float u, float v, float rise = 0.0f) {
+  const auto vertex = [&](float x, float y, float u, float v) {
     const uint32_t slot = Word(base, mesh + 124);
     const uint32_t colour = Word(base, desc + 132) + slot, uv = Word(base, desc + 120) + slot;
     PutFloat(base, colour + 0, 1.0f);
@@ -1563,7 +1567,7 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
     PutFloat(base, uv + 4, v);
     PutFloat(base, pos + 0, x);
     PutFloat(base, pos + 4, y);
-    PutFloat(base, pos + 8, cz + kRingLift + rise);
+    PutFloat(base, pos + 8, cz + kRingLift);
     ctx.r3.u64 = mesh;
     ctx.r4.u64 = pos;
     sub_82147EB0(ctx, base);
@@ -1581,7 +1585,7 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
     // pictures, and reads the right way round from above. With v along +y it was a mirror image: "P3" read backwards
     // (CoL #183 picture, 2026-12-10).
     const auto corner = [&](float a, float b, float u, float v) {
-      vertex(cx + a * ax[0] + b * ay[0], cy + a * ax[1] + b * ay[1], u, v, a * ax[2] + b * ay[2]);
+      vertex(cx + a * ax[0] + b * ay[0], cy + a * ax[1] + b * ay[1], u, v);
     };
     corner(-kRingRadius, -kRingRadius, 0.0f, 1.0f);
     corner(kRingRadius, -kRingRadius, 1.0f, 1.0f);
@@ -1591,12 +1595,15 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
     for (const uint16_t i : {0, 1, 2, 2, 1, 3}) index(i);
   } else {
     // kRingSegments + 1 columns: the last is the first again with u = 1, so the closing segment isn't the whole
-    // texture backwards (code review 2026-12-06).
+    // texture backwards (code review 2026-12-06). Around the same axes as the square, so both looks turn alike (code
+    // review 2026-12-10).
     for (int k = 0; k <= kRingSegments; ++k) {
       const float t = 6.2831853f * float(k) / float(kRingSegments);
+      const float c = std::cos(t), s = std::sin(t);
       for (int edge = 0; edge < 2; ++edge) {
         const float r = edge ? kRingRadius : kRingRadius - kRingBand;
-        vertex(cx + r * std::cos(t), cy + r * std::sin(t), float(k) / float(kRingSegments), float(edge));
+        vertex(cx + r * (c * ax[0] + s * ay[0]), cy + r * (c * ax[1] + s * ay[1]), float(k) / float(kRingSegments),
+               float(edge));
       }
     }
     at = Word(base, mesh + 128);
