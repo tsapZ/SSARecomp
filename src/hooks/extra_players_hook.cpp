@@ -874,25 +874,30 @@ bool GameHudForThird();  // 22.: the game's own HUD shows player 3's panel, the 
 
 uint32_t ExtraRecord(int slot);  // 13.: the toy record given to that extra player, or 0
 
-// 33. The level-exit fade (kit n51 2026-12-10, runs/n51_fade_p3.png): after a level request the game darkens its scene
-// and its own HUD for about a second, but the lib draws player 3's panel and badge over everything, so they stayed
-// bright in a nearly black picture. The game state reads 1 only at a level request (kit logs of that day: 2, then 1
-// for about 0.2 s, 2 again through the fade, 0 at the unload, 2 in the new level), so from a 1 until the next level
-// is in, the extra HUD is cleared (the lib fades it out in 0.3 s, about as the scene goes dark). A 1 with no unload
-// within 5 s (a request the game dropped) lets go again. A word read per frame (the hot-path rule).
+// 33. A level change's fade (kit n51 2026-12-10, runs/n51_fade_p3.png): player 3's "P3" badge was bright in a black
+// picture taken as the next level came in (the game's state 2 at +0 ms; 90-110 ms later the scene was already ~60 %
+// bright in two other runs). The badge kept full strength through the load, as nothing cleared it, while the game's
+// own HUD was still dark. The game state reads 1 only at a level request (kit logs of that day: 2, then 1 for about
+// 0.2 s, 2 again through the exit fade, 0 at the unload, 2 in the new level), so from a 1 (or a 0: a load that came
+// another way) until the new level has run 0.3 s the extra HUD is cleared; the lib then fades it in over 0.2 s,
+// after the scene. A 1 with no unload within 5 s (a request the game dropped) lets go again. A word read per frame,
+// the clock only around a change (the hot-path rule).
 bool LeavingLevel(uint8_t* base) {
-  enum Phase { kPlaying, kRequested, kUnloaded };
+  enum Phase { kPlaying, kRequested, kUnloaded, kFadingIn };
   static Phase phase = kPlaying;
-  static HandClock::time_point requested_at;
+  static HandClock::time_point since;
   const uint32_t state = Word(base, kGameState);
   if (state == 1) {
-    if (phase != kRequested) requested_at = HandClock::now();
+    if (phase != kRequested) since = HandClock::now();
     phase = kRequested;
-  } else if (state == 0 && phase != kPlaying) {
+  } else if (state == 0) {
     phase = kUnloaded;
   } else if (state == 2 && phase == kUnloaded) {
+    phase = kFadingIn;
+    since = HandClock::now();
+  } else if (state == 2 && phase == kFadingIn && HandClock::now() - since > std::chrono::milliseconds(300)) {
     phase = kPlaying;
-  } else if (state == 2 && phase == kRequested && HandClock::now() - requested_at > std::chrono::seconds(5)) {
+  } else if (state == 2 && phase == kRequested && HandClock::now() - since > std::chrono::seconds(5)) {
     phase = kPlaying;
   }
   return phase != kPlaying;
