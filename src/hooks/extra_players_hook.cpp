@@ -275,7 +275,9 @@ struct ExtraPlayer {
   // 8.: set right before his give, cleared when his figure leaves; atomic: the render-state hook (the ring's matrix)
   // reads it on another thread (code review 2026-12-05).
   std::atomic<bool> player{false};
-  bool resting = false;      // 18.: his Skylander is out of health; he is out of the world until it leaves
+  // 18.: his Skylander is out of health; he is out of the world until it leaves. Atomic: the level start's spawn
+  // (31.) reads it and may run off the main thread (code review 2026-12-10).
+  std::atomic<bool> resting{false};
   uint32_t rest_level = 0;   // 18.: the level he rests in (a new level brings him back)
   bool rest_reload = false;  // 18.: a load seen while he rests (the same level reloaded: a chapter restart)
   std::chrono::steady_clock::time_point rest_load_at{};  // 18.: the last frame of that load
@@ -305,8 +307,10 @@ struct ExtraPlayer {
   bool rest_screen_ended = false;  // 18.: the "needs a rest" screen was ended for him once
   std::chrono::steady_clock::time_point apart_since{}, coop_teleport_sent{};  // 20.: the co-op teleport
   std::chrono::steady_clock::time_point cut_apart_since{}, cut_follow_sent{};  // the follow after a cutscene
-  std::atomic<bool> catch_up_pending{false};  // 31.: the level's start spawned him (set there, maybe off the main thread)
-  std::chrono::steady_clock::time_point catch_up_since{};  // 29b.: when the frame hook saw that
+  // 31./29b.: when the level's start spawned him (steady_clock ticks, 0 none; set there, maybe off the main thread),
+  // and since when play has run on after it (no cutscene, player 1 not held).
+  std::atomic<int64_t> start_spawn_ticks{0};
+  std::chrono::steady_clock::time_point start_played_since{};
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
@@ -2078,6 +2082,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
     extra.rest_reload = false;
     extra.fresh_give_at = HandClock::time_point{};
     extra.fresh_retries = 0;
+    extra.start_spawn_ticks.store(0);  // 29b.: no wait from an earlier level start
+    extra.start_played_since = {};
     REXLOG_INFO("Extra players: player {}'s figure left the portal; player {} leaves", number, number);
     // 21.: still joined: his next figure comes in without A, or B leaves.
     if (extra.joined) {
@@ -2396,6 +2402,8 @@ REX_HOOK_RAW(sub_827E0700) {
     extra.fresh_give_at = {};
     extra.fresh_retries = 0;
     extra.joined = false;  // 21.: a new session, a new join (as player 2's)
+    extra.start_spawn_ticks.store(0);  // 29b.
+    extra.start_played_since = {};
   }
   ForgetView();
   g_hold_next = false;
@@ -2619,10 +2627,32 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
 // (2026-12-10, Shattered Island): 1.8 s after the load player 3 stood at 90.0 -43.3 10.6, players 1/2 parked at 9.3
 // 2.6 0.7; part 29 then "followed" him to player 1, where nothing holds him, and he fell to z -147 while the game moved
 // players 1/2 to 87.6 -47.9 beside where he had stood. So after that spawn part 29 waits until player 1, not held,
-// stands near him (the co-op teleport's own distance and height test), at most 90 s (an opening watched to its end);
-// with no opening that is at once. The level start's hook may run on the loading thread, so it only sets
-// catch_up_pending; the frame hook here takes it.
+// stands near him (the co-op teleport's own distance and height test). The wait also ends once play has run on for
+// 5 s (no cutscene, player 1 not held: the opening is over, he may have walked off meanwhile, and a later cutscene
+// gets the follow again; code review 2026-12-10), and 90 s after the spawn at the latest (an opening watched to its
+// end, or a spawn that never brought him in). With no opening it ends at once.
 constexpr auto kWaitForFirst = std::chrono::seconds(90);
+constexpr auto kPlayedOn = std::chrono::seconds(5);
+
+// Whether part 29 still waits for player 1 after the level start's spawn (29b.); ends the wait as said above.
+bool WaitingForFirst(uint8_t* base, ExtraPlayer& extra, uint32_t third, bool cut, HandClock::time_point now) {
+  const int64_t at = extra.start_spawn_ticks.load();
+  if (at == 0) return false;
+  const uint32_t first = PlayerOfUser(base, 0);
+  const bool first_free = HeapPointer(first) && first != third && !HeldBack(base, first);
+  if (!cut && first_free) {
+    if (extra.start_played_since == HandClock::time_point{}) extra.start_played_since = now;
+  } else {
+    extra.start_played_since = {};
+  }
+  const bool done = now.time_since_epoch().count() - at >= HandClock::duration(kWaitForFirst).count() ||
+                    (first_free && HeapPointer(third) && !Apart(base, third, first)) ||
+                    (extra.start_played_since != HandClock::time_point{} && now - extra.start_played_since >= kPlayedOn);
+  if (!done) return true;
+  extra.start_spawn_ticks.store(0);
+  extra.start_played_since = {};
+  return false;
+}
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
@@ -2642,22 +2672,13 @@ REX_HOOK_RAW(sub_827EF120) {
       continue;
     }
     const uint32_t third = PlayerOfUser(base, kExtraUser[slot]);
-    if (extra.catch_up_pending.exchange(false)) extra.catch_up_since = now;  // 29b.
-    bool waiting = extra.catch_up_since != HandClock::time_point{} && now - extra.catch_up_since < kWaitForFirst;
-    if (waiting) {
-      const uint32_t first = PlayerOfUser(base, 0);
-      if (HeapPointer(third) && HeapPointer(first) && first != third && !HeldBack(base, first) &&
-          !Apart(base, third, first)) {
-        extra.catch_up_since = {};  // player 1 has come to him
-        waiting = false;
-      }
-    }
+    const bool waiting = WaitingForFirst(base, extra, third, cut, now);  // 29b.
     if (HeapPointer(third) && cut && !waiting) {
       CutsceneFollow(base, slot, third, now);  // 29.
     } else {
       extra.cut_apart_since = {};
     }
-    if (!HeapPointer(third) || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || InArena(base) ||
+    if (!HeapPointer(third) || cut || base[kHudPlayersHidden] != 0 || InArena(base) ||
         InFrontEnd(base) || HeldBack(base, third)) {
       extra.apart_since = {};
       continue;
@@ -3076,24 +3097,32 @@ void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHu
 // spawn (kit TEMP run summon, 2026-12-10), so the level start's own loops run on for him instead (kit TEMP run
 // levelstart: no summon screen, no after-load give needed). A level whose opening cutscene parks players 1/2 leaves him
 // elsewhere and moves them to him at its end; 29b keeps part 29 from taking him to their parked spot meanwhile.
-// Runs before each loop's cmpwi cr6,r31,2 (0x8281F128 at one place, the usual one; 0x8281F0E8 at spread places; after
-// the loop's addi, neither a branch target): with r31 at 2 or more (players 1 and 2 done; 2 is the companion's number,
-// not a player's), r31 becomes the next extra player's number (3, then 4) that has a figure and isn't resting, and the
-// loop runs once more from its top; past the last one the game's own compare ends it. Players 1 and 2 alone: nothing
-// changes. Only r31 changes; the spawn call is the game's own.
-bool LevelStartSpawn(PPCRegister& r31) {
+// Runs before the one-place loop's cmpwi cr6,r31,2 (0x8281F128, after the loop's addi, not a branch target): with r31
+// at 2 or more (players 1 and 2 done; 2 is the companion's number, not a player's), r31 becomes the next extra player's
+// number (3, then 4) that has a figure, isn't resting and isn't in the world yet, and the loop runs once more from its
+// top; past the last one the game's own compare ends it. Players 1 and 2 alone: nothing changes. Only r31 changes; the
+// spawn call is the game's own. Not in the main menu or an arena (no player 3 there, see InFrontEnd: SSA #60's crash
+// was a player 3 spawn in the main menu); the loop's own front-end test (sub_828084C0) reads the same level hash at
+// this point (the level manager 0x82CA3700 from sub_82808C60, +12). The spread loop (0x8281F030, taken when
+// sub_828084C0 is true: the main menu, or the manager's +20 at BD608A50, no level folder's name) is left alone (code
+// review 2026-12-10): its body turns r31 into a sideways offset (float(r31) * f31 - f30), so numbers 3 and 4 would
+// stand well past player 2; there player 3 still comes through the after-load give. The hook can run off the main
+// thread, so it reads only atomics and the guest's memory and leaves the frame hook a time (start_spawn_ticks).
+bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
   if (r31.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
+  uint8_t* const base = Base();
+  if (InFrontEnd(base) || InArena(base)) return false;
   uint32_t next = 0;
   int next_slot = -1;
   for (int slot = 0; slot < kExtras; ++slot) {
     const uint32_t number = kExtraPlayer[slot];
     if (!g_extras[slot].player || g_extras[slot].resting || number < r31.u32) continue;
+    if (PlayerOfUser(base, kExtraUser[slot]) != 0) continue;  // already in the world (a restart without a load?)
     if (next == 0 || number < next) next = number, next_slot = slot;
   }
   if (next == 0) return false;
-  g_extras[next_slot].catch_up_pending.store(true);  // 29b.: part 29 waits until player 1 is by him
+  g_extras[next_slot].start_spawn_ticks.store(HandClock::now().time_since_epoch().count());  // 29b.
+  REXLOG_INFO("Extra players: player {} comes with the level's start (its own spawn, no summon)", next);
   r31.u64 = next;
   return true;
 }
-bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) { return LevelStartSpawn(r31); }
-bool ExtraPlayersLevelStartSpread(PPCRegister& r31) { return LevelStartSpawn(r31); }
