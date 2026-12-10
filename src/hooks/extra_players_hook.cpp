@@ -2612,11 +2612,24 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
   REXLOG_INFO("Extra players: a cutscene left player {} behind; asking to move him to player 1", kExtraPlayer[slot]);
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
+// 29b. And for a few seconds after a cutscene ends (31.): spawned with the level, player 3 starts where the game parks
+// players 1/2 for a level's opening cutscene, but isn't held there as they are, so he falls; the game then moves them
+// to the level's start as the cutscene ends (or is skipped) and him not. Kit run ls2 (2026-12-10, Level_027, the opening
+// skipped with B): players 1/2 moved to 87.7 -48.0, player 3 stayed and fell to z -81; part 29 had moved him once, at
+// 1.5 s, before player 1 was held. In the window the same follow runs (apart from both for 0.5 s, player 1 not held
+// back), so he comes to player 1 at the start. Six seconds: player 1 may still be held a moment after the end.
+constexpr auto kAfterCutscene = std::chrono::seconds(6);
+bool g_cut_on = false;               // kInCinematic in the last frame
+HandClock::time_point g_cut_end_at{};  // when it last went off
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
   const auto now = HandClock::now();
+  const bool cut = base[kInCinematic] != 0;
+  if (g_cut_on && !cut) g_cut_end_at = now;
+  g_cut_on = cut;
+  const bool after_cut = !cut && g_cut_end_at != HandClock::time_point{} && now - g_cut_end_at < kAfterCutscene;
   for (int slot = 0; slot < kExtras; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
     const uint32_t number = kExtraPlayer[slot];
@@ -2630,8 +2643,8 @@ REX_HOOK_RAW(sub_827EF120) {
       continue;
     }
     const uint32_t third = PlayerOfUser(base, kExtraUser[slot]);
-    if (HeapPointer(third) && base[kInCinematic] != 0) {
-      CutsceneFollow(base, slot, third, now);  // 29.
+    if (HeapPointer(third) && (cut || after_cut)) {
+      CutsceneFollow(base, slot, third, now);  // 29., 29b.
     } else {
       extra.cut_apart_since = {};
     }
@@ -3052,7 +3065,8 @@ void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHu
 // the after-load give ("again after a level load"), whose spawn is queued with (0, 0) as a figure put on mid-level is
 // (sub_827F38F8), and that shows the summon. A (1, 1) from the give itself ran out of that thread's stack in the
 // spawn (kit TEMP run summon, 2026-12-10), so the level start's own loops run on for him instead (kit TEMP run
-// levelstart: no summon screen, no after-load give needed).
+// levelstart: no summon screen, no after-load give needed). A level whose opening cutscene parks players 1/2 leaves him
+// at that spot when it moves them on; 29b brings him after.
 // Runs before each loop's cmpwi cr6,r31,2 (0x8281F128 at one place, the usual one; 0x8281F0E8 at spread places; after
 // the loop's addi, neither a branch target): with r31 at 2 or more (players 1 and 2 done; 2 is the companion's number,
 // not a player's), r31 becomes the next extra player's number (3, then 4) that has a figure and isn't resting, and the
