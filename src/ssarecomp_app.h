@@ -155,6 +155,12 @@ class SsarecompApp : public rex::ReXApp {
     // The Guide button opens the portal menu (the menu hides it from the game). SDL drops Guide
     // presses unless this is on.
     SetDefault("guide_button", "true");
+    // Texture fetch constants the GPU emulation calls "invalid" are used anyway (the SDK's default
+    // is off). Until 2026-12-11 only the installer's settings file switched it on, so a settings
+    // file without the line (the Linux download, one the game wrote itself) logged tens of thousands
+    // of warnings in play (Giants' hub: 43000 in 2.5 min) and may have left those textures out. A
+    // value in the settings file still wins.
+    SetDefault("gpu_allow_invalid_fetch_constants", "true");
     // 60 FPS unless the settings file says otherwise (the owner's wish, 2026-10-21): the game's rate
     // follows frame_rate_limit, and it keeps its speed at more frames (measured, docs/STATUS.md).
     // "30 as on the console" in the menu is the limit 30, so it stays when chosen.
