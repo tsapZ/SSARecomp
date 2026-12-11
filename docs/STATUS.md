@@ -946,3 +946,7 @@ above and docs/roadmap.md.
 ## 2026-12-10: shared libraries
 
 - Minis as sidekicks, real chase copies, the game icon, player 3 ring fix, player 3 comes with the level, Gotta buy them all
+
+## 2026-12-11: shared libraries
+
+- Ended threads released (long sessions keep less), failed allocations logged
