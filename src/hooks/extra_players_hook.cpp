@@ -880,27 +880,51 @@ uint32_t ExtraRecord(int slot);  // 13.: the toy record given to that extra play
 // own HUD was still dark. The game state reads 1 only at a level request (kit logs of that day: 2, then 1 for about
 // 0.2 s, 2 again through the exit fade, 0 at the unload, 2 in the new level), so from a 1 (or a 0: a load that came
 // another way) until the new level has run 0.3 s the extra HUD is cleared; the lib then fades it in over 0.2 s,
-// after the scene. A 1 with no unload within 5 s (a request the game dropped) lets go again. A word read per frame,
-// the clock only around a change (the hot-path rule).
-bool LeavingLevel(uint8_t* base) {
+// after the scene.
+// Advanced once a frame by the portal manager's update (sub_8264A2D0) before its loop over the extra players, so both
+// panels see one phase (code review 2026-12-11: it ran inside UpdateExtraHud, once per extra player). The unload is a
+// 0 seen by this update (kit fade7b/fade8: every load). Two other signs were tried and dropped: another level hash
+// (fade8: it changed 0.3 s before the 0 in a level change and 8 s before it on the way into an arena, where the panel
+// would have come back) and a gap between two updates (never fired; one slow frame in an exit fade would count).
+// A 1 is a request only while playing: an arena sets one 0.02 s after it has loaded with no load after it (still in
+// the 0.3 s fade-in, which ends only on a 2), and the title sets one 15 ms after its 0 (during a load; its own 0 comes
+// later). debug/kit/state1_to_unload.py over 963 SSA kit runs: those are the only 1s with no 0 after them or inside a
+// load, and a real request came 1.08 s after an arrival at the earliest. A request with no 0 within 20 s lets go
+// again: those runs gave 1.4 s from the request to the 0 in the median and 8.5 s at most (the way into an arena stays
+// in state 2 for 8.3 s, where the first fix's 5 s gave the panel back; no request was dropped in them). The clock is
+// the hook's own per-frame one, so this adds a word read a frame.
+std::atomic<bool> g_leaving_level{false};
+
+void AdvanceLevelChange(uint8_t* base, HandClock::time_point now) {
   enum Phase { kPlaying, kRequested, kUnloaded, kFadingIn };
   static Phase phase = kPlaying;
   static HandClock::time_point since;
+  static int told = 0;
   const uint32_t state = Word(base, kGameState);
+  const char* how = nullptr;
   if (state == 1) {
-    if (phase != kRequested) since = HandClock::now();
-    phase = kRequested;
+    if (phase == kPlaying) {
+      since = now;
+      phase = kRequested;
+    }
   } else if (state == 0) {
+    if (phase == kRequested) how = "state 0";
     phase = kUnloaded;
-  } else if (state == 2 && phase == kUnloaded) {
-    phase = kFadingIn;
-    since = HandClock::now();
-  } else if (state == 2 && phase == kFadingIn && HandClock::now() - since > std::chrono::milliseconds(300)) {
+  } else if (state == 2 && phase == kRequested && now - since > std::chrono::seconds(20)) {
     phase = kPlaying;
-  } else if (state == 2 && phase == kRequested && HandClock::now() - since > std::chrono::seconds(5)) {
+    REXLOG_INFO("Extra players: a level request with no load for 20 s; the extra HUD shows again");
+  }
+  if (state == 2 && phase == kUnloaded) {
+    phase = kFadingIn;
+    since = now;
+  } else if (state == 2 && phase == kFadingIn && now - since > std::chrono::milliseconds(300)) {
     phase = kPlaying;
   }
-  return phase != kPlaying;
+  if (how && told < 5) {  // how the unload was seen, for the first level changes of a run
+    ++told;
+    REXLOG_INFO("Extra players: level change, the unload seen by {}", how);
+  }
+  g_leaving_level.store(phase != kPlaying, std::memory_order_relaxed);
 }
 
 // An extra player's panel (slot 0 player 3, 1 player 4); `third` is his object, 0 while he isn't in the world.
@@ -914,9 +938,8 @@ void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
   bool& shown = shown_by_slot[slot];
   skylanders::ExtraPlayerHud& last = last_by_slot[slot];
   const bool resting = !third && extra.resting;
-  const bool leaving = LeavingLevel(base);  // 33., first: it has to see every state change
   if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
-      ssarecomp::PortalPromptActive() || leaving) {
+      ssarecomp::PortalPromptActive() || g_leaving_level.load(std::memory_order_relaxed)) {  // 33.
     if (shown) skylanders::ClearExtraPlayerHud(number);
     shown = false;
     return;
@@ -1533,7 +1556,9 @@ uint32_t ExtraRingMaterial(PPCContext& __restrict ctx, uint8_t* base, int slot) 
 void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t third) {
   ExtraPlayer& extra = g_extras[slot];
   // Hidden whenever player 3's panel is (UpdateExtraHud): the HUD off, a cutscene, the players' panels hidden, the
-  // portal prompt (code review 2026-12-06).
+  // portal prompt (code review 2026-12-06). Not in a level change's fade (33.): this ring is part of the scene, so the
+  // game's fade darkens it as it does players 1 and 2's rings (kit fade5/fade6 2026-12-11: no sample at 120 or more in
+  // the dark frames with it drawn); hiding it would take only player 3's ring away there.
   if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
       ssarecomp::PortalPromptActive()) {
     return;
@@ -2073,6 +2098,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const uint64_t saved_r3 = ctx.r3.u64;
   const HandClock::time_point now = HandClock::now();
   const int playable = PlayableExtras();
+  AdvanceLevelChange(base, now);  // 33.: once a frame, before the panels
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepExtraPorts(base);  // 30.: before the extra players' presses are taken
   for (int slot = 0; slot < playable; ++slot) {
