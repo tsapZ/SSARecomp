@@ -18,10 +18,11 @@
 // guest memory near 0 or jump through garbage. A skipped node also leaves r23 alone, as one out of view does. With a
 // live owner and object they return false and change nothing.
 //
-// The pointers are read only where guest memory can be read: the virtual heap and the image directly (the game's own
-// heap keeps freed blocks committed, so a stale pointer there reads stale words, never an unmapped page), any other
-// address only after the heap's commit check (rare: the check takes the heap's lock, so it stays off the common path).
-// A code review on 2026-12-12 asked for both: the second loop, and no read through an unmapped page.
+// The guard reads only the two words the game reads next ([owner + 8], then [object]) and only where the game's own
+// load goes to the same host address, base + address: the virtual heap below 0x7F000000 and the image. A pointer
+// anywhere else (a physical view, where 0xE0000000 sits a page off; the GPU's view at 0x7F000000) isn't read or judged:
+// the game goes on as without the guard. So the guard can't fault where the game wouldn't, nor skip a live node it
+// can't read. (Code reviews 2026-12-12: the second loop; no reads through other views.)
 //
 // Not reproduced in six kit runs of the report's case (route ssa_p3_leash_crash: player 3 swaps Trigger Happy for Sonic
 // Boom, then walks to the leash in every direction); with the first hook in three of them it never fired, and the hub
@@ -36,35 +37,29 @@
 #include <rex/memory/utils.h>
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
 
 namespace {
 constexpr uint32_t kImageStart = 0x82000000;
 constexpr uint32_t kImageEnd = 0x83000000;
 
-// The 4 bytes at `address`, or 0 when they can't be read.
-uint32_t GuestWord(rex::memory::Memory* memory, uint8_t* base, uint32_t address) {
-  if ((address & 3) != 0 || address < 0x10000) return 0;
-  const bool heap = address >= 0x40000000u && address < 0x80000000u;
-  const bool image = address >= kImageStart && address < kImageEnd;
-  if (!heap && !image) {
-    rex::memory::BaseHeap* region = memory->LookupHeap(address);
-    rex::memory::HeapAllocationInfo info{};
-    if (!region || !region->QueryRegionInfo(address, &info) || !(info.state & rex::memory::kMemoryAllocationCommit) ||
-        !(info.protect & rex::memory::kMemoryProtectRead)) {
-      return 0;
-    }
-  }
-  return rex::memory::load_and_swap<uint32_t>(base + address);
+// Whether the game's own 4-byte load at `address` reads base + address (see above).
+bool Direct(uint32_t address) {
+  return (address >= 0x40000000u && address <= 0x7F000000u - 4) || (address >= kImageStart && address <= kImageEnd - 4);
 }
 
 // True (skip the node) when its owner, the owner's object or the object's vtable is missing.
 bool SkipNode(uint32_t node, uint32_t owner, const char* loop, uint32_t cursor, uint32_t left, uint32_t scene) {
-  rex::memory::Memory* memory = rex::system::kernel_state()->memory();
-  uint8_t* base = memory->virtual_membase();
-  const uint32_t object = owner ? GuestWord(memory, base, owner + 8) : 0;
-  const uint32_t vtable = object ? GuestWord(memory, base, object) : 0;
-  if (vtable >= kImageStart && vtable < kImageEnd) return false;
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  uint32_t object = 0, vtable = 0;
+  if (owner >= 0x10000) {
+    if (!Direct(owner + 8)) return false;
+    object = rex::memory::load_and_swap<uint32_t>(base + owner + 8);
+    if (object >= 0x10000) {
+      if (!Direct(object)) return false;
+      vtable = rex::memory::load_and_swap<uint32_t>(base + object);
+      if (vtable >= kImageStart && vtable < kImageEnd) return false;
+    }
+  }
   static std::atomic<int> logged{0};
   if (logged.fetch_add(1) < 3) {
     REXLOG_WARN("Scene: a node in view without its owner skipped ({} loop; node {:08X}, owner {:08X}, object {:08X}, "
