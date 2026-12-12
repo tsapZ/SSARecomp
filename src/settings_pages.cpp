@@ -320,13 +320,19 @@ SettingsPage FrameRatePage() {
       {"gpu_backend", "Graphics interface", "Grafikschnittstelle",
        "How the game talks to the graphics card.\n"
        "D3D12: the tested one, and the only one with the render path above.\n"
-       "Vulkan: just as fast, to try if D3D12 causes trouble (crashes, graphics errors).",
+       "Vulkan: just as fast, to try if D3D12 causes trouble (crashes, graphics errors).\n"
+       "Native Vulkan (experimental): a different renderer, faster on weak graphics cards and "
+       "handhelds. Not every effect may be right yet, and it has no PlayStation button pictures.",
        "Wie das Spiel mit der Grafikkarte spricht.\n"
        "D3D12: getestet, und nur damit gibt es den Renderpfad von oben.\n"
        "Vulkan: genauso schnell, zum Ausprobieren, falls D3D12 Probleme macht (Abst\xC3\xBCrze, "
-       "Grafikfehler).",
+       "Grafikfehler).\n"
+       "Natives Vulkan (experimentell): ein anderer Renderer, schneller auf schwachen Grafikkarten "
+       "und Handhelds. Vielleicht stimmt noch nicht jeder Effekt, und PlayStation-Tastenbilder "
+       "gibt es damit nicht.",
        {{"any", "Automatic (D3D12)", "Automatisch (D3D12)"}, {"d3d12", "D3D12", "D3D12"},
-        {"vulkan", "Vulkan", "Vulkan"}}});
+        {"vulkan", "Vulkan", "Vulkan"},
+        {"native", "Native Vulkan (experimental)", "Natives Vulkan (experimentell)"}}});
   return page;
 }
 
