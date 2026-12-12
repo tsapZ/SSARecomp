@@ -172,7 +172,7 @@ new PC.
 | Disc | Languages | |
 |---|---|---|
 | Skylanders - Spyro's Adventure (USA, Europe) (En,Fr,De,Es,It,Nl,Sv,No,Da,Fi) | ten, text and voices | the disc this port is made for |
-| Skylanders - Spyro's Adventure (Russia) | Russian | another build (version 0.0.0.4): it doesn't run by itself, but its Russian can be added to an install from the disc above ([docs/game/russian-language-import.md](docs/game/russian-language-import.md)) |
+| Skylanders - Spyro's Adventure (Russia), also listed as (Europe) (Pl,Ru) | Russian | another build (version 0.0.0.4): it doesn't run by itself, but its Russian can be added to an install from the disc above ([docs/game/russian-language-import.md](docs/game/russian-language-import.md)) |
 
 The disc above has a region-free `default.xex` (title `415608AB`). Its SHA-256 is in [docs/game/default.xex.sha256](docs/game/default.xex.sha256); the setup, the game and the launcher check it. Another pressing with the same code (another language set, for example) works as well: they also compare the code part of the file ([docs/game/default.xex.code](docs/game/default.xex.code)).
 
