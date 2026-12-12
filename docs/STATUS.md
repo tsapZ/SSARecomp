@@ -958,3 +958,7 @@ above and docs/roadmap.md.
 ## 2026-12-12: shared libraries
 
 - per-thread wait counters in the log (Steam Deck report)
+
+## 2026-12-12: shared libraries
+
+- Native Vulkan (experimental) under Graphics interface
