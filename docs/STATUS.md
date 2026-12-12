@@ -954,3 +954,7 @@ above and docs/roadmap.md.
 ## 2026-12-11: shared libraries
 
 - Linux builds start again (an ended thread joined once)
+
+## 2026-12-12: shared libraries
+
+- per-thread wait counters in the log (Steam Deck report)
