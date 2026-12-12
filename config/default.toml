@@ -200,6 +200,17 @@ name = "DanglingMemberHook"
 registers = ["r3"]
 return_on_true = true
 
+# 0x8292CC8C lwz r3,8(r6) in sub_8292C6A0, the scene's cull pass: for a node in view it calls the fourth virtual function
+# of [[node + 48] + 8]. Core of Light #183 (a player's report, 2026-12-11): r6 = [node + 48] was 0 and the load read
+# guest 0x8 (host offset 0x201A, named by compiling the generated file with line tables; the report's r6 = 0 and
+# r5 = r25 = the node agree). CullNodeGuard skips such a node to 0x8292CCA8, the loop's next one, as one out of view;
+# with a live owner and object it does nothing (no FPS cost measured). src/hooks/cull_guard_hook.cpp.
+[[midasm_hook]]
+address = 0x8292CC8C
+name = "CullNodeGuard"
+registers = ["r6", "r22", "r24", "r25", "r28"]
+jump_address_on_true = 0x8292CCA8
+
 # 0x829B6D28, 0x829B6DA0, 0x829B6E70 and 0x829B6F40: four more handlers of the same family, not in the event table but
 # the third virtual function (slot +8) of classes the object tree's update loops run (sub_82631098 loc_82631294 to
 # loc_826314B0: bctrl, then bl 0x82289530, no result read; vtables 820BB254 -> sub_829B6D28 and 820BB218 ->
