@@ -388,31 +388,6 @@ SettingsPage GamePage() {
                            "den Leveln, auch die, die das Spiel sonst nicht \xC3\xBC" "berspringen "
                            "l\xC3\xA4" "sst. Ab dem n\xC3\xA4" "chsten Level."});
   page.settings.push_back(skylanders::MovieSkipSetting());
-  // hooks/extra_players_hook.cpp (Core of Light #183): a third figure plays as player 3.
-  {  // read once at the start (extra_players_hook.cpp On()): a restart applies it
-    auto third = decltype(page.settings)::value_type{"extra_players", "Third player (experimental)", "Dritter Spieler (experimentell)",
-                           "A third Skylander on the portal plays as player 3, with the fourth controller. "
-                           "Experimental: the parts made for two players (cannons, minigames) aren't all checked "
-                           "yet.\nOff: a third figure is 'too many', as in the original.",
-                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem vierten Controller. "
-                           "Experimentell: Die Stellen f\xC3\xBC" "r zwei Spieler (Kanonen, Minispiele) sind noch "
-                           "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
-    third.restart = true;
-    page.settings.push_back(std::move(third));
-    // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
-    auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
-                           "Vierter Spieler (experimentell)",
-                           "A fourth Skylander on the portal plays as player 4, with the third controller. Only "
-                           "with Third player on; experimental like it. With four players the game has no room left "
-                           "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
-                           "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem dritten Controller. "
-                           "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
-                           "Platz mehr f\xC3\xBCr einen magischen Gegenstand oder ein Abenteuer-Pack.\nAus: Eine "
-                           "vierte Figur ist 'zu viele'."};
-    fourth.restart = true;
-    fourth.shown_by = "extra_players";
-    page.settings.push_back(std::move(fourth));
-  }
   page.settings.push_back(skylanders::AchievementsSetting());
   page.settings.push_back(skylanders::DiscordPresenceSetting());
   // Spiel beenden / neu starten: a controller alone can't press Alt+F4.
@@ -640,6 +615,32 @@ SettingsPage CameraPage() {
 // Cheats (hooks/extras.cpp): while one is on, achievements don't unlock (CheatSetting).
 SettingsPage ExtrasPage() {
   SettingsPage page{"Extras", "Extras", {}};
+  // hooks/extra_players_hook.cpp (Core of Light #183): a third figure plays as player 3. At the top of
+  // Extras, not in Game (the owner, 2026-12-13): experimental, like the extras below.
+  {  // read once at the start (extra_players_hook.cpp On()): a restart applies it
+    auto third = decltype(page.settings)::value_type{"extra_players", "Third player (experimental)", "Dritter Spieler (experimentell)",
+                           "A third Skylander on the portal plays as player 3, with the fourth controller. "
+                           "Experimental: the parts made for two players (cannons, minigames) aren't all checked "
+                           "yet.\nOff: a third figure is 'too many', as in the original.",
+                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem vierten Controller. "
+                           "Experimentell: Die Stellen f\xC3\xBC" "r zwei Spieler (Kanonen, Minispiele) sind noch "
+                           "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
+    third.restart = true;
+    page.settings.push_back(std::move(third));
+    // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
+    auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
+                           "Vierter Spieler (experimentell)",
+                           "A fourth Skylander on the portal plays as player 4, with the third controller. Only "
+                           "with Third player on; experimental like it. With four players the game has no room left "
+                           "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
+                           "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem dritten Controller. "
+                           "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
+                           "Platz mehr f\xC3\xBCr einen magischen Gegenstand oder ein Abenteuer-Pack.\nAus: Eine "
+                           "vierte Figur ist 'zu viele'."};
+    fourth.restart = true;
+    fourth.shown_by = "extra_players";
+    page.settings.push_back(std::move(fourth));
+  }
   // The owner's wish (2026-11-03): every cheat below can be hidden (and is switched off then).
   page.settings.push_back(skylanders::ShowCheatsSetting());
   // Off: achievements unlock with cheats on too (on by default; Core of Light Discussion #79).
