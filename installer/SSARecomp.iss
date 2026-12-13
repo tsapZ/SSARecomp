@@ -62,6 +62,10 @@ var
   SettingsPage: TWizardPage;
   LanguageLabel, PortalModeLabel, ResolutionLabel, ResolutionScaleLabel, ControllerLabel: TNewStaticText;
   LanguageCombo: TNewComboBox;
+  // /LANGUAGE=auto (Core of Light's setup runs, its #239): the settings file gets "auto", unless the page's
+  // language was changed from the entry it showed then (LanguageAutoIndex).
+  LanguageAuto: Boolean;
+  LanguageAutoIndex: Integer;
   PortalModeCombo: TNewComboBox;
   ResolutionCombo: TNewComboBox;
   ResolutionScaleEdit: TNewEdit;
@@ -320,7 +324,10 @@ begin
   if ScaleValue > 8 then ScaleValue := 8;
   ResolutionScale := IntToStr(ScaleValue);
 
-  Contents := ReplaceAll(Contents, '__LANGUAGE__', LanguageTomlValue);
+  if LanguageAuto and (LanguageCombo.ItemIndex = LanguageAutoIndex) then
+    Contents := ReplaceAll(Contents, '__LANGUAGE__', 'auto')
+  else
+    Contents := ReplaceAll(Contents, '__LANGUAGE__', LanguageTomlValue);
   Contents := ReplaceAll(Contents, '__PORTAL_MODE__', PortalModeTomlValue);
   Contents := ReplaceAll(Contents, '__RESOLUTION__', ResolutionCombo.Items[ResolutionCombo.ItemIndex]);
   Contents := ReplaceAll(Contents, '__RESOLUTION_SCALE__', ResolutionScale);
@@ -370,7 +377,7 @@ end;
 
 // Values from the command line for the two pages, so an install can run unattended
 // (/VERYSILENT /SUPPRESSMSGBOXES, e.g. from the launcher or a test) or start with them filled in:
-// /ROM=<the .iso or the extracted disc folder>, /LANGUAGE=english|german|... (as the settings
+// /ROM=<the .iso or the extracted disc folder>, /LANGUAGE=auto|english|german|... (auto: "auto" in the file; the others as the settings
 // file names them), /PORTAL=hybrid|software|usb|none, /RESOLUTION=<width>x<height>, /SCALE=1-8. A value
 // that isn't given, or that the page doesn't offer, leaves the page's default.
 procedure ApplyCommandLine;
@@ -385,7 +392,10 @@ begin
     RomIsIsoRadio.Checked := not DirExists(Value);
   end;
   Value := Lowercase(ExpandConstant('{param:LANGUAGE|}'));
-  if Value <> '' then begin
+  if Value = 'auto' then begin
+    LanguageAuto := True;
+    LanguageAutoIndex := LanguageCombo.ItemIndex;
+  end else if Value <> '' then begin
     Previous := LanguageCombo.ItemIndex;
     for I := LanguageCombo.Items.Count - 1 downto 0 do begin
       LanguageCombo.ItemIndex := I;
