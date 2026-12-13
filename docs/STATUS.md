@@ -966,3 +966,7 @@ above and docs/roadmap.md.
 ## 2026-12-13: shared libraries
 
 - Native Vulkan faster readbacks; setups take /LANGUAGE=auto
+
+## 2026-12-13: shared libraries
+
+- Automatic render path (older Intel graphics draw right)
