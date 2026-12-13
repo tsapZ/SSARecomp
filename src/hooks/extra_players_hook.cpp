@@ -2091,6 +2091,75 @@ void KeepExtraPorts(uint8_t* base) {
   }
 }
 
+// ---- 34. The join screen watch -------------------------------------------------------------------------------------
+// Core of Light #238 (2026-12-12, SSA 0.10.0-beta.5): player 4 joined in Shattered Island and the game stayed on his
+// summon screen for good, though his figure was loaded and he was in the world; 27 kit runs with the report's steps,
+// characters, prompts, timing and presses never hung, so where it stops is unknown. The session's join state machine
+// (sub_827E9780 on +52, sub_827E3168 on +60, +56 a step of its own; the event it works on at +28, the screen's player
+// at +72; research ssa-4-players.md) goes through in about a second and rests with +52, +56 and +60 all 0 (kit dumps
+// 2026-12-13). This says once when those words have stood still for 10 s with one of them not 0, with what a report
+// needs to find the stuck step, and again when they move on. Not an error by itself: the needs-rest screen (+52 4)
+// and a player's "place a Skylander" wait stand still as long as nobody acts (+56 2 while player 2 is asked for one:
+// kit run ssa_watch_1, one line after 10 s, "went on" when his figure came). Read only, once a frame.
+namespace {
+struct JoinWatch {
+  uint32_t words[4] = {};  // +52, +56, +60, +72 as they last changed
+  HandClock::time_point since{};
+  bool told = false;
+};
+JoinWatch g_join_watch;
+
+// The nodes of a list as the session's event list and the spawn queue keep them (head, node +4 next, +8 player), as
+// "player:player:...", at most eight.
+std::string ListPlayers(uint8_t* base, uint32_t head) {
+  std::string out;
+  uint32_t node = Word(base, head + 4);
+  for (int i = 0; i < 8 && HeapPointer(node) && node != head; ++i, node = Word(base, node + 4)) {
+    out += (out.empty() ? "" : ":") + std::to_string(int32_t(Word(base, node + 8)));
+  }
+  return out.empty() ? std::string("none") : out;
+}
+}  // namespace
+
+void WatchJoinScreen(uint8_t* base, int playable, HandClock::time_point now) {
+  JoinWatch& w = g_join_watch;
+  const uint32_t words[4] = {Word(base, kSession + 52), Word(base, kSession + 56), Word(base, kSession + 60),
+                             Word(base, kSession + 72)};
+  if (std::memcmp(words, w.words, sizeof(words)) != 0) {
+    if (w.told) {
+      REXLOG_INFO("Extra players: the join screen went on after {} s (+52 {}, +56 {}, +60 {})",
+                  std::chrono::duration_cast<std::chrono::seconds>(now - w.since).count(), words[0], words[1],
+                  words[2]);
+    }
+    std::memcpy(w.words, words, sizeof(words));
+    w.since = now;
+    w.told = false;
+    return;
+  }
+  if (w.told || (words[0] == 0 && words[1] == 0 && words[2] == 0) || now - w.since < std::chrono::seconds(10)) return;
+  w.told = true;
+  // The event it works on: its player and character. +28 points at a node's record, not the node (node + 8: kit dump
+  // 468D8270 for the node 468D8268, ssa_p4lr_1), which sub_827E2768 (the give) fills as +0 player (its r4),
+  // +4 character (r5), +8 a word of the player's object, +12 0; sub_827E3168 reads the player at +0 (cmpwi 2).
+  const uint32_t event = Word(base, kSession + 28);
+  std::string current = "none";
+  if (HeapPointer(event)) {
+    current = fmt::format("player {} character {:08X}", int32_t(Word(base, event)), Word(base, event + 4));
+  }
+  std::string extras;
+  for (int slot = 0; slot < playable; ++slot) {
+    const ExtraPlayer& extra = g_extras[slot];
+    extras += fmt::format("; player {}: {}{}{}{}, give retries {}", kExtraPlayer[slot],
+                          extra.player ? "given" : "not given",
+                          ExtraObject(base, slot) ? ", in the world" : ", not in the world",
+                          extra.joined ? ", joined" : "", extra.resting ? ", resting" : "", extra.fresh_retries);
+  }
+  REXLOG_INFO("Extra players: the join screen has stood still for 10 s: +52 {}, +56 {}, +60 {}, +72 {}, its event "
+              "{}, events waiting {}, spawns queued {}, portal prompt {}{}",
+              words[0], words[1], words[2], int32_t(words[3]), current, ListPlayers(base, kSession),
+              ListPlayers(base, kSpawnMgr + 124), ssarecomp::PortalPromptActive() ? "up" : "none", extras);
+}
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   __imp__sub_8264A2D0(ctx, base);
@@ -2099,6 +2168,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
   const HandClock::time_point now = HandClock::now();
   const int playable = PlayableExtras();
   AdvanceLevelChange(base, now);  // 33.: once a frame, before the panels
+  WatchJoinScreen(base, playable, now);  // 34.: a log line when the join screen stands still
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepExtraPorts(base);  // 30.: before the extra players' presses are taken
   for (int slot = 0; slot < playable; ++slot) {
