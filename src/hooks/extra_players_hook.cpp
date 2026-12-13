@@ -2138,7 +2138,9 @@ void WatchJoinScreen(uint8_t* base, int playable, HandClock::time_point now) {
   }
   if (w.told || (words[0] == 0 && words[1] == 0 && words[2] == 0) || now - w.since < std::chrono::seconds(10)) return;
   w.told = true;
-  // The event it works on: its player and character.
+  // The event it works on: its player and character. +28 points at a node's record, not the node (node + 8: kit dump
+  // 468D8270 for the node 468D8268, ssa_p4lr_1), which sub_827E2768 (the give) fills as +0 player (its r4),
+  // +4 character (r5), +8 a word of the player's object, +12 0; sub_827E3168 reads the player at +0 (cmpwi 2).
   const uint32_t event = Word(base, kSession + 28);
   std::string current = "none";
   if (HeapPointer(event)) {
