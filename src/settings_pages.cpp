@@ -303,14 +303,20 @@ SettingsPage FrameRatePage() {
   page.settings.push_back(
       {"render_target_path_d3d12", "Render path", "Renderpfad",
        "How the Xbox 360's graphics memory is emulated.\n"
-       "Fast (RTV): the one to use.\n"
-       "Exact (ROV): bit for bit, about a third fewer frames. Only for comparing graphics "
-       "errors.",
+       "Automatic: Fast, but Exact on Intel graphics older than Arc (UHD, Iris), where Fast "
+       "draws wrong textures.\n"
+       "Fast (RTV): the most frames.\n"
+       "Exact (ROV): bit for bit, about a third fewer frames.",
        "Wie der Grafikspeicher der Xbox 360 nachgebildet wird.\n"
-       "Schnell (RTV): die richtige Wahl.\n"
-       "Genau (ROV): Bit f\xC3\xBCr Bit, rund ein Drittel weniger Bilder. Nur zum Vergleichen bei "
-       "Grafikfehlern.",
-       {{"rtv", "Fast (RTV)", "Schnell (RTV)"}, {"rov", "Exact (ROV)", "Genau (ROV)"}}});
+       "Automatisch: Schnell, aber Genau auf Intel-Grafik vor Arc (UHD, Iris), wo Schnell "
+       "falsche Texturen zeichnet.\n"
+       "Schnell (RTV): die meisten Bilder.\n"
+       "Genau (ROV): Bit f\xC3\xBCr Bit, rund ein Drittel weniger Bilder.",
+       // "auto" (or nothing set): the SDK picks (render_target_cache.cpp); older settings files said "rtv"
+       // and get "auto" once (skylanders-portal settings_schema.h: UpdateOldSettings, Core of Light #240).
+       {{"auto", "Automatic", "Automatisch"},
+        {"rtv", "Fast (RTV)", "Schnell (RTV)"},
+        {"rov", "Exact (ROV)", "Genau (ROV)"}}});
   page.settings.push_back(
       {"d3d12_adapter", "Graphics card", "Grafikkarte",
        "Which graphics card draws the game, for PCs with more than one.",

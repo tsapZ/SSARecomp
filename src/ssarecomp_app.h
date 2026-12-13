@@ -144,6 +144,9 @@ class SsarecompApp : public rex::ReXApp {
     // Before that SetFlagByName fails ("Could not set ..." in the log, 2026-11-11); the settings file
     // and the command line are applied when a setting registers, defaults set in code are not.
     skylanders::LoadChosenGpuPlugin(config);
+    // Settings files from older setups said render path Fast, which draws wrong textures on Intel graphics older
+    // than Arc: once "auto" instead (settings_schema.h, Core of Light #240). After the plugin: its setting.
+    skylanders::UpdateOldSettings(settings_path_);
     // Some of the game's text (e.g. the autosave warning dialog) is already resolved by the time
     // OnPostSetup runs -- apply this as early as possible, before the XEX even loads.
     ssarecomp::SetDiscRoot(game_data_root());

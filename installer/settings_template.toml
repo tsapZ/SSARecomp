@@ -15,7 +15,7 @@ resolution = "__RESOLUTION__"             # startup window size
 resolution_scale = __RESOLUTION_SCALE__   # 1-8 supersample multiplier, 1 = off
 frame_rate_limit = 60                     # frame rate: 60, or 30 as on the console; 144, 200, ...
 gpu_allow_invalid_fetch_constants = true  # works around a GPU quirk, on by default
-render_target_path_d3d12 = "rtv"           # fast render target emulation; "rov" is bit-exact but much slower
+render_target_path_d3d12 = "auto"          # "rtv" (fast), but "rov" (bit-exact, slower) on Intel graphics older than Arc
 # vulkan_device = -1                      # GPU index for multi-GPU systems, -1 = auto-pick
 
 ["GPU"]
@@ -41,4 +41,5 @@ skip_intro = false                         # true: skip the Activision, XPEC and
 # skip_opening_movie = true                # skip the long opening movie of a new game
 
 ["Runtime"]
+settings_version = 1                      # written by the game: which one-time updates this file has had
 # user_data_root: on the command line only (--user_data_root=...); default Documents\Skylanders\Spyro's Adventure
