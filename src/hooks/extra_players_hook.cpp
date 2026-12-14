@@ -3214,6 +3214,47 @@ void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) { SecondHudGol
 // at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there as at 0x826D5248) and latches +1067.
 void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHudGold(r3, r31, 1); }
 
+// 28c. The pot of gold on players 3 and 4's panels (CoL #183, Toadbros2000 2026-12-14: player 3's panel never showed it).
+// A gold pickup (the collect sub_8273B3D8, also sub_8275D370) calls the HUD's gold event sub_826BBBE0(ui + 3260). It
+// returns at once in the front end (sub_828084C0(sub_82808C60())), while the HUD's byte +134 is set, or in a cutscene
+// (kInCinematic); otherwise, for each panel whose user has a character (sub_82821220(0) / (1)), it reads his gold into
+// +1096 / +1100, sets the gold text and plays an animation on that panel's page: 0x3A57B2C5 on HUDpage_P1 (+704) and
+// 0xA35EE37F on HUDpage_P2 (+708), with sub_8267E1A0(page, hash, 0, 0) (826BBCE8..826BBD10, 826BBDE8..826BBE10): the
+// pot over the portrait. So every panel shows it when anyone picks up gold; that is the game's own (kit run
+// ssa_gold_pot_two, two players, extra players off, 2026-12-14: player 2's coins showed the pot on both panels). The
+// event reaches only the game's HUD, never the second one, so players 3 and 4's panels stayed still.
+// After the game's own event, with its three checks passed (through the same functions and bytes): the same two
+// animations on the second HUD's pages, for each extra player who is there and not resting (his panel shows then).
+// Only the animation: the event's gold read would take his bag's value, which isn't his (28.), so his text stays with
+// the update. sub_826BBBE0 returns nothing and its two callers reload every register they use after it.
+// Kit runs ssa_gold_pot_p3c/j (2026-12-14, player 3 picking up 50 + 10 gold in Level_023): without this, half a second
+// after his pickup players 1 and 2's panels showed the pot and his the portrait; with it all three show the pot, and
+// one second later all three pages go on to the same next animation (8476F738, the animation system's own chain).
+extern "C" void __imp__sub_826BBBE0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
+REX_HOOK_RAW(sub_826BBBE0) {
+  const uint32_t hud = ctx.r3.u32;
+  __imp__sub_826BBBE0(ctx, base);
+  if (hud != kHudMenu || !g_hud2 || !On() || (!g_extras[0].present && !g_extras[1].present)) return;
+  if (base[kHudMenu + 134] != 0 || base[kInCinematic] != 0) return;
+  sub_82808C60(ctx, base);
+  sub_828084C0(ctx, base);
+  if ((ctx.r3.u32 & 0xFFu) != 0) return;
+  constexpr uint32_t kPotPage[kExtras] = {704, 708};  // HUDpage_P1 / _P2: players 3 and 4's on the second HUD
+  constexpr uint32_t kPotAnim[kExtras] = {0x3A57B2C5u, 0xA35EE37Fu};
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].present || g_extras[slot].resting) continue;
+    // The second HUD sits in a LazyBlock below the heap (0x3xxxxxxx), where Word() reads 0: read it directly.
+    const uint32_t page = rex::memory::load_and_swap<uint32_t>(base + g_hud2 + kPotPage[slot]);
+    if (!HeapPointer(page)) continue;
+    ctx.r3.u64 = page;
+    ctx.r4.u64 = kPotAnim[slot];
+    ctx.r5.u64 = 0;
+    ctx.r6.u64 = 0;
+    sub_8267E1A0(ctx, base);
+  }
+}
+
 // ---- 31. Player 3 comes with the level ------------------------------------------------------------------------------
 // CoL #183 (LogicalMarcochip 2026-12-07): player 3's "placed on the portal" summon screen played on every level load
 // and hub return. The game spawns its own players at a level's start in sub_8281EEA8 with sub_827F3080(spawn manager,
