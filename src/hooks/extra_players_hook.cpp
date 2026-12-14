@@ -3236,6 +3236,9 @@ REX_HOOK_RAW(sub_826BBBE0) {
   const uint32_t hud = ctx.r3.u32;
   __imp__sub_826BBBE0(ctx, base);
   if (hud != kHudMenu || !g_hud2 || !On() || (!g_extras[0].present && !g_extras[1].present)) return;
+  // Its pages only while record 8 is still the one it was built on: the update notices a changed record a frame
+  // later, and a gold event in between would animate a freed page (code review 2026-12-14).
+  if (g_hud2_dropped || UiRecord(base, kSecondRecord) != g_hud2_record) return;
   if (base[kHudMenu + 134] != 0 || base[kInCinematic] != 0) return;
   sub_82808C60(ctx, base);
   sub_828084C0(ctx, base);
