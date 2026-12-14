@@ -974,3 +974,7 @@ above and docs/roadmap.md.
 ## 2026-12-14: shared libraries
 
 - One copy of a game at a time (no second copy on the same saves)
+
+## 2026-12-14: shared libraries
+
+- Groundwork in the shared code for a later feature (nothing changes yet)
