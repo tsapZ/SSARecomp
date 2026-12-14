@@ -3319,3 +3319,11 @@ bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
 bool ExtraPlayersSpinnerPlayerA(PPCRegister& r29) { return ToNextExtraUser(r29); }
 
 bool ExtraPlayersSpinnerPlayerB(PPCRegister& r28) { return ToNextExtraUser(r28); }
+
+// ---- 33. Rumble for everyone reaches players 3 and 4 ---------------------------------------------------------------
+// lux::SpyroControllerRumble (vtable slot 6, sub_82924C00) rumbles one player (the handle at +72), or with its byte
+// +80 set every player: sub_82821220(r31) for r31 = 0 and 1 (82924C20..82924C88), each through sub_8281F808(player,
+// rumble +68), which goes to that player's own pad object (sub_8281F378, +188) and the rumble table at 0x82BA2468.
+// Debug tool two_player_loops.py found the loop (2026-12-14). r31 is only the lookup's argument; after the loop the
+// function returns.
+bool ExtraPlayersRumbleAll(PPCRegister& r31) { return ToNextExtraUser(r31); }
