@@ -1,6 +1,6 @@
 // A third player (Core of Light #183; experimental, off by default: extra_players). Spyro's Adventure knows two players
 // (the game's numbers 0 and 1) and the companion (2); a third character figure on the portal is "too many Skylanders".
-// With extra_players on, that figure plays as the game's player 3, with the fourth controller. Every table behind a
+// With extra_players on, that figure plays as the game's player 3, with the third controller. Every table behind a
 // player is two wide (some three: the companion), so player 3's reads and writes land in other fields; the layers
 // below give player 3 places of its own, one per table, and do the hand-over the game has no slot for.
 //
@@ -63,14 +63,14 @@ REXCVAR_DECLARE(bool, ultrawide_fov);
 REXCVAR_DECLARE(bool, ultrawide_hud);
 
 REXCVAR_DEFINE_BOOL(extra_players, false, "Gameplay",
-                    "Experimental: a third Skylander figure on the portal plays as player 3, with the fourth "
+                    "Experimental: a third Skylander figure on the portal plays as player 3, with the third "
                     "controller and a small panel of its own above player 1's HUD");
 // The four-player work (research/ssa-4p-code-map.md): with extra_players on, a fourth figure can join as player 4. A dev
 // kit setting while it was built (2026-12-08/09); a settings row since its kit runs passed (join, walk, leave, level
 // load, needs-rest of players 3 and 4, Gather from each, the 3-player runs unchanged; 2026-12-09).
 REXCVAR_DEFINE_BOOL(extra_players_four, false, "Gameplay",
                     "Experimental, with extra_players: a fourth Skylander figure on the portal plays as player 4, with "
-                    "the third controller and a panel above player 2's HUD");
+                    "the fourth controller and a panel above player 2's HUD");
 
 namespace {
 
@@ -2019,7 +2019,7 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
 
 // 30. The game reads each player slot's pad (its four pad states, 252 bytes each at 0x82BC8DE8, sub_828989E0) from
 // the controller port in the state's +4 (sub_82854A20 hands it to XInputGetState). Its own join of player 2 takes A
-// from any controller and, from the fourth one, swaps the ports of slots 1 and 3: slot 3, player 3, then read the
+/// from any controller and, from port 3 (player 3's controller), swaps the ports of slots 1 and 3: slot 3, player 3, then read the
 // second controller, while the lib still counted the fourth as player 3's (his A to join, B to leave, the gather
 // button, the menus); player 3's figure moved with the second controller and his gather pulled everyone to player 2
 // (CoL #183; kit runs ssa_p3_join_swap_base and _diag with a temporary log of the pad states, 2026-12-09: pad 4's A
@@ -2030,7 +2030,7 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
 // The read (sub_82854A20) takes the port from +4 at each call, for the state, the capabilities and the call at
 // +188 (sub_82853F40); the session's pad table stayed 0 1 2 through the join. The swap's own frame still read the
 // old ports (the pads are read before this hook). Player 4's pad 2 the same while a fourth figure can play (the
-// join swaps slots 1 and 2 for an A from the third controller); the other slot must then be the game's own, 0 or 1
+// join swaps slots 1 and 2 for an A from port 2, player 4's controller); the other slot must then be the game's own, 0 or 1
 // (2 and 3 are both extra players').
 constexpr uint32_t kGamePads = 0x82BC8DE8;
 constexpr uint32_t kGamePadSize = 252;

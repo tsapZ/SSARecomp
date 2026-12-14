@@ -619,10 +619,10 @@ SettingsPage ExtrasPage() {
   // Extras, not in Game (the owner, 2026-12-13): experimental, like the extras below.
   {  // read once at the start (extra_players_hook.cpp On()): a restart applies it
     auto third = decltype(page.settings)::value_type{"extra_players", "Third player (experimental)", "Dritter Spieler (experimentell)",
-                           "A third Skylander on the portal plays as player 3, with the fourth controller. "
+                           "A third Skylander on the portal plays as player 3, with the third controller. "
                            "Experimental: the parts made for two players (cannons, minigames) aren't all checked "
                            "yet.\nOff: a third figure is 'too many', as in the original.",
-                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem vierten Controller. "
+                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller. "
                            "Experimentell: Die Stellen f\xC3\xBC" "r zwei Spieler (Kanonen, Minispiele) sind noch "
                            "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
     third.restart = true;
@@ -630,10 +630,10 @@ SettingsPage ExtrasPage() {
     // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
     auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
                            "Vierter Spieler (experimentell)",
-                           "A fourth Skylander on the portal plays as player 4, with the third controller. Only "
+                           "A fourth Skylander on the portal plays as player 4, with the fourth controller. Only "
                            "with Third player on; experimental like it. With four players the game has no room left "
                            "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
-                           "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem dritten Controller. "
+                           "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem vierten Controller. "
                            "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
                            "Platz mehr f\xC3\xBCr einen magischen Gegenstand oder ein Abenteuer-Pack.\nAus: Eine "
                            "vierte Figur ist 'zu viele'."};
