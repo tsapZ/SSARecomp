@@ -1157,6 +1157,42 @@ name = "ExtraPlayersHashStore"
 registers = ["r29", "r11", "r28"]
 jump_address_on_true = 0x827F3054
 
+# The stats page (CoL #183, 2026-12-14): sub_826D3880 fills the page of the menu owner (sub_82204058() + 8800, the pad
+# that pressed Back; r16) and reads that player's character hash as spawn manager + 4 * owner (r28) for the 3D preview
+# (826D46FC lwzx r26,r3,r28, to sub_828F7CC0) and once more (826D4720 lwzx r31,r3,r28, to sub_828F34E0). Player 3's
+# read the join matrix at +12, so his preview stayed empty, and player 4's (pad 2) the companion's word at +8 (kit
+# routes ssa_stats_watch3 / ssa_stats_char / ssa_stats_owner; the page's opening path from a read watch on +8800).
+# After each load, ExtraPlayersOwnerHashRead gives player 4's pad his index and players 3+ the hash in our slot, as the
+# reads above; players 1 and 2 (owner 0/1) are left as they are.
+[[midasm_hook]]
+address = 0x826D46FC
+name = "ExtraPlayersOwnerHashRead"
+registers = ["r26", "r28", "r3"]
+after_instruction = true
+
+# 826D4720 lwzx r31,r3,r28: the same owner's hash, the second read (see above).
+[[midasm_hook]]
+address = 0x826D4720
+name = "ExtraPlayersOwnerHashRead"
+registers = ["r31", "r28", "r3"]
+after_instruction = true
+
+# 826D4718 bl sub_828F7CC0 (the 3D preview) and 826D4734 bl sub_828F34E0 (the preview's name, kept at +2284), both
+# with r4 = the menu owner (mr r4,r16): the game makes each player's preview at his join with his player INDEX
+# (sub_827E5078 calls sub_828F7CC0 with 3 and 4), so player 4's is under 4, but the page passes his pad 2, which
+# sub_828F7CC0 also takes for the companion's own preview (cmpwi r4,2). ExtraPlayersStatsOwnerIndex gives these two
+# calls his index 4 while he plays (kit runs ssa_stats_fix4, 2026-12-14: the page's preview empty with 2); every
+# other owner is its own index, so players 1 to 3 are unchanged.
+[[midasm_hook]]
+address = 0x826D4718
+name = "ExtraPlayersStatsOwnerIndex"
+registers = ["r4"]
+
+[[midasm_hook]]
+address = 0x826D4734
+name = "ExtraPlayersStatsOwnerIndex"
+registers = ["r4"]
+
 # Layer 11 (2026-12-04): the spawn manager's per-player 3x4 matrices at manager + 12 + 48 * player (room for
 # players 0 and 1). Player 3's were written at +156..+203 over players 0's and 1's names (route watch on +156:
 # sub_827F3080 queue a spawn, sub_827F38F8), and the decorated name built from those floats ran over the handle

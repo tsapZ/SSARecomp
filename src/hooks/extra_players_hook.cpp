@@ -394,6 +394,34 @@ void ExtraPlayersHashLoad(PPCRegister& dest, PPCRegister& index, PPCRegister& ma
   if (block) dest.u64 = rex::memory::load_and_swap<uint32_t>(base + block + (index.u32 - 12));
 }
 
+// The stats page's two reads of the menu owner's character (sub_826D3880 826D46FC / 826D4720, manager + 4 * owner):
+// the owner is a pad, so player 4's pad 2 becomes his index 4 first (as OwnerPadToIndex does for the names; index 2
+// is the companion's word, never a menu owner), then players 3+ read from our slot. The index register is used again
+// after the load, so the mapping goes to a copy. CoL #183 (2026-12-14): player 3's preview was empty.
+namespace {
+// A menu owner (a pad) as the player index the game's per-player data is under: player 4's pad 2 (his control user)
+// is his index 4 while he plays; any other pad is its own index.
+uint32_t OwnerIndex(uint32_t pad) {
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (kExtraUser[slot] != kExtraPlayer[slot] && g_extras[slot].player && pad == kExtraUser[slot]) {
+      return kExtraPlayer[slot];
+    }
+  }
+  return pad;
+}
+}  // namespace
+void ExtraPlayersOwnerHashRead(PPCRegister& dest, PPCRegister& index, PPCRegister& manager) {
+  if (!On() || manager.u32 != kSpawnMgr) return;
+  PPCRegister player = index;
+  player.u64 = 4 * OwnerIndex(index.u32 / 4);
+  ExtraPlayersHashLoad(dest, player, manager);
+}
+// The stats page's preview (sub_828F7CC0) and its name (sub_828F34E0) get the menu owner: the game made each player's
+// preview at his join under his player index, so player 4's pad 2 becomes his 4 there. CoL #183 (2026-12-14): player
+// 4's preview was empty (2 is also the companion's own preview).
+void ExtraPlayersStatsOwnerIndex(PPCRegister& owner) {
+  if (On()) owner.u64 = OwnerIndex(owner.u32);
+}
 // ... and its two stores (r31 = 0: the player's character cleared) and sub_827F2E40's (a player's character set):
 // before the store, a player >= 3's value into our slot and the store skipped (true), so +12 stays the join matrix.
 bool ExtraPlayersHashStore(PPCRegister& value, PPCRegister& index, PPCRegister& manager) {
