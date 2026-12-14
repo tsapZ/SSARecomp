@@ -2189,6 +2189,18 @@ REX_HOOK_RAW(sub_8264A2D0) {
   WatchJoinScreen(base, playable, now);  // 34.: a log line when the join screen stands still
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepExtraPorts(base);  // 30.: before the extra players' presses are taken
+  // A co-op guest for player 3 or 4 (skylanders-portal network_pad.cpp, users 3 and 2) reaches the game once the
+  // player before his is in, or he is: the game's join of player 2 takes A from any controller, and a guest there for
+  // player 3 started player 2's join on whoever had player 2's controller (code review 2026-12-14). Player 2's guest
+  // (user 1) always; the host's own controllers aren't guests and stay as they are.
+  {
+    uint32_t live = 0x3u;  // users 0 and 1
+    if (PlayerOfUser(base, 1) || PlayerOfUser(base, kExtraUser[0])) live |= 1u << kExtraUser[0];
+    if (playable > 1 && (PlayerOfUser(base, kExtraUser[0]) || PlayerOfUser(base, kExtraUser[1]))) {
+      live |= 1u << kExtraUser[1];
+    }
+    skylanders::menu_input::SetGuestHomesLive(live);
+  }
   for (int slot = 0; slot < playable; ++slot) {
     g_extras[slot].presses = skylanders::menu_input::TakeUserPresses(kExtraUser[slot]);
   }
