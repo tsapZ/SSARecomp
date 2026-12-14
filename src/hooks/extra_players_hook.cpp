@@ -3179,18 +3179,26 @@ void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r3
 // resting, r30 = 2 (players 1 and 2 done) becomes 3 and the loop runs once more from its top (loc_827362D0) for control
 // user 3 (sub_82821220 takes the control user: HUD diag 2026-12-05). r30 = 4 after that pass falls through the game's
 // own compare and ends the loop. Only r30 changes; the lookup and the handle copy are the game's own.
-bool ExtraPlayersPickupTarget(PPCRegister& r30) {
-  if (r30.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
+// A game loop "for (i = 0; i < 2; ++i) sub_82821220(i)" that goes on with the extra players: at the loop's compare,
+// a counter of 2 or more becomes the next extra player's control user at or above it (player 4's 2, then player 3's
+// 3, each only while he plays and isn't resting) and the caller jumps back to the loop's top; with none left the
+// game's own compare ends the loop. For loops whose counter serves only as the lookup's argument.
+namespace {
+bool ToNextExtraUser(PPCRegister& counter) {
+  if (counter.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
   uint32_t next = 0;
   for (int slot = 0; slot < kExtras; ++slot) {
     const uint32_t user = kExtraUser[slot];
-    if (!g_extras[slot].player || g_extras[slot].resting || user < r30.u32) continue;
+    if (!g_extras[slot].player || g_extras[slot].resting || user < counter.u32) continue;
     if (next == 0 || user < next) next = user;
   }
   if (next == 0) return false;
-  r30.u64 = next;
+  counter.u64 = next;
   return true;
 }
+}  // namespace
+
+bool ExtraPlayersPickupTarget(PPCRegister& r30) { return ToNextExtraUser(r30); }
 
 // ---- 28. Gold on player 3's game-HUD panel --------------------------------------------------------------------------
 // The HUD update sub_826D4788 stores panel 0's gold at +1096 (0x826D5248, stw r3,1096(r31)): the player of user 0's
@@ -3296,3 +3304,18 @@ bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
   r31.u64 = next;
   return true;
 }
+
+// ---- 32. Spinners take players 3 and 4 too -------------------------------------------------------------------------
+// CoL #183: turning a spinner with the right stick did nothing for player 3. lux::Spinner (vtable 0x820ADA8C; Lua
+// grep: in levels 006 021 025 026 027 032 037 040 046) looks at the players only in two loops over
+// sub_82821220(counter) for counter 0 and 1: its arm check sub_828E7688 (r29, top 0x828E77A8, cmpwi cr6,r29,2 at
+// 0x828E78CC) and its update sub_828E9A20 (r28, top 0x828E9A7C, cmpwi cr6,r28,2 at 0x828E9C40). Each pass finds or
+// makes the player's own record in the spinner's list (+216, keyed by his handle: sub_828E6DD0), and the record's
+// handlers read that player's own controller (+408 through sub_82206738), so a pass for player 3 is all he lacks.
+// Both counters serve only as the lookup's argument (sub_828E9A20 sets r28 anew right after its loop; sub_828E7688
+// doesn't read r29 after it). Debug tool class_player_lookups.py found the two loops (2026-12-09, 2026-12-14).
+// Each runs before its loop's compare (see the config entries); a kit run with a temporary log (2026-12-14, Level_006,
+// three players, nobody near the spinner) showed the arm check's third pass and a third record in the list.
+bool ExtraPlayersSpinnerPlayerA(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersSpinnerPlayerB(PPCRegister& r28) { return ToNextExtraUser(r28); }
