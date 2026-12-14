@@ -2019,7 +2019,7 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
 
 // 30. The game reads each player slot's pad (its four pad states, 252 bytes each at 0x82BC8DE8, sub_828989E0) from
 // the controller port in the state's +4 (sub_82854A20 hands it to XInputGetState). Its own join of player 2 takes A
-/// from any controller and, from port 3 (player 3's controller), swaps the ports of slots 1 and 3: slot 3, player 3, then read the
+// from any controller and, from port 3 (player 3's controller), swaps the ports of slots 1 and 3: slot 3, player 3, then read the
 // second controller, while the lib still counted the fourth as player 3's (his A to join, B to leave, the gather
 // button, the menus); player 3's figure moved with the second controller and his gather pulled everyone to player 2
 // (CoL #183; kit runs ssa_p3_join_swap_base and _diag with a temporary log of the pad states, 2026-12-09: pad 4's A
