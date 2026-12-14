@@ -3179,18 +3179,26 @@ void ExtraPlayersTalkButtons(PPCRegister& r24, PPCRegister& r25, PPCRegister& r3
 // resting, r30 = 2 (players 1 and 2 done) becomes 3 and the loop runs once more from its top (loc_827362D0) for control
 // user 3 (sub_82821220 takes the control user: HUD diag 2026-12-05). r30 = 4 after that pass falls through the game's
 // own compare and ends the loop. Only r30 changes; the lookup and the handle copy are the game's own.
-bool ExtraPlayersPickupTarget(PPCRegister& r30) {
-  if (r30.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
+// A game loop "for (i = 0; i < 2; ++i) sub_82821220(i)" that goes on with the extra players: at the loop's compare,
+// a counter of 2 or more becomes the next extra player's control user at or above it (player 4's 2, then player 3's
+// 3, each only while he plays and isn't resting) and the caller jumps back to the loop's top; with none left the
+// game's own compare ends the loop. For loops whose counter serves only as the lookup's argument.
+namespace {
+bool ToNextExtraUser(PPCRegister& counter) {
+  if (counter.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
   uint32_t next = 0;
   for (int slot = 0; slot < kExtras; ++slot) {
     const uint32_t user = kExtraUser[slot];
-    if (!g_extras[slot].player || g_extras[slot].resting || user < r30.u32) continue;
+    if (!g_extras[slot].player || g_extras[slot].resting || user < counter.u32) continue;
     if (next == 0 || user < next) next = user;
   }
   if (next == 0) return false;
-  r30.u64 = next;
+  counter.u64 = next;
   return true;
 }
+}  // namespace
+
+bool ExtraPlayersPickupTarget(PPCRegister& r30) { return ToNextExtraUser(r30); }
 
 // ---- 28. Gold on player 3's game-HUD panel --------------------------------------------------------------------------
 // The HUD update sub_826D4788 stores panel 0's gold at +1096 (0x826D5248, stw r3,1096(r31)): the player of user 0's
@@ -3213,6 +3221,50 @@ void ExtraPlayersSecondHudGold(PPCRegister& r3, PPCRegister& r31) { SecondHudGol
 // 28b. The same for panel 1, player 4's (code review 2026-12-09: it showed the bag's 0): the HUD update stores its gold
 // at loc_826D55E4 (stw r3,1100(r31); its found and missing-stat paths join there as at 0x826D5248) and latches +1067.
 void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHudGold(r3, r31, 1); }
+
+// 28c. The pot of gold on players 3 and 4's panels (CoL #183, Toadbros2000 2026-12-14: player 3's panel never showed it).
+// A gold pickup (the collect sub_8273B3D8, also sub_8275D370) calls the HUD's gold event sub_826BBBE0(ui + 3260). It
+// returns at once in the front end (sub_828084C0(sub_82808C60())), while the HUD's byte +134 is set, or in a cutscene
+// (kInCinematic); otherwise, for each panel whose user has a character (sub_82821220(0) / (1)), it reads his gold into
+// +1096 / +1100, sets the gold text and plays an animation on that panel's page: 0x3A57B2C5 on HUDpage_P1 (+704) and
+// 0xA35EE37F on HUDpage_P2 (+708), with sub_8267E1A0(page, hash, 0, 0) (826BBCE8..826BBD10, 826BBDE8..826BBE10): the
+// pot over the portrait. So every panel shows it when anyone picks up gold; that is the game's own (kit run
+// ssa_gold_pot_two, two players, extra players off, 2026-12-14: player 2's coins showed the pot on both panels). The
+// event reaches only the game's HUD, never the second one, so players 3 and 4's panels stayed still.
+// After the game's own event, with its three checks passed (through the same functions and bytes): the same two
+// animations on the second HUD's pages, for each extra player who is there and not resting (his panel shows then).
+// Only the animation: the event's gold read would take his bag's value, which isn't his (28.), so his text stays with
+// the update. sub_826BBBE0 returns nothing and its two callers reload every register they use after it.
+// Kit runs ssa_gold_pot_p3c/j (2026-12-14, player 3 picking up 50 + 10 gold in Level_023): without this, half a second
+// after his pickup players 1 and 2's panels showed the pot and his the portrait; with it all three show the pot, and
+// one second later all three pages go on to the same next animation (8476F738, the animation system's own chain).
+extern "C" void __imp__sub_826BBBE0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
+REX_HOOK_RAW(sub_826BBBE0) {
+  const uint32_t hud = ctx.r3.u32;
+  __imp__sub_826BBBE0(ctx, base);
+  if (hud != kHudMenu || !g_hud2 || !On() || (!g_extras[0].present && !g_extras[1].present)) return;
+  // Its pages only while record 8 is still the one it was built on: the update notices a changed record a frame
+  // later, and a gold event in between would animate a freed page (code review 2026-12-14).
+  if (g_hud2_dropped || UiRecord(base, kSecondRecord) != g_hud2_record) return;
+  if (base[kHudMenu + 134] != 0 || base[kInCinematic] != 0) return;
+  sub_82808C60(ctx, base);
+  sub_828084C0(ctx, base);
+  if ((ctx.r3.u32 & 0xFFu) != 0) return;
+  constexpr uint32_t kPotPage[kExtras] = {704, 708};  // HUDpage_P1 / _P2: players 3 and 4's on the second HUD
+  constexpr uint32_t kPotAnim[kExtras] = {0x3A57B2C5u, 0xA35EE37Fu};
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].present || g_extras[slot].resting) continue;
+    // The second HUD sits in a LazyBlock below the heap (0x3xxxxxxx), where Word() reads 0: read it directly.
+    const uint32_t page = rex::memory::load_and_swap<uint32_t>(base + g_hud2 + kPotPage[slot]);
+    if (!HeapPointer(page)) continue;
+    ctx.r3.u64 = page;
+    ctx.r4.u64 = kPotAnim[slot];
+    ctx.r5.u64 = 0;
+    ctx.r6.u64 = 0;
+    sub_8267E1A0(ctx, base);
+  }
+}
 
 // ---- 31. Player 3 comes with the level ------------------------------------------------------------------------------
 // CoL #183 (LogicalMarcochip 2026-12-07): player 3's "placed on the portal" summon screen played on every level load
@@ -3252,3 +3304,26 @@ bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
   r31.u64 = next;
   return true;
 }
+
+// ---- 32. Spinners take players 3 and 4 too -------------------------------------------------------------------------
+// CoL #183: turning a spinner with the right stick did nothing for player 3. lux::Spinner (vtable 0x820ADA8C; Lua
+// grep: in levels 006 021 025 026 027 032 037 040 046) looks at the players only in two loops over
+// sub_82821220(counter) for counter 0 and 1: its arm check sub_828E7688 (r29, top 0x828E77A8, cmpwi cr6,r29,2 at
+// 0x828E78CC) and its update sub_828E9A20 (r28, top 0x828E9A7C, cmpwi cr6,r28,2 at 0x828E9C40). Each pass finds or
+// makes the player's own record in the spinner's list (+216, keyed by his handle: sub_828E6DD0), and the record's
+// handlers read that player's own controller (+408 through sub_82206738), so a pass for player 3 is all he lacks.
+// Both counters serve only as the lookup's argument (sub_828E9A20 sets r28 anew right after its loop; sub_828E7688
+// doesn't read r29 after it). Debug tool class_player_lookups.py found the two loops (2026-12-09, 2026-12-14).
+// Each runs before its loop's compare (see the config entries); a kit run with a temporary log (2026-12-14, Level_006,
+// three players, nobody near the spinner) showed the arm check's third pass and a third record in the list.
+bool ExtraPlayersSpinnerPlayerA(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersSpinnerPlayerB(PPCRegister& r28) { return ToNextExtraUser(r28); }
+
+// ---- 33. Rumble for everyone reaches players 3 and 4 ---------------------------------------------------------------
+// lux::SpyroControllerRumble (vtable slot 6, sub_82924C00) rumbles one player (the handle at +72), or with its byte
+// +80 set every player: sub_82821220(r31) for r31 = 0 and 1 (82924C20..82924C88), each through sub_8281F808(player,
+// rumble +68), which goes to that player's own pad object (sub_8281F378, +188) and the rumble table at 0x82BA2468.
+// Debug tool two_player_loops.py found the loop (2026-12-14). r31 is only the lookup's argument; after the loop the
+// function returns.
+bool ExtraPlayersRumbleAll(PPCRegister& r31) { return ToNextExtraUser(r31); }
