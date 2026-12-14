@@ -970,3 +970,7 @@ above and docs/roadmap.md.
 ## 2026-12-13: shared libraries
 
 - Automatic render path (older Intel graphics draw right)
+
+## 2026-12-14: shared libraries
+
+- One copy of a game at a time (no second copy on the same saves)
