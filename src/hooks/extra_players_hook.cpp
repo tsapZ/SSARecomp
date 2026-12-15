@@ -3327,3 +3327,12 @@ bool ExtraPlayersSpinnerPlayerB(PPCRegister& r28) { return ToNextExtraUser(r28);
 // Debug tool two_player_loops.py found the loop (2026-12-14). r31 is only the lookup's argument; after the loop the
 // function returns.
 bool ExtraPlayersRumbleAll(PPCRegister& r31) { return ToNextExtraUser(r31); }
+
+// ---- 34. Turrets look at players 3 and 4 too -----------------------------------------------------------------------
+// CoL #183 (LogicalMarcochip 2026-12-07): player 3 couldn't use turrets. lux::SpyroReadyAimFire (vtable 0x820AEF90, its
+// name in the table right after the turret parts' names) sends every player's handle (event 0x6848DEB2 / 0xD5D636C1,
+// sub_82205238) to each object in its list, in one loop over sub_82821220(r30) for r30 = 0 and 1 (sub_82773478,
+// 827734C0..827736FC); a player whose check sub_8276FEE8 (the same lookup, then a distance to the object) fails is
+// skipped. Found by the class list of two-player loops (2026-12-15). r30 is only the lookups' argument; after the loop the
+// function frees its list and returns.
+bool ExtraPlayersReadyAimFire(PPCRegister& r30) { return ToNextExtraUser(r30); }

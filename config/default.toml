@@ -1513,3 +1513,17 @@ address = 0x82924C84
 name = "ExtraPlayersRumbleAll"
 registers = ["r31"]
 jump_address_on_true = 0x82924C20
+
+# Extra players 34 (CoL #183, LogicalMarcochip 2026-12-07: player 3 can't use turrets): lux::SpyroReadyAimFire (vtable
+# 0x820AEF90; its name sits right after the turret parts' names Turret_body.* / Turret_weapon.* at 0x820AEE38..) sends
+# each player's handle to its list of objects in one loop over sub_82821220(r30), r30 = 0 and 1 (slot 2, sub_82773478:
+# top 0x827734C0, addi r30 at 0x827736F4, cmpwi cr6,r30,2 at 0x827736F8, not a branch target). Before the compare a
+# counter of 2 goes on to the next extra player's control user and the loop's top runs once more for him (as parts 25
+# and 32). Found with the debug tool two_player_loops.py and the class list (runs/p3_lookup_loops_class.txt). Safe: r30
+# is only the argument of the player lookup sub_82821220 and of sub_8276FEE8, which uses it only for the same lookup
+# (a distance check against the object's +28/+32); with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x827736F8
+name = "ExtraPlayersReadyAimFire"
+registers = ["r30"]
+jump_address_on_true = 0x827734C0
