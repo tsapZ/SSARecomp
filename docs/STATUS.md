@@ -978,3 +978,7 @@ above and docs/roadmap.md.
 ## 2026-12-14: shared libraries
 
 - Groundwork in the shared code for a later feature (nothing changes yet)
+
+## 2026-12-15: shared libraries
+
+- Player 3 plays with the third controller and player 4 with the fourth, and their stats pages show their own Skylander; players 3 and 4 no longer appear inside another player (CoL #183)
