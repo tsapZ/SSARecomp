@@ -1563,3 +1563,17 @@ address = 0x827736F8
 name = "ExtraPlayersReadyAimFire"
 registers = ["r30"]
 jump_address_on_true = 0x827734C0
+
+# Extra players 36 (CoL #183, Toadbros2000 2026-12-15: the pods that swell and push Skylanders back ignore players 3 and
+# 4): lux::Spore (vtable 0x820ADB24, SporePod_Template1_* in Level_026). sub_8297D5D8 lists the players once a frame in
+# one loop over sub_82821220(r30), r30 = 0 and 1 (top 0x8297D600, addi r30 at 0x8297D738, cmpwi cr6,r30,2 at 0x8297D73C,
+# not a branch target: the loop's inner branches go to 0x8297D738), calls every pod's update with the list and empties it.
+# Before the compare a counter of 2 goes on to the next extra player's control user and the loop's top runs once more for
+# him (as parts 25, 32 and 34). Found by the class's name in the level's data and two_player_loops.py. Safe: r30 is only
+# the lookup's argument and set anew right after the loop; the list takes any number of entries (a linked list, emptied
+# entry by entry); with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x8297D73C
+name = "ExtraPlayersSporePods"
+registers = ["r30"]
+jump_address_on_true = 0x8297D600

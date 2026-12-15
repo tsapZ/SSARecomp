@@ -3448,3 +3448,12 @@ bool ExtraPlayersRumbleAll(PPCRegister& r31) { return ToNextExtraUser(r31); }
 // skipped. Found by the class list of two-player loops (2026-12-15). r30 is only the lookups' argument; after the loop the
 // function frees its list and returns.
 bool ExtraPlayersReadyAimFire(PPCRegister& r30) { return ToNextExtraUser(r30); }
+
+// ---- 36. Spore pods see players 3 and 4 too ------------------------------------------------------------------------
+// CoL #183 (Toadbros2000 2026-12-15): the pods in Stormy Stronghold that swell and push a Skylander back ignored players
+// 3 and 4. lux::Spore (vtable 0x820ADB24; SporePod_Template1_* in Level_026): sub_8297D5D8 runs once a frame, puts the
+// players into a list at 0x82AD49F8 (a loop over sub_82821220(r30) for r30 = 0 and 1, 8297D600..8297D740), calls every
+// pod's update (sub_8297DAB0: grows when one in the list is within its radius +188 / +192) and empties the list again
+// (sub_8222DD48 for each entry, however many there are). The entries come from the list's own allocator. r30 is only the
+// lookup's argument; right after the loop it is set anew.
+bool ExtraPlayersSporePods(PPCRegister& r30) { return ToNextExtraUser(r30); }
