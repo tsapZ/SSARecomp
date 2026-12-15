@@ -1573,6 +1573,12 @@ uint32_t ExtraRingMaterial(PPCContext& __restrict ctx, uint8_t* base, int slot) 
   std::memcpy(base + mat, base + p1, 0x40 + 16 * count);
   std::memcpy(base + myrecord, base + records, 24);
   std::memcpy(base + mytex, base + tex, kTexObject);
+  // A content hash of its own. The draw item (sub_8285C540) takes the material as set up already when the item drawn
+  // before it has the same shader hash (+0x14) and content hash (+0x1C), and sub_828519B0 keys its recorded draws with
+  // the content hash: with player 1's hash, two of the rings 1, 3 and 4 drawn one after the other both showed the
+  // first one's texture, changing with who stands behind whom (Core of Light #183). Nothing else reads the word but
+  // the sort key of opaque draws, and the rings aren't opaque.
+  PutWord(base, mat + 0x1C, Word(base, p1 + 0x1C) ^ (0x52494E00u + uint32_t(kExtraPlayer[slot])));
   PutWord(base, mat + 0x24, mat + 0x40);
   PutWord(base, mat + 0x34, mylist);
   PutWord(base, mylist, 1);
