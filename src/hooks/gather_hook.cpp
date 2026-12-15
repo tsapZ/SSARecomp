@@ -317,19 +317,22 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         // Then of eight spots 1.5 round that point the one farthest from every other placed player: beside player 1,
         // or across the line between players 1 and 2. CoL #183 (2026-12-15): player 4 came back inside player 1 after
         // a level's opening scene, at the bare midpoint (his step was 0, only player 3 had one). No math library
-        // needed: the eight directions are written out.
+        // needed: the eight directions are written out. Player 4 scans them from the opposite side: both extra players
+        // usually follow in the same frame, where one may not see the other's new place yet, and a tie (player 1
+        // alone, every spot equally far) then puts them across from each other, not on one spot (code review).
         "local dx = {{1, 0.7071, 0, -0.7071, -1, -0.7071, 0, 0.7071}} "
         "local dy = {{0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071}} "
         "local bx, by, best = x + 1.5, y, -1 "
-        "for k = 1, 8 do "
+        "for j = 1, 8 do "
+        "  local k = j + {1} if k > 8 then k = k - 8 end "
         "  local cx, cy = x + 1.5 * dx[k], y + 1.5 * dy[k] "
         "  local near = 1e9 "
         "  for i = 0, 3 do "
         "    if i ~= {0} then "
         "      local g, o = pcall(player_obj, i) "
         "      if g and o then "
-        "        local ox, oy, oz = o.position() "
-        "        if type(ox) == 'number' and (ox ~= 0 or oy ~= 0 or oz ~= 0) then "
+        "        local okp, ox, oy, oz = pcall(o.position) "
+        "        if okp and type(ox) == 'number' and (ox ~= 0 or oy ~= 0 or oz ~= 0) then "
         "          local d = (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy) "
         "          if d < near then near = d end "
         "        end "
@@ -342,7 +345,7 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "z = z + 0.5 "
         "p.position(x, y, z) "
         "return string.format('to %.2f %.2f %.2f', x, y, z)",
-        user);
+        user, user == 2 ? 4 : 0);
     REXLOG_INFO("Extra players: player {} to player 1 after a cutscene left him: {}", PlayerNumber(user),
                 RunChunk(ctx, base, follow));
   }
