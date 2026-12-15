@@ -315,6 +315,10 @@ struct ExtraPlayer {
   // above, 0 none), and since when he does.
   std::atomic<int64_t> stack_check_ticks{0};
   std::chrono::steady_clock::time_point stacked_since{};
+  // 35.: the arm the frame hook last saw (a new one starts its own times), and since when he plays on free without
+  // standing inside anyone (frame hook only).
+  int64_t stack_seen_arm = 0;
+  std::chrono::steady_clock::time_point stack_free_since{};
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
@@ -2794,8 +2798,11 @@ bool WaitingForFirst(uint8_t* base, ExtraPlayer& extra, uint32_t third, bool cut
 // -43.3 10.6 40 s after the load, CoL #183). Players 1 and 2 are left to the game. So for 3 minutes after that spawn,
 // outside cutscenes and not held, an extra player who stands within 0.6 of player 1 or 2 (player 4 also of player 3)
 // and within 1 in height for 1 s steps aside once (gather_hook.cpp: of eight spots 1.5 round his place the one
-// farthest from the others, through the game's Lua like Gather). Only after a level's start: players who walk into
-// each other later are left alone.
+// farthest from the others, through the game's Lua like Gather). Only after a level's start: the check ends after 5 s
+// of free play (kPlayedOn, as 29b.) without standing inside anyone, so players who walk into each other later are left
+// alone (code review 2026-12-15: armed for the whole 3 minutes, a later meeting on a bridge moved him). A new level
+// start's arm starts its own times (the frame hook sees the arm change: the spawn's thread may be another), and the
+// check ends only the arm it saw (compare_exchange), so a fresh one written meanwhile stays.
 constexpr auto kStackCheckFor = std::chrono::minutes(3);
 constexpr auto kStackedFor = std::chrono::seconds(1);
 
@@ -2810,15 +2817,20 @@ bool Stacked(uint8_t* base, uint32_t a, uint32_t b) {
 
 void StartStackCheck(uint8_t* base, int slot, uint32_t third, bool cut, HandClock::time_point now) {
   ExtraPlayer& extra = g_extras[slot];
-  const int64_t at = extra.stack_check_ticks.load();
+  int64_t at = extra.stack_check_ticks.load();
+  if (at != extra.stack_seen_arm) {
+    extra.stack_seen_arm = at;
+    extra.stacked_since = {};
+    extra.stack_free_since = {};
+  }
   if (at == 0) return;
   if (now.time_since_epoch().count() - at >= HandClock::duration(kStackCheckFor).count()) {
-    extra.stack_check_ticks.store(0);
-    extra.stacked_since = {};
+    extra.stack_check_ticks.compare_exchange_strong(at, 0);
     return;
   }
+  const bool free = HeapPointer(third) && !cut && !HeldBack(base, third) && !InArena(base) && !InFrontEnd(base);
   bool stacked = false;
-  if (HeapPointer(third) && !cut && !HeldBack(base, third) && !InArena(base) && !InFrontEnd(base)) {
+  if (free) {
     for (const uint32_t user : {0u, 1u, 3u}) {  // players 1, 2 and 3 (player 3 skips himself)
       if (user == kExtraUser[slot]) continue;
       const uint32_t other = PlayerOfUser(base, user);
@@ -2827,12 +2839,18 @@ void StartStackCheck(uint8_t* base, int slot, uint32_t third, bool cut, HandCloc
   }
   if (!stacked) {
     extra.stacked_since = {};
+    if (!free) {
+      extra.stack_free_since = {};
+    } else {
+      if (extra.stack_free_since == HandClock::time_point{}) extra.stack_free_since = now;
+      if (now - extra.stack_free_since >= kPlayedOn) extra.stack_check_ticks.compare_exchange_strong(at, 0);
+    }
     return;
   }
+  extra.stack_free_since = {};
   if (extra.stacked_since == HandClock::time_point{}) extra.stacked_since = now;
   if (now - extra.stacked_since < kStackedFor) return;
-  extra.stack_check_ticks.store(0);
-  extra.stacked_since = {};
+  if (!extra.stack_check_ticks.compare_exchange_strong(at, 0)) return;  // a new level start's arm came meanwhile
   REXLOG_INFO("Extra players: player {} stands inside another player after the level's start; asking him to step aside",
               kExtraPlayer[slot]);
   ssarecomp::RequestExtraAside(kExtraUser[slot]);
