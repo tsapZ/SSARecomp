@@ -3457,3 +3457,25 @@ bool ExtraPlayersReadyAimFire(PPCRegister& r30) { return ToNextExtraUser(r30); }
 // (sub_8222DD48 for each entry, however many there are). The entries come from the list's own allocator. r30 is only the
 // lookup's argument; right after the loop it is set anew.
 bool ExtraPlayersSporePods(PPCRegister& r30) { return ToNextExtraUser(r30); }
+
+// ---- 37. Eye doors, scripted enemies, trackers, birds and the invincibility trigger see players 3 and 4 ------------
+// Read in the code after the pods (2026-12-15), each a loop over sub_82821220(counter) for 0 and 1 whose counter is only
+// the lookup's argument and set anew before its next use (two_player_loops.py "simple", loop_body.py):
+// - lux::SpyroEyeDoor (vtables 0x820AFD04, 0x820C9528) sub_827576D0: the nearest player's distance against +144.
+// - lux::AIScriptedBrain (0x820B32C0) sub_828C15B8: ends an enemy's scripted routine when a player is within +96.
+// - lux::SpyroTracking (0x820B12E0, 0x820CAD2C) sub_82720370, two loops: starts at the first player within +140.
+// - lux::SpyroPlayerTracker (0x820B0E18) sub_82921658: the one player it follows (the first, or one at random).
+// - lux::PlayerInvincibleTrigger (0x820AE23C) sub_827902A8 sets +424 bit 0x10 on every player, sub_827901E8 and
+//   sub_82790660 clear it. An extra player who rested in between is a new object with clear flags (his is deleted).
+// - lux::SpyroBird (0x820AE9F4) sub_82785400, three loops: a player within +376, or +304 in the other two.
+bool ExtraPlayersEyeDoor(PPCRegister& r31) { return ToNextExtraUser(r31); }
+
+bool ExtraPlayersScriptedBrain(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersTracking(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersPlayerTracker(PPCRegister& r26) { return ToNextExtraUser(r26); }
+
+bool ExtraPlayersInvincible(PPCRegister& r31) { return ToNextExtraUser(r31); }
+
+bool ExtraPlayersBird(PPCRegister& r28) { return ToNextExtraUser(r28); }

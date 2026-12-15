@@ -1577,3 +1577,78 @@ address = 0x8297D73C
 name = "ExtraPlayersSporePods"
 registers = ["r30"]
 jump_address_on_true = 0x8297D600
+
+# Extra players 37 (CoL #183, 2026-12-15): more objects whose loops took players 1 and 2 only. Each entry sits on the
+# compare "cmpwi cr6,<counter>,2" of a loop over the player lookup sub_82821220(counter), after the loop's addi (the
+# label is on the addi, so the compare is not a branch target), and goes back to the loop's top for the next extra
+# player's control user (as parts 25, 32, 34 and 36). In order: lux::SpyroEyeDoor sub_827576D0 (opens near a player);
+# lux::AIScriptedBrain sub_828C15B8 (an enemy's routine ends when a player comes near); lux::SpyroTracking sub_82720370
+# (two loops); lux::SpyroPlayerTracker sub_82921658; lux::PlayerInvincibleTrigger sub_827901E8 (clears), sub_827902A8
+# (sets) and sub_82790660 (clears) player flag +424 bit 0x10; lux::SpyroBird sub_82785400 (three loops). Found with the
+# debug tool two_player_loops.py and read one by one. Safe: the counter is only the lookup's argument and set anew before
+# its next use; with no extra player (or one resting) nothing changes.
+[[midasm_hook]]
+address = 0x827577BC
+name = "ExtraPlayersEyeDoor"
+registers = ["r31"]
+jump_address_on_true = 0x82757700
+
+[[midasm_hook]]
+address = 0x828C1788
+name = "ExtraPlayersScriptedBrain"
+registers = ["r29"]
+jump_address_on_true = 0x828C1704
+
+[[midasm_hook]]
+address = 0x827204EC
+name = "ExtraPlayersTracking"
+registers = ["r29"]
+jump_address_on_true = 0x82720474
+
+[[midasm_hook]]
+address = 0x8272075C
+name = "ExtraPlayersTracking"
+registers = ["r29"]
+jump_address_on_true = 0x827206E4
+
+[[midasm_hook]]
+address = 0x8292183C
+name = "ExtraPlayersPlayerTracker"
+registers = ["r26"]
+jump_address_on_true = 0x82921688
+
+[[midasm_hook]]
+address = 0x82790288
+name = "ExtraPlayersInvincible"
+registers = ["r31"]
+jump_address_on_true = 0x827901FC
+
+[[midasm_hook]]
+address = 0x82790348
+name = "ExtraPlayersInvincible"
+registers = ["r31"]
+jump_address_on_true = 0x827902BC
+
+[[midasm_hook]]
+address = 0x82790740
+name = "ExtraPlayersInvincible"
+registers = ["r31"]
+jump_address_on_true = 0x827906B4
+
+[[midasm_hook]]
+address = 0x82785528
+name = "ExtraPlayersBird"
+registers = ["r28"]
+jump_address_on_true = 0x82785448
+
+[[midasm_hook]]
+address = 0x827857C8
+name = "ExtraPlayersBird"
+registers = ["r28"]
+jump_address_on_true = 0x827856F8
+
+[[midasm_hook]]
+address = 0x8278592C
+name = "ExtraPlayersBird"
+registers = ["r28"]
+jump_address_on_true = 0x8278585C
