@@ -311,6 +311,14 @@ struct ExtraPlayer {
   // and since when play has run on after it (no cutscene, player 1 not held).
   std::atomic<int64_t> start_spawn_ticks{0};
   std::chrono::steady_clock::time_point start_played_since{};
+  // 35.: when the level's start spawned him, for the check that he doesn't stand inside another player (ticks as
+  // above, 0 none), and since when he does.
+  std::atomic<int64_t> stack_check_ticks{0};
+  std::chrono::steady_clock::time_point stacked_since{};
+  // 35.: the arm the frame hook last saw (a new one starts its own times), and since when he plays on free without
+  // standing inside anyone (frame hook only).
+  int64_t stack_seen_arm = 0;
+  std::chrono::steady_clock::time_point stack_free_since{};
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
@@ -2238,6 +2246,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
     extra.fresh_retries = 0;
     extra.start_spawn_ticks.store(0);  // 29b.: no wait from an earlier level start
     extra.start_played_since = {};
+    extra.stack_check_ticks.store(0);  // 35.
+    extra.stacked_since = {};
     REXLOG_INFO("Extra players: player {}'s figure left the portal; player {} leaves", number, number);
     // 21.: still joined: his next figure comes in without A, or B leaves.
     if (extra.joined) {
@@ -2558,6 +2568,8 @@ REX_HOOK_RAW(sub_827E0700) {
     extra.joined = false;  // 21.: a new session, a new join (as player 2's)
     extra.start_spawn_ticks.store(0);  // 29b.
     extra.start_played_since = {};
+    extra.stack_check_ticks.store(0);  // 35.
+    extra.stacked_since = {};
   }
   ForgetView();
   g_hold_next = false;
@@ -2807,6 +2819,70 @@ bool WaitingForFirst(uint8_t* base, ExtraPlayer& extra, uint32_t third, bool cut
   extra.start_played_since = {};
   return false;
 }
+
+// 35. The level's start (31.) spawns players 3 and 4 by the game's one-place loop, which builds every player's matrix
+// from the same spawn point (sub_8281EEA8 at 0x8281F0F8: sub_8213F118 on the spawn manager's +12/+20 each pass), so
+// player 4 stood inside player 3 (kit run p4gate on fix/p4-spawn-spot, 2026-12-15, Shattered Island: both at 90.0
+// -43.3 10.6 40 s after the load, CoL #183). Players 1 and 2 are left to the game. So for 3 minutes after that spawn,
+// outside cutscenes and not held, an extra player who stands within 0.6 of player 1 or 2 (player 4 also of player 3)
+// and within 1 in height for 1 s steps aside once (gather_hook.cpp: of eight spots 1.5 round his place the one
+// farthest from the others, through the game's Lua like Gather). Only after a level's start: the check ends after 5 s
+// of free play (kPlayedOn, as 29b.) without standing inside anyone, so players who walk into each other later are left
+// alone (code review 2026-12-15: armed for the whole 3 minutes, a later meeting on a bridge moved him). A new level
+// start's arm starts its own times (the frame hook sees the arm change: the spawn's thread may be another), and the
+// check ends only the arm it saw (compare_exchange), so a fresh one written meanwhile stays.
+constexpr auto kStackCheckFor = std::chrono::minutes(3);
+constexpr auto kStackedFor = std::chrono::seconds(1);
+
+bool Stacked(uint8_t* base, uint32_t a, uint32_t b) {
+  const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
+  if (!HeapPointer(ta) || !HeapPointer(tb)) return false;
+  const float dx = WordFloat(base, tb + 52) - WordFloat(base, ta + 52);
+  const float dy = WordFloat(base, tb + 56) - WordFloat(base, ta + 56);
+  const float dz = WordFloat(base, tb + 60) - WordFloat(base, ta + 60);
+  return dx * dx + dy * dy < 0.36f && std::fabs(dz) < 1.0f;
+}
+
+void StartStackCheck(uint8_t* base, int slot, uint32_t third, bool cut, HandClock::time_point now) {
+  ExtraPlayer& extra = g_extras[slot];
+  int64_t at = extra.stack_check_ticks.load();
+  if (at != extra.stack_seen_arm) {
+    extra.stack_seen_arm = at;
+    extra.stacked_since = {};
+    extra.stack_free_since = {};
+  }
+  if (at == 0) return;
+  if (now.time_since_epoch().count() - at >= HandClock::duration(kStackCheckFor).count()) {
+    extra.stack_check_ticks.compare_exchange_strong(at, 0);
+    return;
+  }
+  const bool free = HeapPointer(third) && !cut && !HeldBack(base, third) && !InArena(base) && !InFrontEnd(base);
+  bool stacked = false;
+  if (free) {
+    for (const uint32_t user : {0u, 1u, 3u}) {  // players 1, 2 and 3 (player 3 skips himself)
+      if (user == kExtraUser[slot]) continue;
+      const uint32_t other = PlayerOfUser(base, user);
+      if (HeapPointer(other) && other != third && Stacked(base, third, other)) stacked = true;
+    }
+  }
+  if (!stacked) {
+    extra.stacked_since = {};
+    if (!free) {
+      extra.stack_free_since = {};
+    } else {
+      if (extra.stack_free_since == HandClock::time_point{}) extra.stack_free_since = now;
+      if (now - extra.stack_free_since >= kPlayedOn) extra.stack_check_ticks.compare_exchange_strong(at, 0);
+    }
+    return;
+  }
+  extra.stack_free_since = {};
+  if (extra.stacked_since == HandClock::time_point{}) extra.stacked_since = now;
+  if (now - extra.stacked_since < kStackedFor) return;
+  if (!extra.stack_check_ticks.compare_exchange_strong(at, 0)) return;  // a new level start's arm came meanwhile
+  REXLOG_INFO("Extra players: player {} stands inside another player after the level's start; asking him to step aside",
+              kExtraPlayer[slot]);
+  ssarecomp::RequestExtraAside(kExtraUser[slot]);
+}
 }  // namespace
 
 REX_HOOK_RAW(sub_827EF120) {
@@ -2832,6 +2908,7 @@ REX_HOOK_RAW(sub_827EF120) {
     } else {
       extra.cut_apart_since = {};
     }
+    StartStackCheck(base, slot, third, cut, now);  // 35.
     if (!HeapPointer(third) || cut || base[kHudPlayersHidden] != 0 || InArena(base) ||
         InFrontEnd(base) || HeldBack(base, third)) {
       extra.apart_since = {};
@@ -3328,6 +3405,7 @@ bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
   }
   if (next == 0) return false;
   g_extras[next_slot].start_spawn_ticks.store(HandClock::now().time_since_epoch().count());  // 29b.
+  g_extras[next_slot].stack_check_ticks.store(HandClock::now().time_since_epoch().count());  // 35.
   REXLOG_INFO("Extra players: player {} comes with the level's start (its own spawn, no summon)", next);
   r31.u64 = next;
   return true;
@@ -3355,3 +3433,12 @@ bool ExtraPlayersSpinnerPlayerB(PPCRegister& r28) { return ToNextExtraUser(r28);
 // Debug tool two_player_loops.py found the loop (2026-12-14). r31 is only the lookup's argument; after the loop the
 // function returns.
 bool ExtraPlayersRumbleAll(PPCRegister& r31) { return ToNextExtraUser(r31); }
+
+// ---- 34. Turrets look at players 3 and 4 too -----------------------------------------------------------------------
+// CoL #183 (LogicalMarcochip 2026-12-07): player 3 couldn't use turrets. lux::SpyroReadyAimFire (vtable 0x820AEF90, its
+// name in the table right after the turret parts' names) sends every player's handle (event 0x6848DEB2 / 0xD5D636C1,
+// sub_82205238) to each object in its list, in one loop over sub_82821220(r30) for r30 = 0 and 1 (sub_82773478,
+// 827734C0..827736FC); a player whose check sub_8276FEE8 (the same lookup, then a distance to the object) fails is
+// skipped. Found by the class list of two-player loops (2026-12-15). r30 is only the lookups' argument; after the loop the
+// function frees its list and returns.
+bool ExtraPlayersReadyAimFire(PPCRegister& r30) { return ToNextExtraUser(r30); }

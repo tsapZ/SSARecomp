@@ -116,6 +116,7 @@ constexpr const char* kSeePlayerThree =
 std::atomic<uint32_t> g_main_state{0};
 std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
 std::atomic<uint32_t> g_follow{0};   // RequestExtraToFirst: bit u: user u's player to player 1 at the next frame
+std::atomic<uint32_t> g_aside{0};    // RequestExtraAside: bit u: user u's player one step aside at the next frame
 
 uint32_t Load32(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
 void Store32(uint8_t* base, uint32_t address, uint32_t value) {
@@ -222,6 +223,42 @@ void RequestExtraToFirst(uint32_t user) {
   if (user < 32) g_follow.fetch_or(1u << user, std::memory_order_relaxed);
 }
 
+void RequestExtraAside(uint32_t user) {
+  if (user < 32) g_aside.fetch_or(1u << user, std::memory_order_relaxed);
+}
+
+// Lua that sets bx, by to the one of eight spots 1.5 round the Lua locals x, y that is farthest from every other
+// placed player (the user's own player left out). CoL #183 (2026-12-15): player 4 came back inside player 1 after a
+// level's opening scene, at the bare midpoint (his step was 0, only player 3 had one). No math library needed: the
+// eight directions are written out. Player 4 scans them from the opposite side: both extra players usually move in
+// the same frame, where one may not see the other's new place yet, and a tie (one other player alone, every spot
+// equally far) then puts them across from each other, not on one spot (code review).
+static std::string FreeSpotLua(uint32_t user) {
+  return fmt::format(
+      "local dx = {{1, 0.7071, 0, -0.7071, -1, -0.7071, 0, 0.7071}} "
+      "local dy = {{0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071}} "
+      "local bx, by, best = x + 1.5, y, -1 "
+      "for j = 1, 8 do "
+      "  local k = j + {1} if k > 8 then k = k - 8 end "
+      "  local cx, cy = x + 1.5 * dx[k], y + 1.5 * dy[k] "
+      "  local near = 1e9 "
+      "  for i = 0, 3 do "
+      "    if i ~= {0} then "
+      "      local g, o = pcall(player_obj, i) "
+      "      if g and o then "
+      "        local okp, ox, oy, oz = pcall(o.position) "
+      "        if okp and type(ox) == 'number' and (ox ~= 0 or oy ~= 0 or oz ~= 0) then "
+      "          local d = (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy) "
+      "          if d < near then near = d end "
+      "        end "
+      "      end "
+      "    end "
+      "  end "
+      "  if near > best then bx, by, best = cx, cy, near end "
+      "end ",
+      user, user == 2 ? 4 : 0);
+}
+
 void GatherFrame(PPCContext& ctx, uint8_t* base) {
   // 31. The object scripts' entity.lua helpers getNearestPlayer and isThereAPlayer look at player_obj(0) and (1)
   // only (the text in every level archive; 26 levels call getNearestPlayer: the hub's cutscene triggers and NPCs,
@@ -313,16 +350,37 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "    if bz > z then z = bz end "
         "    mid = true "
         "  end "
-        "end "
-        "if not mid then x = x + 1.5 end "
-        // Player 4 1.5 to the side of player 3's spot, not inside him (code review 2026-12-09).
-        "y = y + {1} "
+        "end ",
+        user) +
+        FreeSpotLua(user) +  // beside player 1, or across the line between players 1 and 2
+        "x, y = bx, by "
         "z = z + 0.5 "
         "p.position(x, y, z) "
-        "return string.format('to %.2f %.2f %.2f', x, y, z)",
-        user, user == 2 ? "1.5" : "0");
+        "return string.format('to %.2f %.2f %.2f', x, y, z)";
     REXLOG_INFO("Extra players: player {} to player 1 after a cutscene left him: {}", PlayerNumber(user),
                 RunChunk(ctx, base, follow));
+  }
+  // 35. (extra_players_hook.cpp): an extra player who stands inside another player after the level's start steps
+  // aside: of eight spots 1.5 round his own place the one farthest from the others, 0.5 up, so he drops onto the
+  // ground. The follow's checks; a request that fails them is dropped.
+  const uint32_t aside_users = g_aside.load(std::memory_order_relaxed) ? g_aside.exchange(0) : 0;
+  for (uint32_t user = 2; user < 4 && aside_users; ++user) {
+    if (!(aside_users & (1u << user))) continue;
+    if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) {
+      REXLOG_INFO("Extra players: player {}'s step aside dropped: not in play any more", PlayerNumber(user));
+      continue;
+    }
+    const std::string aside = fmt::format(
+        "local got, p = pcall(player_obj, {0}) "
+        "if not got or not p then return 'no such player' end "
+        "local x, y, z = p.position() "
+        "if type(x) ~= 'number' or (x == 0 and y == 0 and z == 0) then return 'not placed' end ",
+        user) +
+        FreeSpotLua(user) +
+        "p.position(bx, by, z + 0.5) "
+        "return string.format('to %.2f %.2f %.2f', bx, by, z + 0.5)";
+    REXLOG_INFO("Extra players: player {} stood inside another player after the level's start, steps aside: {}",
+                PlayerNumber(user), RunChunk(ctx, base, aside));
   }
   if (g_pending.load(std::memory_order_relaxed) == 0) return;  // every frame: a plain read
   const uint32_t pending = g_pending.exchange(0, std::memory_order_relaxed);
@@ -349,10 +407,18 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
       "if not ok or not me then return 'no Skylander for that player' end "
       "local x, y, z = me.position() "
       "local moved = 0 "
+      // Each one 1.5 from the presser, a third of a turn apart, 0.5 up so he drops onto the ground. On the presser's
+      // own spot player 4 stayed inside him (CoL #183, 2026-12-15).
+      "local ox = {{1.5, -0.75, -0.75}} "
+      "local oy = {{0, 1.299, -1.299}} "
       "for i = 0, 3 do "
       "  if i ~= {1} and i ~= {0} then "
       "    local got, p = pcall(player_obj, i) "
-      "    if got and p then p.position(x, y, z) moved = moved + 1 end "
+      "    if got and p then "
+      "      local n = moved + 1 if n > 3 then n = 3 end "
+      "      p.position(x + ox[n], y + oy[n], z + 0.5) "
+      "      moved = moved + 1 "
+      "    end "
       "  end "
       "end "
       "return string.format('%d moved to %.2f %.2f %.2f', moved, x, y, z)",
