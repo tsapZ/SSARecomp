@@ -314,13 +314,35 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "    mid = true "
         "  end "
         "end "
-        "if not mid then x = x + 1.5 end "
-        // Player 4 1.5 to the side of player 3's spot, not inside him (code review 2026-12-09).
-        "y = y + {1} "
+        // Then of eight spots 1.5 round that point the one farthest from every other placed player: beside player 1,
+        // or across the line between players 1 and 2. CoL #183 (2026-12-15): player 4 came back inside player 1 after
+        // a level's opening scene, at the bare midpoint (his step was 0, only player 3 had one). No math library
+        // needed: the eight directions are written out.
+        "local dx = {{1, 0.7071, 0, -0.7071, -1, -0.7071, 0, 0.7071}} "
+        "local dy = {{0, 0.7071, 1, 0.7071, 0, -0.7071, -1, -0.7071}} "
+        "local bx, by, best = x + 1.5, y, -1 "
+        "for k = 1, 8 do "
+        "  local cx, cy = x + 1.5 * dx[k], y + 1.5 * dy[k] "
+        "  local near = 1e9 "
+        "  for i = 0, 3 do "
+        "    if i ~= {0} then "
+        "      local g, o = pcall(player_obj, i) "
+        "      if g and o then "
+        "        local ox, oy, oz = o.position() "
+        "        if type(ox) == 'number' and (ox ~= 0 or oy ~= 0 or oz ~= 0) then "
+        "          local d = (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy) "
+        "          if d < near then near = d end "
+        "        end "
+        "      end "
+        "    end "
+        "  end "
+        "  if near > best then bx, by, best = cx, cy, near end "
+        "end "
+        "x, y = bx, by "
         "z = z + 0.5 "
         "p.position(x, y, z) "
         "return string.format('to %.2f %.2f %.2f', x, y, z)",
-        user, user == 2 ? "1.5" : "0");
+        user);
     REXLOG_INFO("Extra players: player {} to player 1 after a cutscene left him: {}", PlayerNumber(user),
                 RunChunk(ctx, base, follow));
   }
@@ -349,10 +371,18 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
       "if not ok or not me then return 'no Skylander for that player' end "
       "local x, y, z = me.position() "
       "local moved = 0 "
+      // Each one 1.5 from the presser, a third of a turn apart, 0.5 up so he drops onto the ground. On the presser's
+      // own spot player 4 stayed inside him (CoL #183, 2026-12-15).
+      "local ox = {{1.5, -0.75, -0.75}} "
+      "local oy = {{0, 1.299, -1.299}} "
       "for i = 0, 3 do "
       "  if i ~= {1} and i ~= {0} then "
       "    local got, p = pcall(player_obj, i) "
-      "    if got and p then p.position(x, y, z) moved = moved + 1 end "
+      "    if got and p then "
+      "      local n = moved + 1 if n > 3 then n = 3 end "
+      "      p.position(x + ox[n], y + oy[n], z + 0.5) "
+      "      moved = moved + 1 "
+      "    end "
       "  end "
       "end "
       "return string.format('%d moved to %.2f %.2f %.2f', moved, x, y, z)",
