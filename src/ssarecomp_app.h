@@ -377,6 +377,11 @@ class SsarecompApp : public rex::ReXApp {
 
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     skylanders::RegisterPortalMenu(drawer, &app_context(), immediate_drawer());
+    // The Skylander stays on while the portal menu is open and comes off only when another Skylander is picked: lifted
+    // at the menu's start, a magic item swap put it back on and the game played its arrival again (Core of Light
+    // #249). The game pauses behind the menu instead (its own pause menu, Start; B before a swap), as in Giants.
+    skylanders::KeepSkylanderOnWhileMenuOpen(true);
+    skylanders::PauseGameWhileMenuOpen(true);
     // The portal menu's options (shown games, only my figures) go into the settings file.
     skylanders::SetPortalMenuConfigPath(settings_path_);
     // L3 + R3 or F9: which controller plays as which player.
