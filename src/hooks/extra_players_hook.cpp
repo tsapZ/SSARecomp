@@ -3480,3 +3480,54 @@ bool ExtraPlayersPlayerTracker(PPCRegister& r26) { return ToNextExtraUser(r26); 
 bool ExtraPlayersInvincible(PPCRegister& r31) { return ToNextExtraUser(r31); }
 
 bool ExtraPlayersBird(PPCRegister& r28) { return ToNextExtraUser(r28); }
+
+// ---- 38. The idle timer, followers, the anvil's jolt, the shark's hold and the train see players 3 and 4 ------------
+// More loops over sub_82821220(counter) for 0 and 1 (2026-12-16), read as in part 37 and checked for a second array
+// beside the counter (loop_side_walks.py: lux::MagicItemPotion sub_82653E08 and lux::MagicItemZapper sub_828A8378 /
+// sub_828A8BA0 keep one effect per player in places for two, so they stay out):
+// - sub_82825CA0: +4 of sub_82808C60()'s object is the time since anyone played; a player's stick or buttons set it to 0.
+//   With only player 3 moving it ran on.
+// - lux::SplineFollowPlayerObj sub_827D8B68: the nearest player's place along its path.
+// - lux::MagicItemAnvil sub_828AE510: the jolt for each player near an anvil that lands.
+// - lux::SpyroShark sub_82788F20: [[player+408]+4]+36 of every player, 0.0 while it has one in its mouth, 1.0 after.
+// - lux::SpyroTrainPassenger: sub_8299CAA0 hides the players when the ride starts (model flag 1, no collision),
+//   sub_8299BDC0 shows them again at its end. The ride's own count of riders stays at players 1 and 2: it checks for 2.
+bool ExtraPlayersIdleTimer(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersSplineFollow(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersAnvilJolt(PPCRegister& r30) { return ToNextExtraUser(r30); }
+
+bool ExtraPlayersSharkHold(PPCRegister& counter) { return ToNextExtraUser(counter); }
+
+bool ExtraPlayersTrainHide(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+// ---- 39. The healing item heals players 3 and 4 --------------------------------------------------------------------
+// lux::MagicItemRegeneration (vtable 0x820B969C) heals in its update sub_8298CA28, one block of code for player 1 and one
+// for player 2 (2026-12-16). Runs at 0x8298D1FC, where both end (also when the item isn't running, its byte +53, or there
+// is no player 2): true sends the game back to the start of player 2's block, with index 1 read as the next extra
+// player's control user until the hook is here again. The other items' effects are for everyone (the potion and the shield
+// set a flag the game reads for any player) or show something on players 1 and 2 only.
+bool ExtraPlayersHealingItem(PPCRegister& item) {
+  thread_local uint32_t user = 0;  // the extra player whose pass just ended, 0: the game's own two
+  thread_local bool was_remap = false;
+  thread_local uint32_t was_index = 1;
+  if (user == 0) {
+    if (!On() || !AnyExtraPlaying() || Base()[item.u32 + 53] == 0) return false;
+    was_remap = g_line_remap;
+    was_index = g_line_index[1];
+  }
+  const int next = NextExtraIndex(Base(), user == 0 ? 2 : user + 1, true);
+  if (next < 0) {
+    if (user != 0) {
+      g_line_remap = was_remap;
+      g_line_index[1] = was_index;
+      user = 0;
+    }
+    return false;
+  }
+  user = uint32_t(next);
+  g_line_index[1] = user;
+  g_line_remap = true;
+  return true;
+}

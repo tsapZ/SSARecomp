@@ -1652,3 +1652,67 @@ address = 0x8278592C
 name = "ExtraPlayersBird"
 registers = ["r28"]
 jump_address_on_true = 0x8278585C
+
+# Extra players 38 (CoL #183, 2026-12-16): five more kinds of loops that took players 1 and 2 only, hooked on their
+# compare as part 37. In order: sub_82825CA0 (the time since anyone played: any stick or button of a player sets it back
+# to 0); lux::SplineFollowPlayerObj sub_827D8B68 (goes along its path to the nearest player); lux::MagicItemAnvil
+# sub_828AE510 (the jolt for players near an anvil that lands); lux::SpyroShark sub_82788F20 (a value on every player
+# while it has one in its mouth, set in one event and taken back in another: two loops, always both);
+# lux::SpyroTrainPassenger sub_8299CAA0 (hides the players when the ride starts) and sub_8299BDC0 (shows them at its
+# end), also always both. Left as it is: the ride's count of its riders (0x8299BE8C), which the game compares with 2.
+# Safe: the counter is only the lookup's argument and set anew (or never read) after the loop, and no loop walks a second
+# array beside it (loop_side_walks.py; the potion and the lightning item do, with places for two players).
+[[midasm_hook]]
+address = 0x82825E50
+name = "ExtraPlayersIdleTimer"
+registers = ["r29"]
+jump_address_on_true = 0x82825D18
+
+[[midasm_hook]]
+address = 0x827D8C2C
+name = "ExtraPlayersSplineFollow"
+registers = ["r29"]
+jump_address_on_true = 0x827D8BD4
+
+[[midasm_hook]]
+address = 0x828AE7A4
+name = "ExtraPlayersAnvilJolt"
+registers = ["r30"]
+jump_address_on_true = 0x828AE700
+
+[[midasm_hook]]
+address = 0x82789270
+name = "ExtraPlayersSharkHold"
+registers = ["r31"]
+jump_address_on_true = 0x82789238
+
+[[midasm_hook]]
+address = 0x82789420
+name = "ExtraPlayersSharkHold"
+registers = ["r30"]
+jump_address_on_true = 0x827893E8
+
+[[midasm_hook]]
+address = 0x8299CB58
+name = "ExtraPlayersTrainHide"
+registers = ["r29"]
+jump_address_on_true = 0x8299CAF4
+
+[[midasm_hook]]
+address = 0x8299BF80
+name = "ExtraPlayersTrainHide"
+registers = ["r29"]
+jump_address_on_true = 0x8299BEDC
+
+# Extra players 39 (CoL #183, 2026-12-16): the healing item, lux::MagicItemRegeneration. Its update sub_8298CA28 adds +116
+# to the health of player 1 and then of player 2 every +112 seconds, one block of code for each (0x8298CFB4 and
+# 0x8298D0D8, each with its own sub_82821220 lookups: health +688 by sub_82826C20, which keeps it between 0 and the
+# maximum, and the number over the head); players 3 and 4 got nothing. 0x8298D1FC is where both blocks end and the timer
+# is set back to 0. There the hook sends the game through player 2's block again, once per extra player who plays and
+# isn't resting, with index 1 read as his control user (the remap of sub_82821220, part 14). Safe: the block sets every
+# register it uses but r29 (the item) and r30 (the constants), which stay; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x8298D1FC
+name = "ExtraPlayersHealingItem"
+registers = ["r29"]
+jump_address_on_true = 0x8298D0D8
