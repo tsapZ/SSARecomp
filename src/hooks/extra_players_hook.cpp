@@ -2077,6 +2077,16 @@ void EndExtraRestScreen(PPCContext& __restrict ctx, uint8_t* base, uint32_t mgr,
 constexpr uint32_t kGamePads = 0x82BC8DE8;
 constexpr uint32_t kGamePadSize = 252;
 constexpr uint32_t kGamePadPort = 4;
+// An extra player's place is taken: he is in the world, given, joined (his figure may be off), or out of health.
+bool ExtraTaken(uint8_t* base, int slot) {
+  const ExtraPlayer& extra = g_extras[slot];
+  return extra.player || extra.joined || extra.resting || PlayerOfUser(base, kExtraUser[slot]) != 0;
+}
+
+// The guests the game sees now (SetGuestHomesLive's bits), kept through a level load; a new session starts with 0x3.
+constexpr uint32_t kTwoPlayersLive = 0x3u;  // users 0 and 1
+uint32_t g_guests_live = kTwoPlayersLive;
+
 void KeepExtraPort(uint8_t* base, uint32_t user, uint32_t game_slots) {
   uint32_t ports[4];
   for (uint32_t s = 0; s < 4; ++s) ports[s] = Word(base, kGamePads + kGamePadSize * s + kGamePadPort);
@@ -2101,11 +2111,19 @@ void KeepExtraPort(uint8_t* base, uint32_t user, uint32_t game_slots) {
   // follows that slot again (nullopt), as on the Players screen. 2026-12-14: only the first guest's pad ("NPAD") was
   // left out; the second guest's (player 3) was swapped to player 2 and back 13 times at the join screen, and its A
   // never reached player 3's join.
+  // With a guest on either of the two users no controller moves at all: the press was the guest's, or the other place is
+  // a guest's. Half of the swap gave the host's player 2 controller to player 3 (code review 2026-12-17).
   std::vector<skylanders::menu_input::ConnectedDevice> to_other, to_third;
+  bool guest_there = false;
   for (const skylanders::menu_input::ConnectedDevice& device : skylanders::menu_input::ConnectedDevices()) {
+    if (device.guest && (device.user == user || device.user == other)) guest_there = true;
     if (device.keyboard || device.guest) continue;
     if (device.user == user) to_other.push_back(device);
     else if (device.user == other) to_third.push_back(device);
+  }
+  if (guest_there) {
+    to_other.clear();
+    to_third.clear();
   }
   auto move = [](const skylanders::menu_input::ConnectedDevice& device, uint32_t user) {
     skylanders::menu_input::SetDevicePlayer(device.id,
@@ -2234,13 +2252,16 @@ REX_HOOK_RAW(sub_8264A2D0) {
   // A co-op guest for player 3 or 4 (skylanders-portal network_pad.cpp, users 3 and 2) reaches the game once the
   // player before his is in, or he is: the game's join of player 2 takes A from any controller, and a guest there for
   // player 3 started player 2's join on whoever had player 2's controller (code review 2026-12-14). Player 2's guest
-  // (user 1) always; the host's own controllers aren't guests and stay as they are.
+  // (user 1) always; the host's own controllers aren't guests and stay as they are. "In" also without an object in the
+  // world (ExtraTaken): player 3 out of health kept player 4's guest from joining, and a guest whose figure was off
+  // could not leave with B (code review 2026-12-17). While a level loads nobody has an object: who was live stays so,
+  // or a button held into the level did nothing until let go and pressed again.
   {
-    uint32_t live = 0x3u;  // users 0 and 1
-    if (PlayerOfUser(base, 1) || PlayerOfUser(base, kExtraUser[0])) live |= 1u << kExtraUser[0];
-    if (playable > 1 && (PlayerOfUser(base, kExtraUser[0]) || PlayerOfUser(base, kExtraUser[1]))) {
-      live |= 1u << kExtraUser[1];
-    }
+    uint32_t live = kTwoPlayersLive;
+    if (PlayerOfUser(base, 1) || ExtraTaken(base, 0)) live |= 1u << kExtraUser[0];
+    if (playable > 1 && (ExtraTaken(base, 0) || ExtraTaken(base, 1))) live |= 1u << kExtraUser[1];
+    if (Word(base, kGameState) != 2) live |= g_guests_live;
+    g_guests_live = live;
     skylanders::menu_input::SetGuestHomesLive(live);
   }
   for (int slot = 0; slot < playable; ++slot) {
@@ -2590,6 +2611,7 @@ REX_HOOK_RAW(sub_827E0700) {
     SeedSessionBlock(base, g_session_block);
   }
   for (uint32_t& given : g_given) given = 0;
+  g_guests_live = kTwoPlayersLive;
   for (ExtraPlayer& extra : g_extras) {
     extra.player = false;
     extra.resting = false;
@@ -3153,9 +3175,13 @@ constexpr uint32_t kComboAnim = 0x73DE3B35u;
 std::atomic<bool> g_combo_shown[kExtras] = {};
 }  // namespace
 void ExtraPlayersCombo(PPCRegister& last_hit, PPCRegister& character) {
-  if ((last_hit.u32 & 0xFFu) == 0 || !On()) return;
-  const int slot = SlotOfUser(uint32_t(UserIndex(Base(), character.u32)));
-  if (slot >= 0) g_combo_shown[slot] = true;
+  if ((last_hit.u32 & 0xFFu) == 0 || !On() || character.u32 == 0) return;
+  // By the player list, as the game's own two lookups: other characters run this state too, and the companion's
+  // control component may answer with player 4's user (code review 2026-12-17).
+  uint8_t* base = Base();
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (PlayerOfUser(base, kExtraUser[slot]) == character.u32) g_combo_shown[slot] = true;
+  }
 }
 
 extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
@@ -3165,6 +3191,10 @@ REX_HOOK_RAW(sub_826D4788) {
   const double dt = ctx.f1.f64;
   __imp__sub_826D4788(ctx, base);
   if (hud != kHudMenu || g_hud2_failed || !On()) return;
+  // A combo noted for a player who went away since (his last hit, then out of health): not when he comes back.
+  for (int slot = 0; slot < kExtras; ++slot) {
+    if (!g_extras[slot].present) g_combo_shown[slot] = false;
+  }
   // Built once an extra player is there, in play.
   if (!g_hud2 && ((!g_extras[0].present && !g_extras[1].present) || Word(base, kGameState) != 2)) return;
   const uint64_t r3 = ctx.r3.u64;
