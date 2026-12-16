@@ -982,3 +982,7 @@ above and docs/roadmap.md.
 ## 2026-12-15: shared libraries
 
 - Player 3 plays with the third controller and player 4 with the fourth, and their stats pages show their own Skylander; players 3 and 4 no longer appear inside another player (CoL #183)
+
+## 2026-12-16: shared libraries
+
+- Portal menu: a trap's list shows the villains you have caught first; the card stands for the trap put on last
