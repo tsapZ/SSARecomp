@@ -2096,13 +2096,14 @@ void KeepExtraPort(uint8_t* base, uint32_t user, uint32_t game_slots) {
     }
     return;
   }
-  // Controllers only: the keyboard keeps its player (keyboard_player), and so does the co-op guest's network pad
-  // (skylanders-portal network_pad.cpp, device "NPAD", always player 2). A device moved to its own connection slot
-  // follows that slot again (nullopt), as on the Players screen.
-  constexpr uint64_t kNetworkPad = 0x4E504144;
+  // Controllers only: the keyboard keeps its player (keyboard_player), and so do the co-op guests' network pads
+  // (skylanders-portal network_pad.cpp, one per guest: players 2, 3 and 4). A device moved to its own connection slot
+  // follows that slot again (nullopt), as on the Players screen. 2026-12-14: only the first guest's pad ("NPAD") was
+  // left out; the second guest's (player 3) was swapped to player 2 and back 13 times at the join screen, and its A
+  // never reached player 3's join.
   std::vector<skylanders::menu_input::ConnectedDevice> to_other, to_third;
   for (const skylanders::menu_input::ConnectedDevice& device : skylanders::menu_input::ConnectedDevices()) {
-    if (device.keyboard || uint64_t(device.id) == kNetworkPad) continue;
+    if (device.keyboard || device.guest) continue;
     if (device.user == user) to_other.push_back(device);
     else if (device.user == other) to_third.push_back(device);
   }
@@ -2120,9 +2121,26 @@ void KeepExtraPort(uint8_t* base, uint32_t user, uint32_t game_slots) {
   skylanders::menu_input::TakeUserPresses(other);
   const int slot = SlotOfUser(user);
   const uint32_t number = slot >= 0 ? kExtraPlayer[slot] : user + 1;
+  // Once per 10 s for the same swap: a co-op guest as player 3 pressing A while player 2 hasn't joined makes the game
+  // hand player 2 port 3 on every press, and with the guest pads left where they are nothing moves (2026-12-14, two
+  // guests: 352 lines in 90 s).
+  static uint64_t last_key = ~0ull;
+  static std::chrono::steady_clock::time_point last_said{};
+  static int repeats = 0;
+  const uint64_t key = uint64_t(other) | uint64_t(user) << 8 | uint64_t(to_other.size()) << 16 |
+                       uint64_t(to_third.size()) << 24;
+  const auto now = std::chrono::steady_clock::now();
+  if (key == last_key && now - last_said < std::chrono::seconds(10)) {
+    ++repeats;
+    return;
+  }
   REXLOG_INFO("Extra players: the game gave player {} player {}'s controller port {}; the controllers changed places "
-              "instead ({} to player {}, {} to player {}), player {} keeps port {}", other + 1, number, user,
-              to_other.size(), other + 1, to_third.size(), number, number, user);
+              "instead ({} to player {}, {} to player {}), player {} keeps port {}{}", other + 1, number, user,
+              to_other.size(), other + 1, to_third.size(), number, number, user,
+              repeats ? fmt::format(" ({} more times since the last line)", repeats) : std::string());
+  last_key = key;
+  last_said = now;
+  repeats = 0;
 }
 void KeepExtraPorts(uint8_t* base) {
   if (PlayableExtras() > 1) {
@@ -2213,6 +2231,18 @@ REX_HOOK_RAW(sub_8264A2D0) {
   WatchJoinScreen(base, playable, now);  // 34.: a log line when the join screen stands still
   // 21.: taken every frame, so a press from long before a join is due doesn't count then.
   KeepExtraPorts(base);  // 30.: before the extra players' presses are taken
+  // A co-op guest for player 3 or 4 (skylanders-portal network_pad.cpp, users 3 and 2) reaches the game once the
+  // player before his is in, or he is: the game's join of player 2 takes A from any controller, and a guest there for
+  // player 3 started player 2's join on whoever had player 2's controller (code review 2026-12-14). Player 2's guest
+  // (user 1) always; the host's own controllers aren't guests and stay as they are.
+  {
+    uint32_t live = 0x3u;  // users 0 and 1
+    if (PlayerOfUser(base, 1) || PlayerOfUser(base, kExtraUser[0])) live |= 1u << kExtraUser[0];
+    if (playable > 1 && (PlayerOfUser(base, kExtraUser[0]) || PlayerOfUser(base, kExtraUser[1]))) {
+      live |= 1u << kExtraUser[1];
+    }
+    skylanders::menu_input::SetGuestHomesLive(live);
+  }
   for (int slot = 0; slot < playable; ++slot) {
     g_extras[slot].presses = skylanders::menu_input::TakeUserPresses(kExtraUser[slot]);
   }
