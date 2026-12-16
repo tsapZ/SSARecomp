@@ -1716,3 +1716,13 @@ address = 0x8298D1FC
 name = "ExtraPlayersHealingItem"
 registers = ["r29"]
 jump_address_on_true = 0x8298D0D8
+
+# Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
+# its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
+# sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11
+# (0x828BCEC4 itself is a branch target). Safe: the hook only reads both registers and notes the player; the HUD's update
+# starts the animation on the second HUD.
+[[midasm_hook]]
+address = 0x828BCEC8
+name = "ExtraPlayersCombo"
+registers = ["r11", "r28"]

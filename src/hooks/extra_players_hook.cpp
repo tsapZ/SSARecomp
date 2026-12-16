@@ -3006,6 +3006,11 @@ REX_HOOK_RAW(sub_827EF120) {
 //   game parks there would slide into view).
 // - Record 8 stayed the same through kit runs over many level changes (2026-12-08, one build each run); should it ever
 //   change, the second HUD is dropped and the lib's panel comes back rather than writing into a freed record.
+// - The combo text of players 1 and 2 (items P1_Combo and P2_Combo, shown at x -250 / 250, y -90) has its place right
+//   above their panel, where player 3's and 4's are now: player 2's "Combo!" looked like player 4's (the owner,
+//   2026-12-16). While the panel above is shown it goes beside its own player's panel, towards the middle. The text's
+//   matrix has 2.0 as the position row's w (item +828; measured, the others' moves fit a 1.0), so a page's move counts
+//   twice for it: each move is divided by it, also for players 3 and 4's own text above their panels.
 // If the second HUD can't be made, the lib's panel stays.
 namespace {
 constexpr uint32_t kUiSystem = 0x82C590B0u;
@@ -3016,8 +3021,12 @@ constexpr uint32_t kPageP2 = 0xE65322EDu;   // crc32("HUDpage_P2"): player 2's p
 // An extra player whose page the second HUD draws: there, or resting (18.: his panel stays on its last frame).
 bool PageShown(int slot) { return g_extras[slot].present || g_extras[slot].resting; }
 constexpr float kSecondHudRise = 76.0f;     // layout units (480 high, y up): just above player 1's panel (120 left a gap)
+constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Combo"), crc32("P2_Combo")
+constexpr float kComboAside = 150.0f;       // from above the panel to beside it: the bar ends at x -151 / 151
+constexpr float kComboDown = -52.0f;        // to the health bar's height (y -142)
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
 constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
+constexpr uint32_t kExtraPage[kExtras] = {704, 708};  // a HUD's HUDpage_P1 / _P2: players 3 and 4's on the second one
 uint32_t g_hud2 = 0;                        // the second UIHUDMenu, 0 until made
 uint32_t g_hud2_record = 0;                 // its record (UI record 8) as loaded
 bool g_hud2_failed = false;
@@ -3032,6 +3041,9 @@ struct Hud2Bind {
   bool item;
 };
 std::vector<Hud2Bind> g_hud2_binds;
+
+uint32_t g_combo_record = 0;                // the HUD's own record the first two items below were found in
+uint32_t g_combo_items[2][2] = {};          // P1_Combo and P2_Combo of the HUD's own record and of the second HUD's
 
 uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
 bool GameHudForThird() { return g_hud2 != 0; }
@@ -3131,6 +3143,22 @@ bool BuildSecondHud(PPCContext& ctx, uint8_t* base) {
 }
 }  // namespace
 
+// The combo text: an attack's state with its byte +565 set (the last hit of a combo) starts animation 73DE3B35 on the
+// panel of the player whose character it is, sub_828BCB88 at 0x828BCEC4: player 1's page, else player 2's, else none, so
+// a combo of player 3 or 4 showed nothing (the owner asked, 2026-12-16; Stealth Elf as player 4). This hook right after
+// the byte's load only notes whose combo it was; the HUD's update below starts the same animation on his page of the
+// second HUD.
+namespace {
+constexpr uint32_t kComboAnim = 0x73DE3B35u;
+std::atomic<bool> g_combo_shown[kExtras] = {};
+}  // namespace
+void ExtraPlayersCombo(PPCRegister& last_hit, PPCRegister& character) {
+  if ((last_hit.u32 & 0xFFu) == 0 || !On()) return;
+  const int slot = SlotOfUser(uint32_t(UserIndex(Base(), character.u32)));
+  if (slot >= 0) g_combo_shown[slot] = true;
+}
+
+extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
 extern "C" void __imp__sub_826D4788(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_826D4788) {
   const uint32_t hud = ctx.r3.u32;
@@ -3148,8 +3176,22 @@ REX_HOOK_RAW(sub_826D4788) {
     g_hud2_dropped = true;
   } else if (g_hud2 || BuildSecondHud(ctx, base)) {
     const uint32_t record0 = UiRecord(base, 0);
-    if (HeapPointer(record0))
+    if (HeapPointer(record0)) {
       std::memcpy(base + g_hud2_record + kRecordFlags, base + record0 + kRecordFlags, kRecordFlagCount);
+      if (record0 != g_combo_record) {
+        for (int hud = 0; hud < 2; ++hud) {
+          for (int panel = 0; panel < 2; ++panel) {
+            ctx.r3.u64 = hud ? g_hud2_record : record0;
+            ctx.r4.u64 = kComboItems[panel];
+            sub_82678120(ctx, base);
+            g_combo_items[hud][panel] = ctx.r3.u32;
+          }
+        }
+        g_combo_record = record0;
+        REXLOG_INFO("Extra players: the combo texts are {:08X} {:08X}, the extra players' {:08X} {:08X}",
+                    g_combo_items[0][0], g_combo_items[0][1], g_combo_items[1][0], g_combo_items[1][1]);
+      }
+    }
     if (g_extras[0].present || g_extras[1].present) {
       // 28.: a panel's gold text is set once, then its latch (+1066 panel 0, player 3's; +1067 panel 1, player 4's)
       // skips it until the game's gold event clears it, which reaches only its own HUD: cleared here when his gold
@@ -3172,6 +3214,17 @@ REX_HOOK_RAW(sub_826D4788) {
       ctx.f1.f64 = dt;
       sub_826D4788(ctx, base);
       g_hud2_names = false;
+      for (int slot = 0; slot < kExtras; ++slot) {
+        if (!g_combo_shown[slot].exchange(false) || !PageShown(slot)) continue;
+        // The second HUD sits in a LazyBlock below the heap (0x3xxxxxxx), where Word() reads 0: read it directly.
+        const uint32_t page = rex::memory::load_and_swap<uint32_t>(base + g_hud2 + kExtraPage[slot]);
+        if (!HeapPointer(page)) continue;
+        ctx.r3.u64 = page;
+        ctx.r4.u64 = kComboAnim;
+        ctx.r5.u64 = 0;
+        ctx.r6.u64 = 0;
+        sub_8267E1A0(ctx, base);
+      }
     }
   }
   ctx.r3.u64 = r3;
@@ -3197,6 +3250,24 @@ REX_HOOK_RAW(sub_826807F0) {
   g_hud2_drawing = false;
 }
 
+namespace {
+// The page's matrix times a move (row vectors: each row's x and y gain its w times the move), switched on if it was off.
+void MovePage(uint8_t* base, uint32_t page, float dx, float dy) {
+  auto get = [&](uint32_t off) { return rex::memory::load_and_swap<float>(base + page + off); };
+  auto set = [&](uint32_t off, float v) { rex::memory::store_and_swap<float>(base + page + off, v); };
+  if (base[page + 43] == 0) {
+    for (uint32_t i = 0; i < 16; ++i) set(48 + 4 * i, i % 5 == 0 ? 1.0f : 0.0f);
+    base[page + 43] = 1;
+  }
+  for (uint32_t row = 0; row < 4; ++row) {
+    const uint32_t r = 48 + 16 * row;
+    const float w = get(r + 12);
+    if (dx != 0.0f) set(r, get(r) + w * dx);
+    set(r + 4, get(r + 4) + w * dy);
+  }
+}
+}  // namespace
+
 // A page of record 8: player 3's (HUDpage_P1) and player 4's (HUDpage_P2) while each is shown, its matrix moved up
 // for this draw and put back after.
 extern "C" void __imp__sub_82680460(PPCContext& __restrict ctx, uint8_t* base);
@@ -3212,16 +3283,7 @@ REX_HOOK_RAW(sub_82680460) {
   uint8_t saved[65];
   saved[0] = base[page + 43];
   std::memcpy(saved + 1, base + page + 48, 64);
-  auto get = [&](uint32_t off) { return rex::memory::load_and_swap<float>(base + page + off); };
-  auto set = [&](uint32_t off, float v) { rex::memory::store_and_swap<float>(base + page + off, v); };
-  if (base[page + 43] == 0) {
-    for (uint32_t i = 0; i < 16; ++i) set(48 + 4 * i, i % 5 == 0 ? 1.0f : 0.0f);
-    base[page + 43] = 1;
-  }
-  for (uint32_t row = 0; row < 4; ++row) {  // times a move up (row vectors: each row's y gains its w times the rise)
-    const uint32_t r = 48 + 16 * row;
-    set(r + 4, get(r + 4) + get(r + 12) * kSecondHudRise);
-  }
+  MovePage(base, page, 0.0f, kSecondHudRise);
   __imp__sub_82680460(ctx, base);
   base[page + 43] = saved[0];
   std::memcpy(base + page + 48, saved + 1, 64);
@@ -3232,7 +3294,29 @@ REX_HOOK_RAW(sub_82255C78) {
   if (g_hud2_drawing && HeapPointer(ctx.r3.u32) &&
       rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 820) < kScreenBottom)
     return;
+  const uint32_t page = ctx.r4.u32;
+  const int hud = g_hud2_drawing ? 1 : 0;
+  const int panel = !ctx.r3.u32                          ? -1
+                    : ctx.r3.u32 == g_combo_items[hud][0] ? 0
+                    : ctx.r3.u32 == g_combo_items[hud][1] ? 1
+                                                          : -1;
+  if (panel < 0 || !g_hud2 || !PageShown(panel) || !HeapPointer(page)) {
+    __imp__sub_82255C78(ctx, base);
+    return;
+  }
+  // A combo text with a panel above its player's, or on the second HUD, whose page is moved already (the move counts
+  // w times): the page's matrix for this one item, put back after.
+  const float w = rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 828);
+  const float scale = w > 0.1f ? 1.0f / w : 1.0f;
+  const float aside = hud ? 0.0f : (panel == 0 ? kComboAside : -kComboAside) * scale;
+  const float down = hud ? kSecondHudRise * (scale - 1.0f) : kComboDown * scale;
+  uint8_t saved[65];
+  saved[0] = base[page + 43];
+  std::memcpy(saved + 1, base + page + 48, 64);
+  MovePage(base, page, aside, down);
   __imp__sub_82255C78(ctx, base);
+  base[page + 43] = saved[0];
+  std::memcpy(base + page + 48, saved + 1, 64);
 }
 
 // ---- 23. Elemental gates count player 3 ---------------------------------------------------------------------------
@@ -3380,7 +3464,6 @@ void ExtraPlayersSecondHudGoldFour(PPCRegister& r3, PPCRegister& r31) { SecondHu
 // after his pickup players 1 and 2's panels showed the pot and his the portrait; with it all three show the pot, and
 // one second later all three pages go on to the same next animation (8476F738, the animation system's own chain).
 extern "C" void __imp__sub_826BBBE0(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
 REX_HOOK_RAW(sub_826BBBE0) {
   const uint32_t hud = ctx.r3.u32;
   __imp__sub_826BBBE0(ctx, base);
@@ -3392,12 +3475,11 @@ REX_HOOK_RAW(sub_826BBBE0) {
   sub_82808C60(ctx, base);
   sub_828084C0(ctx, base);
   if ((ctx.r3.u32 & 0xFFu) != 0) return;
-  constexpr uint32_t kPotPage[kExtras] = {704, 708};  // HUDpage_P1 / _P2: players 3 and 4's on the second HUD
   constexpr uint32_t kPotAnim[kExtras] = {0x3A57B2C5u, 0xA35EE37Fu};
   for (int slot = 0; slot < kExtras; ++slot) {
     if (!g_extras[slot].present || g_extras[slot].resting) continue;
     // The second HUD sits in a LazyBlock below the heap (0x3xxxxxxx), where Word() reads 0: read it directly.
-    const uint32_t page = rex::memory::load_and_swap<uint32_t>(base + g_hud2 + kPotPage[slot]);
+    const uint32_t page = rex::memory::load_and_swap<uint32_t>(base + g_hud2 + kExtraPage[slot]);
     if (!HeapPointer(page)) continue;
     ctx.r3.u64 = page;
     ctx.r4.u64 = kPotAnim[slot];
