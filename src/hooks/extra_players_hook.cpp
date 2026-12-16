@@ -3461,7 +3461,8 @@ bool ExtraPlayersSporePods(PPCRegister& r30) { return ToNextExtraUser(r30); }
 // ---- 37. Eye doors, scripted enemies, trackers, birds and the invincibility trigger see players 3 and 4 ------------
 // Read in the code after the pods (2026-12-15), each a loop over sub_82821220(counter) for 0 and 1 whose counter is only
 // the lookup's argument and set anew before its next use (two_player_loops.py "simple", loop_body.py):
-// - lux::SpyroEyeDoor (vtables 0x820AFD04, 0x820C9528) sub_827576D0: the nearest player's distance against +144.
+// - lux::SpyroEyeDoor (vtables 0x820AFD04, 0x820C9528) sub_827576D0: wakes the door when the nearest player is
+//   within +144 (50 units in Level_023).
 // - lux::AIScriptedBrain (0x820B32C0) sub_828C15B8: ends an enemy's scripted routine when a player is within +96.
 // - lux::SpyroTracking (0x820B12E0, 0x820CAD2C) sub_82720370, two loops: starts at the first player within +140.
 // - lux::SpyroPlayerTracker (0x820B0E18) sub_82921658: the one player it follows (the first, or one at random).
