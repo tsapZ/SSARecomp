@@ -222,6 +222,11 @@ class SsarecompApp : public rex::ReXApp {
                                       skylanders::SharedPicturesDir(user_data_root(), "Spyro's Adventure"));
     // The Discord status, when the player switched it on (F4 > Spiel).
     skylanders::StartDiscordPresence("Spyro's Adventure");
+    // In the crash log, the game's per-frame memory: its two pools of 4 MB, their size, the next free
+    // byte in the one in use, and what the last whole frame took. The game takes from them without a
+    // look at the end, and the job worker's block lies right behind the second (Core of Light #251).
+    skylanders::dev::AddCrashWords("frame memory (pools, size, next free, last frame)",
+                                   {0x82BB4F60, 0x82BB4F64, 0x82BB4F6C, 0x82BB4F68, 0x82BA8258});
     // A real crash logs where in the game it happened (guest call chain and registers).
     skylanders::dev::InstallCrashReport(runtime()->memory());
     // And where the player was: the log's "Where:" lines name the level and player 1's position.
