@@ -200,6 +200,27 @@ name = "DanglingMemberHook"
 registers = ["r3"]
 return_on_true = true
 
+# The rare crash on the title screen (2026-12-17): the text drawing (sub_8288C2C8 twice, sub_8288BD38 once) writes the
+# text's bounds into the lux::IMUI object that sub_8288AD50 has just deleted, and another thread may have the block by then.
+# The three addresses are the compares of the object's register with 0 before that write (cmplwi cr6,r31,0 and
+# cmplwi cr6,r29,0); the hook makes the register 0, and the game leaves the write out itself. Found with a run that logged
+# the overwritten object, then by reading; a search through the whole code finds these three places and no others.
+# src/hooks/text_bounds_hook.cpp says why it is safe.
+[[midasm_hook]]
+address = 0x8288C868
+name = "TextBoundsAfterFree"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x8288CA94
+name = "TextBoundsAfterFree"
+registers = ["r31"]
+
+[[midasm_hook]]
+address = 0x8288C1F4
+name = "TextBoundsAfterFree"
+registers = ["r29"]
+
 # 0x8292CC8C lwz r3,8(r6) in sub_8292C6A0, the scene's cull pass: for a node in view it calls the fourth virtual function
 # of [[node + 48] + 8]. Core of Light #183 (a player's report, 2026-12-11): r6 = [node + 48] was 0 and the load read
 # guest 0x8 (host offset 0x201A, named by compiling the generated file with line tables; the report's r6 = 0 and
