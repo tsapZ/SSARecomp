@@ -1747,3 +1747,20 @@ jump_address_on_true = 0x8298D0D8
 address = 0x828BCEC8
 name = "ExtraPlayersCombo"
 registers = ["r11", "r28"]
+
+# The per-frame memory's size (Core of Light #251, 2026-12-17; frame_memory_hook.cpp has the whole story). sub_8287DBC0
+# sets the engine up; `lis r4,64` at 0x8287DBE0 is the size of each of the two per-frame pools for sub_8262D780, and
+# 0x8287DBE4 the instruction after it. Nothing checks a pool's end, and the job lists lie right behind the second one.
+# Found by reading the running game at the crash's addresses. Safe: the size only goes to the allocation and to the
+# game's own question whether an address lies in a pool; the address space has several hundred MB free there.
+[[midasm_hook]]
+address = 0x8287DBE4
+name = "FrameMemorySizeHook"
+registers = ["r4"]
+
+# And what each frame took: sub_82631A20 (takes the other pool for the next frame) has the bytes of the last one in r8 and
+# writes them to 0x82BA8258 at 0x82631A70; 0x82631A74 is the branch after that. Safe: the hook only reads r8.
+[[midasm_hook]]
+address = 0x82631A74
+name = "FrameMemoryUsedHook"
+registers = ["r8"]
