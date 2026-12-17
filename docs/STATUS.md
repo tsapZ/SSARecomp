@@ -990,3 +990,7 @@ above and docs/roadmap.md.
 ## 2026-12-17: shared libraries
 
 - Much faster on Intel graphics before Arc (Direct3D 12); the Vulkan presenter keeps its pipeline between frames; the Native renderer uses its images again; hiding games in the portal menu with a trap or item on the portal no longer crashes
+
+## 2026-12-17: shared libraries
+
+- The portal menu shows this game's own figure pictures again when several games are installed; the log says when the graphics driver was lost with every renderer
