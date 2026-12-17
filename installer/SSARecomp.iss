@@ -167,6 +167,31 @@ begin
   end;
 end;
 
+// Whether the file has an ordinary disc's file system (ISO 9660: "CD001" one byte into sector 16). An
+// ISO that extract-xiso refuses and that has it is nearly always one made with the PC's own drive,
+// which reads only the small video part of an Xbox 360 disc.
+function HasOrdinaryDiscFileSystem(const IsoPath: String): Boolean;
+var
+  Stream: TFileStream;
+  Magic: AnsiString;
+begin
+  Result := False;
+  try
+    Stream := TFileStream.Create(IsoPath, fmOpenRead or fmShareDenyNone);
+    try
+      if Stream.Size > 16 * 2048 + 6 then begin
+        Stream.Seek(16 * 2048 + 1, soFromBeginning);
+        SetLength(Magic, 5);
+        Result := (Stream.Read(Magic, 5) = 5) and (Magic = 'CD001');
+      end;
+    finally
+      Stream.Free;
+    end;
+  except
+    Log('Could not read the ISO: ' + GetExceptionMessage);
+  end;
+end;
+
 // -x extract mode, -d destination directory, -s skips the $SystemUpdate folder (irrelevant to
 // running the game, and ~100 MB smaller) -- confirmed against this vendored build's own
 // `extract-xiso -h` output (v2.7.1) in Task 3, Step 1.
@@ -186,7 +211,10 @@ begin
   Result := Exec(ExtractXisoExe, '-x -s -d "' + DestDir + '" "' + IsoPath + '"', '',
                  SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
   if not Result then begin
-    ErrorMsg := 'Extracting the ISO into the install folder failed (extract-xiso exit code ' + IntToStr(ResultCode) + ').';
+    if HasOrdinaryDiscFileSystem(IsoPath) then
+      ErrorMsg := 'There is no Xbox 360 game in this ISO. A normal PC drive only reads the small video part of an Xbox 360 disc. Install the game to a USB drive on the Xbox 360 and copy it to the PC: the Core of Light launcher sets the game up from that. This setup needs a full ISO (7 to 9 GB) or an extracted folder.'
+    else
+      ErrorMsg := 'Extracting the ISO into the install folder failed (extract-xiso exit code ' + IntToStr(ResultCode) + ').';
     DelTree(DestDir, True, True, True);
   end;
 end;
