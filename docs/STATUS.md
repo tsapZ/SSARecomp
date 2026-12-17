@@ -986,3 +986,7 @@ above and docs/roadmap.md.
 ## 2026-12-16: shared libraries
 
 - Portal menu: a trap's list shows the villains you have caught first; the card stands for the trap put on last
+
+## 2026-12-17: shared libraries
+
+- Much faster on Intel graphics before Arc (Direct3D 12); the Vulkan presenter keeps its pipeline between frames; the Native renderer uses its images again; hiding games in the portal menu with a trap or item on the portal no longer crashes
