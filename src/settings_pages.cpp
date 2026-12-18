@@ -257,49 +257,7 @@ SettingsPage GraphicsPage() {
        "An: in den Levels sitzen HUD, Dialogfenster und Pausenmen\xC3\xBC in der Mitte des Fensters in "
        "16:9, in ihren eigenen Proportionen (Titel und Ladebildschirme bleiben gestreckt).\n"
        "Aus: auf die Fensterbreite gestreckt."});
-  return page;
-}
-
-SettingsPage FrameRatePage() {
-  SettingsPage page{"Frame rate", "Bildrate", {}};
-  // The game swaps with presentation interval 1; its 30 FPS come from the emulated vblank, which
-  // the SDK runs at 30 Hz without a limit (and a frame that misses a 60 Hz vblank waits for the
-  // next). With a higher limit it runs as fast as the PC allows: 50-91 FPS in Chapter 1 here
-  // (1080p, scale 2), the opening cutscenes take the same time (72.6 s at 30 FPS, 71.5 s), and
-  // walking covers the same ground. docs/STATUS.md, 2026-10-20. The portal screen's light and
-  // sparks step once per frame (#26), but the owner's video of the console shows that screen as
-  // fast; at 60 the owner found the bounce pads and coins as in Xbox 360 videos (2026-10-21), so
-  // 60 is the default (app header).
-  page.settings.push_back(
-      {"frame_rate_limit", "Frame rate", "Bildrate",
-       "The game was made for 30 FPS and keeps its normal speed at higher rates.\n"
-       "Best: your screen's refresh rate. If your PC can't reach it, the game simply runs as "
-       "fast as it can.\n"
-       "\n"
-       "A few effects (the shine over \"Press Start\", the portal screen's light) run faster "
-       "above 30.",
-       "Das Spiel ist f\xC3\xBCr 30 FPS gemacht und l\xC3\xA4uft auch mit mehr FPS normal schnell.\n"
-       "Am besten: die Bildwiederholrate deines Bildschirms. Schafft dein PC das nicht, l\xC3\xA4uft "
-       "das Spiel einfach so schnell, wie er kann.\n"
-       "\n"
-       "Einige Effekte (der Glanz \xC3\xBC" "ber \xE2\x80\x9E" "Dr\xC3\xBC" "cke Start\xE2\x80\x9C, das Licht am Portal-Bildschirm) laufen "
-       "\xC3\xBC" "ber 30 schneller.",
-       {{"30", "30 (as on the console)", "30 (wie auf der Konsole)"},
-        {"60", "60", "60"},
-        {"120", "120", "120"},
-        {"144", "144", "144"},
-        {"165", "165", "165"},
-        {"200", "200", "200"},
-        {"240", "240", "240"}}});
-  page.settings.push_back({"vsync", "VSync", "VSync",
-                           "Waits for the screen before showing a frame.\n"
-                           "On: the picture never tears in two when the camera moves.\n"
-                           "Off: reacts a tiny bit faster but may tear; with a FreeSync or G-Sync screen it follows "
-                           "the game's frame rate instead.",
-                           "Wartet vor jedem Bild auf den Bildschirm.\n"
-                           "An: Das Bild rei\xC3\x9Ft bei Kamerabewegungen nie in zwei Teile.\n"
-                           "Aus: reagiert minimal schneller, kann aber rei\xC3\x9F" "en; mit einem FreeSync- "
-                           "oder G-Sync-Bildschirm folgt er dann der Bildrate des Spiels."});
+  // For the few who need them: how the game is drawn, and on what.
   page.settings.push_back(
       {"render_target_path_d3d12", "Render path", "Renderpfad",
        "How the Xbox 360's graphics memory is emulated.\n"
@@ -342,6 +300,50 @@ SettingsPage FrameRatePage() {
   return page;
 }
 
+SettingsPage FrameRatePage() {
+  SettingsPage page{"Frame rate", "Bildrate", {}};
+  // The game swaps with presentation interval 1; its 30 FPS come from the emulated vblank, which
+  // the SDK runs at 30 Hz without a limit (and a frame that misses a 60 Hz vblank waits for the
+  // next). With a higher limit it runs as fast as the PC allows: 50-91 FPS in Chapter 1 here
+  // (1080p, scale 2), the opening cutscenes take the same time (72.6 s at 30 FPS, 71.5 s), and
+  // walking covers the same ground. docs/STATUS.md, 2026-10-20. The portal screen's light and
+  // sparks step once per frame (#26), but the owner's video of the console shows that screen as
+  // fast; at 60 the owner found the bounce pads and coins as in Xbox 360 videos (2026-10-21), so
+  // 60 is the default (app header).
+  page.settings.push_back(
+      {"frame_rate_limit", "Frame rate limit", "Bildraten-Limit",
+       "The game was made for 30 FPS and keeps its normal speed at higher rates.\n"
+       "Best: your screen's refresh rate. If your PC can't reach it, the game simply runs as "
+       "fast as it can.\n"
+       "\n"
+       "A few effects (the shine over \"Press Start\", the portal screen's light) run faster "
+       "above 30.",
+       "Das Spiel ist f\xC3\xBCr 30 FPS gemacht und l\xC3\xA4uft auch mit mehr FPS normal schnell.\n"
+       "Am besten: die Bildwiederholrate deines Bildschirms. Schafft dein PC das nicht, l\xC3\xA4uft "
+       "das Spiel einfach so schnell, wie er kann.\n"
+       "\n"
+       "Einige Effekte (der Glanz \xC3\xBC" "ber \xE2\x80\x9E" "Dr\xC3\xBC" "cke Start\xE2\x80\x9C, das Licht am Portal-Bildschirm) laufen "
+       "\xC3\xBC" "ber 30 schneller.",
+       {{"30", "30 (as on the console)", "30 (wie auf der Konsole)"},
+        {"60", "60", "60"},
+        {"120", "120", "120"},
+        {"144", "144", "144"},
+        {"165", "165", "165"},
+        {"200", "200", "200"},
+        {"240", "240", "240"}}});
+  page.settings.push_back({"vsync", "VSync", "VSync",
+                           "Waits for the screen before showing a frame.\n"
+                           "On: the picture never tears in two when the camera moves.\n"
+                           "Off: reacts a tiny bit faster but may tear; with a FreeSync or G-Sync screen it follows "
+                           "the game's frame rate instead.",
+                           "Wartet vor jedem Bild auf den Bildschirm.\n"
+                           "An: Das Bild rei\xC3\x9Ft bei Kamerabewegungen nie in zwei Teile.\n"
+                           "Aus: reagiert minimal schneller, kann aber rei\xC3\x9F" "en; mit einem FreeSync- "
+                           "oder G-Sync-Bildschirm folgt er dann der Bildrate des Spiels."});
+  skylanders::AddFrameRateDisplay(page);
+  return page;
+}
+
 SettingsPage GamePage() {
   SettingsPage page{"Game", "Spiel", {}};
   // The disc has text and voices in ten languages (text\<lang>, audio\<lang>); the five here
@@ -381,7 +383,8 @@ SettingsPage GamePage() {
                            "\xC3\x9C" "berspringt den Film beim Start eines neuen Spiels (Eon, etwa "
                            "eine Minute)."});
   // hooks/skip_talks_hook.cpp: the levels' talks and cutscenes made skippable when a level loads.
-  page.settings.push_back({"skip_talks", "Skip talks", "Gespr\xC3\xA4" "che \xC3\xBC" "berspringen",
+  page.settings.push_back({"skip_talks", "Let B skip every talk",
+                           "Gespr\xC3\xA4" "che mit B \xC3\xBC" "berspringbar",
                            "B skips every talk and cutscene in the levels, also the ones the game "
                            "doesn't let you skip. From the next level on.",
                            "B \xC3\xBC" "berspringt jedes Gespr\xC3\xA4" "ch und jede Zwischensequenz in "
@@ -525,7 +528,7 @@ SettingsPage ControlsPage() {
   }
   page.settings.push_back(ButtonSetting(
       "settings_menu_buttons", "Settings menu", "Einstellungsmen\xC3\xBC",
-      "Opens this menu (keyboard: F4).", "\xC3\x96" "ffnet dieses Men\xC3\xBC (Tastatur: F4).",
+      "Opens this menu (keyboard: F4). With Back+X, Quick swap has no button.", "\xC3\x96" "ffnet dieses Men\xC3\xBC (Tastatur: F4). Mit Back+X hat der Schnelltausch keine Taste.",
       {{"back+rb", "Back+RB", "Back+RB"}, {"back+x", "Back+X", "Back+X"}}));
   // No "Aus" here (it was until 2026-10-23): with it a controller could no longer open this
   // menu, nor its Erfolge or Spiel beenden.
@@ -678,8 +681,8 @@ std::vector<SettingsPage> BuildSettingsPages(std::function<void()> open_all_sett
                                      PortalPage(), ControlsPage(), ExtrasPage(), skylanders::ModsPage("ssa")};
   SettingsPage advanced{"Advanced", "Erweitert", {}};
   Setting all;
-  all.en = "All settings (developers, keyboard and mouse)";
-  all.de = "Alle Einstellungen (Entwickler, Tastatur und Maus)";
+  all.en = "All settings (for developers)";
+  all.de = "Alle Einstellungen (f\xC3\xBCr Entwickler)";
   all.help_en =
       "The SDK's full list of every setting (F10). Its \"Save to config\" button rewrites the "
       "whole settings file and drops its comments; this menu saves only what you change.";
