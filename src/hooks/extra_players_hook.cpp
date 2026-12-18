@@ -54,6 +54,7 @@
 #include "game/portal_prompt_watch.h"
 #include "hooks/gather_hook.h"
 #include "portal_rex/extra_player_hud.h"
+#include "portal_rex/network_pad.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
 #include "alchemy/xenos_dxt.h"
@@ -2361,14 +2362,17 @@ REX_HOOK_RAW(sub_8264A2D0) {
       }
     }
     // 21.: joined with no figure of his given (it left, or he was never given in this level) and not in the world: B
-    // on his controller leaves; his next figure waits for A again.
+    // on his controller leaves; his next figure waits for A again. A co-op guest who is gone can't press it any more, and
+    // still joined he got the next figure that came, another guest's (code review 2026-12-17).
+    const bool guest_gone = extra.joined && skylanders::CoopGuestGone(kExtraUser[slot]);
     if (extra.joined && ExtraRecord(slot) == 0 && !extra.player &&
-        (extra.presses & rex::input::X_INPUT_GAMEPAD_B) != 0) {
+        (guest_gone || (extra.presses & rex::input::X_INPUT_GAMEPAD_B) != 0)) {
       extra.joined = false;
       const std::string en = fmt::format("Player {} left the game.", number);
       const std::string de = fmt::format("Spieler {} hat das Spiel verlassen.", number);
       skylanders::PostPortalToast(en.c_str(), de.c_str());
-      REXLOG_INFO("Extra players: player {} pressed B with no figure of his on the portal; he left the game", number);
+      REXLOG_INFO("Extra players: player {} {} with no figure of his on the portal; he left the game", number,
+                  guest_gone ? "is a co-op guest who is gone," : "pressed B");
     }
   }
   const uint32_t p1_rec = Word(base, mgr + 5032), p2_rec = Word(base, mgr + 5036);
