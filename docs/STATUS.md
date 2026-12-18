@@ -994,3 +994,7 @@ above and docs/roadmap.md.
 ## 2026-12-17: shared libraries
 
 - The portal menu shows this game's own figure pictures again when several games are installed; the log says when the graphics driver was lost with every renderer
+
+## 2026-12-18: shared libraries
+
+- Settings tidied up: the everyday rows first, a new run asks first; Trap Team shows a trap's villain bigger; Imaginators shows 18 more variants with their own picture
