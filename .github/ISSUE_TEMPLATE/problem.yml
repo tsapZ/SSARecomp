@@ -42,13 +42,24 @@ body:
       description: Where in the game (level, menu), what you did just before, what you saw or heard.
     validations:
       required: true
+  - type: dropdown
+    id: often
+    attributes:
+      label: Does it happen every time?
+      options:
+        - Every time
+        - Sometimes
+        - It happened once
+        - I haven't tried again
   - type: input
     id: version
     attributes:
       label: Version
-      description: The installer's version, e.g. 0.1.0-beta.4
+      description: The installer's version, e.g. 0.1.0-beta.4. Not needed if you add the report file.
   - type: textarea
     id: report
     attributes:
       label: Report file
-      description: Drag the Skylanders-problem-report .txt file here (or paste its text).
+      description: >-
+        This helps the most: it says where you were and which PC and settings you have. In the game press F12 where it
+        happens, then F4 > Game > Report a problem. Drag the Skylanders-problem-report .txt file from your desktop here.

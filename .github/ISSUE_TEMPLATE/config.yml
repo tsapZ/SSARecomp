@@ -1,1 +1,5 @@
 blank_issues_enabled: true
+contact_links:
+  - name: A question, or no GitHub account?
+    url: https://discord.gg/H86sdTmWG7
+    about: Ask in the help forum on Discord. Problems reported there end up here too.
