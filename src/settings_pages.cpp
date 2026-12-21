@@ -684,10 +684,10 @@ std::vector<SettingsPage> BuildSettingsPages(std::function<void()> open_all_sett
   all.en = "All settings (for developers)";
   all.de = "Alle Einstellungen (f\xC3\xBCr Entwickler)";
   all.help_en =
-      "The SDK's full list of every setting (F10). Its \"Save to config\" button rewrites the "
+      "The SDK's full list of every setting (F11). Its \"Save to config\" button rewrites the "
       "whole settings file and drops its comments; this menu saves only what you change.";
   all.help_de =
-      "Die vollst\xC3\xA4ndige Liste aller Einstellungen des SDK (F10). Sein \"Save to config\" "
+      "Die vollst\xC3\xA4ndige Liste aller Einstellungen des SDK (F11). Sein \"Save to config\" "
       "schreibt die ganze Einstellungsdatei neu und verwirft ihre Kommentare; dieses Men\xC3\xBC "
       "speichert nur, was du \xC3\xA4nderst.";
   all.action = std::move(open_all_settings);

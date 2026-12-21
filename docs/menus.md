@@ -14,7 +14,7 @@ the game runs in.
 | Settings menu | Back + RB | F4 | `settings_menu_buttons`, `bind_settings_menu` |
 | Achievements | F4 > Game > Achievements | F7 | `bind_achievements` |
 | Quit or restart the game (both ask first, "No" chosen) | F4 > Game > "Quit the game" / "Restart the game" | Alt+F4 | |
-| All settings (developer list of the SDK) | from the settings menu, last page | F10 | `bind_settings` |
+| All settings (developer list of the SDK) | from the settings menu, last page | F11 | `bind_settings` |
 | Debug overlay (FPS) | | F3 | `bind_debug_overlay` |
 
 Button entries are comma-separated: a button (`guide`, `back`, `start`, `a`, `b`, `x`, `y`, `lb`,
@@ -54,7 +54,7 @@ takes them off. See [portal.md](portal.md#portal-check).
   button does in the game (`pad_map_a` ... `pad_map_rs`, e.g. a shoulder button doing B's job) and
   how strongly each player's controller vibrates (`pad_rumble_p1` / `_p2`, 10 % steps, the
   controller buzzes at each change; SwapForceRecomp #71, #73).
-- **Advanced:** opens the SDK's list of every setting (F10).
+- **Advanced:** opens the SDK's list of every setting (F11).
 
 LB / RB switch the page, up / down pick a setting, left / right change it, **Y saves** into
 `ssarecomp.toml` (only the changed lines), B closes. For test runs `--config_file=<path>` makes the

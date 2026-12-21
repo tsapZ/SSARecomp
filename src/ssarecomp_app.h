@@ -399,8 +399,9 @@ class SsarecompApp : public rex::ReXApp {
     // Back + L3: the other players to the one who pressed it (Core of Light #183; with a third player only).
     ssarecomp::InstallGather();
     // The settings menu takes F4 (and Back + RB); the SDK's full list of every setting moves to
-    // F10 and stays reachable from the menu's last page.
-    SetDefault("bind_settings", "F10");
+    // F11 and stays reachable from the menu's last page (F10 until 2026-12-21, but that is Play
+    // together's lobby key while a co-op game is hosted).
+    SetDefault("bind_settings", "F11");
     skylanders::RegisterSettingsMenu(
         drawer, &app_context(), ssarecomp::BuildSettingsPages([] {
           // Through the SDK overlay's own key bind.
