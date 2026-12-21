@@ -1410,6 +1410,16 @@ address = 0x826D89D0
 name = "ExtraPlayersPausePads"
 registers = ["r10"]
 
+# Extra players 16 (#71, player 3's controller gone while his pause menu is open): sub_826D8448 opens the menu with the
+# mask 1 << owner (r5, the slw at 0x826D8C18; r11 = the owner's pad), and the menu pages read only the pads in the mask
+# (sub_8267FEC0, page +1324). Found by following the mask from the bl at 0x826D8C20 to its reader. Runs after the slw
+# and adds player 1's bit when pad 2 or 3 is the owner, which only the extra players can be. Safe: the game itself opens
+# this menu with the mask 15 (every pad) from its scripts; players 1 and 2's own menus stay as they were.
+[[midasm_hook]]
+address = 0x826D8C1C
+name = "ExtraPlayersPauseMask"
+registers = ["r5", "r11"]
+
 # Extra players 17 (CoL #183): the key lock lux::SpyroKeyReactor's update sub_82730B18 loops 'for r28 < 2' over the
 # player indices looking for one in range who carries its key (0x82730E2C addi r28,r28,1 / 0x82730E30 cmpwi cr6,r28,2 /
 # blt back to 0x82730B4C). Runs before the cmpwi: with extra players in the world, the index goes on to each one's

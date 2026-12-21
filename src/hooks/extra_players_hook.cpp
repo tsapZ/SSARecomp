@@ -1791,6 +1791,14 @@ void ExtraPlayersPausePads(PPCRegister& bound) {
   if (On() && AnyExtra()) bound.u32 += 2 * 252;
 }
 
+// The pause menu listens only to the pad that opened it (#71: player 3's controller was gone, and nobody could close
+// his menu): sub_826D8448 passes 1 << owner to sub_826B94C0, sub_82678680 stores it in every page (+1324), and the
+// pages' input sub_8267FEC0 skips each pad whose bit isn't in it. For a menu an extra player opened (pads 2 and 3),
+// player 1's pad counts too.
+void ExtraPlayersPauseMask(PPCRegister& mask, PPCRegister& owner) {
+  if (On() && (owner.u32 == 2 || owner.u32 == 3)) mask.u64 |= 1;
+}
+
 // The menu owner's name (code review 2026-12-09, four players): six places pass the owner above to the spawn manager's
 // name functions as a PLAYER INDEX: sub_826CED18 and sub_826CCE58 to sub_827F24D8 (the stats page's name, and the one
 // it shows while you rename), sub_826D0340 and sub_8275BEC8 to sub_827F2758 (a nickname cleared), sub_826D59B8 twice
