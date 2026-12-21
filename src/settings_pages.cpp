@@ -431,6 +431,16 @@ SettingsPage PortalPage() {
        "Wenn das Spiel nach einem Skylander fragt, \xC3\xB6" "ffnet sich das Portal-Men\xC3\xBC "
        "f\xC3\xBCr diesen Spieler."});
   page.settings.push_back(
+      {"portal_menu_take_off", "Take the Skylander off", "Skylander abnehmen",
+       "What opening the portal menu during play does.\n"
+       "Off: your Skylander stays on and the game pauses.\n"
+       "On: your Skylander comes off, as if you lifted the toy, and the game shows its own portal screen. "
+       "Closing the menu puts it back on.",
+       "Was beim \xC3\x96" "ffnen des Portal-Men\xC3\xBCs im Spiel passiert.\n"
+       "Aus: Dein Skylander bleibt auf dem Portal und das Spiel pausiert.\n"
+       "Ein: Dein Skylander kommt herunter, als h\xC3\xA4ttest du die Figur abgenommen, und das Spiel zeigt "
+       "seinen eigenen Portal-Bildschirm. Beim Schlie\xC3\x9F" "en des Men\xC3\xBCs kommt er wieder drauf."});
+  page.settings.push_back(
       {"portal_menu_owned_only", "Only my figures", "Nur eigene Figuren",
        "The portal menu lists only the figures you have a figure file for, in "
        "Documents\\Skylanders\\Figures (for example dumps of your own toys).\n"
