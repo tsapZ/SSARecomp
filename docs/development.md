@@ -1,13 +1,14 @@
 # Development
 
-Building SSARecomp from source. There is no playable build yet; see [STATUS.md](STATUS.md).
+Building SSARecomp from source. If you only want to play, take the setup from the
+releases page. What works so far: [STATUS.md](STATUS.md).
 
 ## What you need
 
 1. **Windows 10 or 11, 64-bit,** with a DirectX 12 capable graphics card. A native Linux build is
    described in [Linux](#linux) below; the macOS presets come from the template and are untested.
 2. **Your own copy of the game:** the Xbox 360 disc of Skylanders: Spyro's Adventure, as an ISO or an
-   extracted folder. Which exact version is supported is decided in Phase 1, see
+   extracted folder. Which exact version is supported: see
    [game/spyros-adventure.md](game/spyros-adventure.md).
 3. **A controller.** An Xbox controller works. Keyboard and mouse via `mnk_mode`.
 4. **Build tools:** Visual Studio 2022 with "Desktop development with C++" and "C++ Clang tools for
@@ -203,6 +204,6 @@ is how the RTV black characters were found (docs/STATUS.md, 2026-10-17).
 - **"Administrator rights required" on symlinks:** Developer Mode is off, or `core.symlinks` is
   not set. Git uses Developer Mode; Windows PowerShell 5.1's `New-Item -ItemType SymbolicLink`
   does not, so don't use it as a test.
-- **The game refuses to start because of the XEX check:** expected until Phase 1 records the
-  real hash; after that it means the dump is a different version.
+- **The game refuses to start because of the XEX check:** your disc is another version than the one this port
+  is made for.
 - **Paths too long:** turn on Windows long paths and `git config --global core.longpaths true`.
