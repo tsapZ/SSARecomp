@@ -998,3 +998,7 @@ above and docs/roadmap.md.
 ## 2026-12-18: shared libraries
 
 - Settings tidied up: the everyday rows first, a new run asks first; Trap Team shows a trap's villain bigger; Imaginators shows 18 more variants with their own picture
+
+## 2026-12-21: shared libraries
+
+- After a skipped movie the next one plays in full; the log says when a save is made or could not be made
