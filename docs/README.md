@@ -4,6 +4,7 @@ Pages, roughly in reading order:
 
 | Page | What it covers |
 |---|---|
+| [settings.md](settings.md) | Every setting of the game: what it does, how it starts, what fits which PC |
 | [roadmap.md](roadmap.md) | Phases 0 to 4: what is done, what comes next, with issue numbers |
 | [STATUS.md](STATUS.md) | What works right now and how each part was found; updated at the end of every session |
 | [game/spyros-adventure.md](game/spyros-adventure.md) | The game, the target dump, its file formats and how it differs from Swap Force |
