@@ -403,6 +403,16 @@ void ExtraPlayersHashLoad(PPCRegister& dest, PPCRegister& index, PPCRegister& ma
   if (block) dest.u64 = rex::memory::load_and_swap<uint32_t>(base + block + (index.u32 - 12));
 }
 
+// SSA #68: the hats player 3 tried on piled up in the character window and stayed on the screen after it closed. The
+// window's Skylander is found by a key made of the player's index and the character's hash. Putting a hat on
+// (sub_8276DC08) takes that hash from the Skylander itself (+348); taking the old one off first (sub_827695A8) takes it
+// from the spawn manager's table, two players wide, so for player 3 it was the join matrix and nothing was found. For
+// players 3 and 4 both take it from the Skylander now. entity: the Skylander; index: 4 * its player.
+void ExtraPlayersHatOffHash(PPCRegister& hash, PPCRegister& index, PPCRegister& entity) {
+  if (!On() || index.u32 < 8 || index.u32 >= 24 || entity.u32 == 0) return;
+  hash.u64 = rex::memory::load_and_swap<uint32_t>(Base() + entity.u32 + 348);
+}
+
 // The stats page's two reads of the menu owner's character (sub_826D3880 826D46FC / 826D4720, manager + 4 * owner):
 // the owner is a pad, so player 4's pad 2 becomes his index 4 first (as OwnerPadToIndex does for the names; index 2
 // is the companion's word, never a menu owner), then players 3+ read from our slot. The index register is used again

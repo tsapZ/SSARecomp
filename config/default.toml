@@ -1157,6 +1157,17 @@ name = "ExtraPlayersHashLoad"
 registers = ["r11", "r26", "r30"]
 after_instruction = true
 
+# 8276960C lwzx r30,r10,r3 (sub_827695A8, a hat taken off a Skylander r11): the hash its Skylander in the character
+# window is found by (sub_828F50B8). Players 3 and 4 have no place in the table read here (r3 the spawn manager, r10
+# 4 * player), so their old hats never came off that Skylander and piled up (SSA #68). Found by comparing it with
+# sub_8276DC08, which puts the hat on under the same key from the Skylander's own +348. Safe: only the key for the
+# search changes, players 1 and 2 stay as they are.
+[[midasm_hook]]
+address = 0x8276960C
+name = "ExtraPlayersHatOffHash"
+registers = ["r30", "r10", "r11"]
+after_instruction = true
+
 # 827F3C18 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
 [[midasm_hook]]
 address = 0x827F3C18
