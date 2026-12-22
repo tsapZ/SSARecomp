@@ -1002,3 +1002,7 @@ above and docs/roadmap.md.
 ## 2026-12-21: shared libraries
 
 - After a skipped movie the next one plays in full; the log says when a save is made or could not be made
+
+## 2026-12-22: shared libraries
+
+- Online co-op: a friend's own figures show their own level and gold, and up to 1024 of them are listed
