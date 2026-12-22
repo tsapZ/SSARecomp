@@ -441,12 +441,12 @@ SettingsPage PortalPage() {
        "Ein: Dein Skylander kommt herunter, als h\xC3\xA4ttest du die Figur abgenommen, und das Spiel zeigt "
        "seinen eigenen Portal-Bildschirm. Beim Schlie\xC3\x9F" "en des Men\xC3\xBCs kommt er wieder drauf."});
   page.settings.push_back(
-      {"portal_menu_classic", "Classic portal menu", "Klassisches Portal-Men\xC3\xBC",
-       "How the portal menu looks.\n"
-       "Off: a column per element, and the chosen Skylander stands in a stone portal.\n"
+      {"portal_menu_classic", "Classic menus", "Klassische Men\xC3\xBCs",
+       "How the portal menu, these settings and the other menus on F4 look.\n"
+       "Off: in the portal menu a column per element, and the chosen Skylander stands in a stone portal.\n"
        "On: the earlier look, framed cards with names, one element at a time.",
-       "Wie das Portal-Men\xC3\xBC aussieht.\n"
-       "Aus: eine Spalte je Element, der gew\xC3\xA4hlte Skylander steht in einem Steinportal.\n"
+       "Wie das Portal-Men\xC3\xBC, diese Einstellungen und die anderen Men\xC3\xBCs unter F4 aussehen.\n"
+       "Aus: im Portal-Men\xC3\xBC eine Spalte je Element, der gew\xC3\xA4hlte Skylander steht in einem Steinportal.\n"
        "Ein: die fr\xC3\xBChere Ansicht, gerahmte Karten mit Namen, ein Element nach dem anderen."});
   page.settings.push_back(
       {"portal_menu_owned_only", "Only my figures", "Nur eigene Figuren",
