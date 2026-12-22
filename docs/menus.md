@@ -10,6 +10,8 @@ the game runs in.
 |---|---|---|---|
 | Portal menu: put Skylanders and items on the portal | Guide (Xbox), Back + Start, hold Back | F6 | `portal_menu_open_buttons`, `bind_portal_menu` |
 | Portal overview: what is on the portal, taken off one by one (the item too) without lifting the Skylander | Back + Y | F5 | `portal_item_off_buttons`, `bind_portal_item_off` |
+| Quick swap: the Skylander played before goes back on the portal | Back + X | F2 | `portal_quick_swap_buttons` |
+| Swap wheel: hold the button, point at one of the last or pinned Skylanders with the right stick, let go | none set, F4 > Controls | | `portal_swap_wheel_buttons`, `portal_swap_wheel_place` |
 | Player menu: which controller is which player | L3 + R3, or F4 > Portal > "Open the player menu" | F9 | `player_menu_buttons`, `bind_player_menu` |
 | Settings menu | Back + RB | F4 | `settings_menu_buttons`, `bind_settings_menu` |
 | Achievements | F4 > Game > Achievements | F7 | `bind_achievements` |
@@ -21,6 +23,13 @@ Button entries are comma-separated: a button (`guide`, `back`, `start`, `a`, `b`
 `rb`, `ls`, `rs`, `up`, `down`, `left`, `right`), a chord joined with `+`, or `hold_<button>`.
 
 ## Portal menu
+
+The chosen Skylander stands in a stone portal, the others in a column per element. LT/RT picks the game, LB/RB what
+of it: Skylanders, magic items, crystals, vehicles, traps (what the game has). X shows the details. "Classic menus" on F4 > Portal
+(`portal_menu_classic`) keeps the earlier look with framed cards, for the F4 menus too. *Menu animations*
+(`portal_menu_animations`) off keeps the portal's light still. R3 pins a Skylander under
+Recent; the pinned ones keep their place on the swap wheel. `portal_swap_row` can also show three of them small above the
+health bar (`swap`: a few seconds after a swap, `always`); it is off and has no entry on F4.
 
 Opens by itself when the game asks a player for a Skylander (see [portal.md](portal.md)), or with
 the buttons above. It lists this game's figures by element with the game's own portraits; X opens a

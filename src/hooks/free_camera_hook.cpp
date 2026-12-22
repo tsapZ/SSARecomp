@@ -71,6 +71,7 @@
 #include <rex/hook.h>
 #include <rex/input/input.h>
 #include <rex/input/input_system.h>
+#include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/memory/utils.h>
@@ -374,7 +375,7 @@ bool PlayerPosition(uint8_t* base, V3& out) {  // where_hook.cpp's PlayerOne
 }
 
 // Mouse look: while the right mouse button is held in the game's window, the mouse turns the camera
-// (the keyboard and mouse mode binds no mouse button, and the game doesn't see the mouse here).
+// (it is the Y button otherwise; FreeCameraSceneBuild claims it from the keyboard and mouse mode).
 // The cursor is kept where the button went down. Called with g_mutex held.
 void MouseLook() {
 #ifdef _WIN32
@@ -1264,6 +1265,8 @@ void FreeCameraSceneBuild(PPCContext& ctx, uint8_t* base) {
   g_have_input_copy = false;
   RestoreIfOurs(base);  // not back yet (no update since the last scene build): never turn twice
   g_turn_valid = false;
+  // The right mouse button turns the camera then and must not attack (Y) as well.
+  rex::input::mnk::SetRightClickTaken(REXCVAR_GET(free_camera) && REXCVAR_GET(free_camera_mouse));
   if (!REXCVAR_GET(free_camera)) return;
   // Field of view: the scene build reads it from its r5 + 148 (vertical degrees; it goes to the
   // render state's +0x3E0, 992, from which sub_826340A0 makes the projection and the culling
