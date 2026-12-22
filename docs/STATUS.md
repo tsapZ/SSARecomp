@@ -1006,3 +1006,7 @@ above and docs/roadmap.md.
 ## 2026-12-22: shared libraries
 
 - Online co-op: a friend's own figures show their own level and gold, and up to 1024 of them are listed
+
+## 2026-12-22: shared libraries
+
+- New look for the portal menu and the F4 menus; a swap wheel; left and right click attack; a magic item can be chosen when the game asks for a Skylander
