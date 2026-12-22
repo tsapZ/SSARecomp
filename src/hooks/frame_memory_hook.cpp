@@ -21,6 +21,9 @@ namespace {
 
 constexpr uint32_t kGamesOwnPool = 4u << 20;
 constexpr uint32_t kPool = 16u << 20;
+// More than any frame can take: at the first call the game's pointer is still 0, and 0 minus the pool's address
+// came out as 3 GB. That stayed the most ever seen, so no later frame was ever logged (up to 0.11.0-beta.7).
+constexpr uint32_t kNotASize = 256u << 20;
 
 }  // namespace
 
@@ -33,7 +36,7 @@ void FrameMemorySizeHook(PPCRegister& r4) {
 void FrameMemoryUsedHook(PPCRegister& r8) {
   static uint32_t most = kGamesOwnPool;
   static int logged = 0;
-  if (r8.u32 <= most || logged >= 8) return;
+  if (r8.u32 <= most || r8.u32 >= kNotASize || logged >= 8) return;
   most = r8.u32;
   ++logged;
   REXLOG_WARN("Frame memory: one frame took {} KB; the game's own pool held {} KB, ours {} KB", r8.u32 >> 10,
