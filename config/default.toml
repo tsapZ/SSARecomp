@@ -313,6 +313,30 @@ address = 0x8276219C
 name = "ElementLevelHook"
 registers = ["r29", "r30"]
 
+# Stars the original never gives (SSARecomp #67, Core of Light #189); src/hooks/level_star_hook.cpp has the whole story.
+# 0x82763A38 is cmpw cr6,r11,r10 in sub_82763990, a level's goals: r11 the most enemies defeated in one run, r10 the
+# level's enemy goal, r3 the level's block of numbers. Empire of Ice and Quicksilver Vault ask for 59 and 78, more than
+# they have (players' finished saves: 57 and 77). Found 2026-12-22 by reading the function that sets the goals' bits and
+# the saves. Safe: the hook changes only the compare's r10 for those two levels, r10 is loaded anew right after.
+[[midasm_hook]]
+address = 0x82763A38
+name = "EnemyGoalHook"
+registers = ["r3", "r10"]
+
+# 0x826E0C8C is the bl to the level's numbers in sub_826E09B0, the death handler, on the way that counts a death of the
+# players' side (r31 the one who died). The hook only reads and logs whose death it was.
+[[midasm_hook]]
+address = 0x826E0C8C
+name = "DeathCountHook"
+registers = ["r31"]
+
+# 0x82765B44 is cmpwi cr6,r11,0 in sub_82765908, the level's end: r11 the run's deaths, "a run without a death" is
+# stored only at 0. The hook takes off the deaths that weren't a player's. Safe: r11 is used by this compare only.
+[[midasm_hook]]
+address = 0x82765B44
+name = "RunDeathsHook"
+registers = ["r11"]
+
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value

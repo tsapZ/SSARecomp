@@ -1,0 +1,99 @@
+// Stars the original game never gives, or hardly ever (Spyro's Adventure).
+//
+// sub_82763990 works out a level's goals from a block of numbers (r3; the level being played has its own at 0x82C7CC30,
+// the levels in the menus get theirs from the save): one bit per goal in +108 / +112, and the Completion star (0x100)
+// when all four are there: 0x10 areas (+88 >= +40), 0x20 enemies (+76 >= +36), 0x40 a run without a death (+84), 0x80
+// the time (+4 <= +48).
+//
+// 1. Enemies (SSARecomp #67). Two adventure pack levels ask for more enemies than they have: Empire of Ice (Level_003)
+//    for 59 and Quicksilver Vault (Level_039) for 78. The save keeps the most enemies defeated in one run (BBBFD050):
+//    finished saves of two players have 77 in Quicksilver Vault, both the same number, and 57 in Empire of Ice. Players
+//    reached the goal only with Sonic Boom, whose hatchlings count when they are defeated. EnemyGoalHook gives the
+//    compare those numbers as the goal. A level is known by its three goals together (enemies, areas, time), which are
+//    read here anyway; the numbers in memory and in the save stay as they are, so a save that has 57 or 77 gets its
+//    star at once.
+//
+// 2. No death (Core of Light #189, Dragon's Peak). +84 is the stored "a run without a death" (53AB42F3). The level's
+//    end (sub_82765908) sets it when the run's count of deaths (0x82C7CC80, A09B3D46) is 0. The death handler
+//    (sub_826E09B0) raises that count for the players, but also for characters the game itself plays on the players'
+//    side (sub_82206618: the control component at +396 is of kind 1, a player, or of kind 2, the game's, with the byte
+//    at +4 set). DeathCountHook counts those others, and RunDeathsHook takes them off again before the level's end
+//    looks: only a player's own death costs the star. Both log what they saw.
+
+#include <atomic>
+#include <cstdint>
+
+#include <rex/logging.h>
+#include <rex/memory.h>
+#include <rex/memory/utils.h>
+#include <rex/ppc/context.h>
+#include <rex/system/kernel_state.h>
+
+namespace {
+
+struct EnemyGoal {
+  uint32_t asked, areas, seconds;  // what the level asks for
+  uint32_t reachable;
+};
+constexpr EnemyGoal kEnemyGoals[] = {
+    {59, 7, 731, 57},  // Level_003, Empire of Ice
+    {78, 5, 403, 77},  // Level_039, Quicksilver Vault
+};
+
+constexpr uint32_t kRunDeaths = 0x82C7CC80;
+constexpr uint32_t kControlComponent = 396;
+constexpr uint32_t kPlayerKind = 1;
+constexpr uint32_t kImageStart = 0x82000000;
+constexpr uint32_t kImageEnd = 0x83000000;
+
+// Deaths in this run that were no player's.
+std::atomic<uint32_t> g_other_deaths{0};
+
+uint8_t* Base() { return rex::system::kernel_state()->memory()->virtual_membase(); }
+
+uint32_t Load(uint32_t address) { return rex::memory::load_and_swap<uint32_t>(Base() + address); }
+
+// The kind of an object's control component: its second virtual function is only "li r3,<kind>; blr". 0 when it isn't
+// (then the death counts as before).
+uint32_t ControlKind(uint32_t object) {
+  const uint32_t component = Load(object + kControlComponent);
+  if (component == 0) return 0;
+  const uint32_t vtable = Load(component);
+  if (vtable < kImageStart || vtable >= kImageEnd) return 0;
+  const uint32_t function = Load(vtable + 4);
+  if (function < kImageStart || function >= kImageEnd) return 0;
+  const uint32_t code = Load(function);
+  if ((code >> 16) != 0x3860 || Load(function + 4) != 0x4E800020) return 0;
+  return code & 0xFFFF;
+}
+
+}  // namespace
+
+// Before the compare of the enemies (r11) with the goal (r10), r3 the level's block.
+void EnemyGoalHook(PPCRegister& r3, PPCRegister& r10) {
+  for (const EnemyGoal& goal : kEnemyGoals) {
+    if (r10.u32 != goal.asked) continue;
+    if (Load(r3.u32 + 40) != goal.areas || Load(r3.u32 + 48) != goal.seconds) continue;
+    r10.u64 = goal.reachable;
+    return;
+  }
+}
+
+// In the death handler, on the way that counts against "No Lives Lost"; r31 the one who died.
+void DeathCountHook(PPCRegister& r31) {
+  const uint32_t before = Load(kRunDeaths);
+  if (before == 0) g_other_deaths = 0;  // the first of this run
+  const uint32_t kind = ControlKind(r31.u32);
+  const bool other = kind != 0 && kind != kPlayerKind;
+  if (other) ++g_other_deaths;
+  REXLOG_INFO("Level goals: death {} of this run, {} (kind {}, object {:08X}, class {:08X})", before + 1,
+              other ? "not a player's, it won't count" : "a player's", kind, r31.u32, Load(r31.u32));
+}
+
+// At the level's end, before the test of the run's deaths (r11).
+void RunDeathsHook(PPCRegister& r11) {
+  const int32_t deaths = r11.s32;
+  const int32_t others = static_cast<int32_t>(g_other_deaths.load());
+  if (deaths > 0 && others > 0) r11.s64 = deaths > others ? deaths - others : 0;
+  REXLOG_INFO("Level goals: the level ends with {} deaths, {} of them not a player's", deaths, deaths > 0 ? others : 0);
+}
