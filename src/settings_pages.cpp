@@ -449,6 +449,12 @@ SettingsPage PortalPage() {
        "Aus: im Portal-Men\xC3\xBC eine Spalte je Element, der gew\xC3\xA4hlte Skylander steht in einem Steinportal.\n"
        "Ein: die fr\xC3\xBChere Ansicht, gerahmte Karten mit Namen, ein Element nach dem anderen."});
   page.settings.push_back(
+      {"portal_menu_animations", "Menu animations", "Men\xC3\xBC-Animationen",
+       "The moving light of the portal in the portal menu.\n"
+       "Off: it stands still. The menu costs next to no speed either way.",
+       "Das bewegte Licht des Portals im Portal-Men\xC3\xBC.\n"
+       "Aus: Es steht still. Das Men\xC3\xBC kostet so oder so kaum Leistung."});
+  page.settings.push_back(
       {"portal_menu_owned_only", "Only my figures", "Nur eigene Figuren",
        "The portal menu lists only the figures you have a figure file for, in "
        "Documents\\Skylanders\\Figures (for example dumps of your own toys).\n"

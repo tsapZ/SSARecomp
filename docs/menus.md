@@ -25,7 +25,8 @@ Button entries are comma-separated: a button (`guide`, `back`, `start`, `a`, `b`
 ## Portal menu
 
 The chosen Skylander stands in a stone portal, the others in a column per element. "Classic menus" on F4 > Portal
-(`portal_menu_classic`) keeps the earlier look with framed cards, for the F4 menus too. R3 pins a Skylander under
+(`portal_menu_classic`) keeps the earlier look with framed cards, for the F4 menus too. *Menu animations*
+(`portal_menu_animations`) off keeps the portal's light still. R3 pins a Skylander under
 Recent; the pinned ones keep their place on the swap wheel. `portal_swap_row` can also show three of them small above the
 health bar (`swap`: a few seconds after a swap, `always`); it is off and has no entry on F4.
 
