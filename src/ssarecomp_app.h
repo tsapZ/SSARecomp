@@ -398,6 +398,8 @@ class SsarecompApp : public rex::ReXApp {
         !REXCVAR_GET(extra_players) ? 0 : REXCVAR_GET(extra_players_four) ? 2 : 1);
     // Back + L3: the other players to the one who pressed it (Core of Light #183; with a third player only).
     ssarecomp::InstallGather();
+    // The swap wheel over the player's Skylander (Core of Light #280; hooks/extra_players_hook.cpp).
+    skylanders::SetPlayerScreenPoint(&ssarecomp::SkylanderOnScreen);
     // The settings menu takes F4 (and Back + RB); the SDK's full list of every setting moves to
     // F11 and stays reachable from the menu's last page (F10 until 2026-12-21, but that is Play
     // together's lobby key while a co-op game is hosted).

@@ -514,6 +514,7 @@ SettingsPage ControlsPage() {
       "Stellt den Skylander, den du vorher gespielt hast, wieder aufs Portal, ohne das "
       "Portal-Men\xC3\xBC zu \xC3\xB6" "ffnen; ein zweiter Druck tauscht zur\xC3\xBC" "ck (Tastatur: F2).",
       {{"back+x", "Back+X", "Back+X"}, {"", "Off", "Aus"}}));
+  skylanders::AddSwapWheelSettings(page);  // Core of Light #280
   page.settings.push_back(ButtonSetting(
       "player_menu_buttons", "Player menu", "Spieler-Men\xC3\xBC",
       "Opens the player menu: which controller plays as which player (keyboard: F9).",

@@ -876,15 +876,51 @@ void ForgetViewUnlessOther(int slot) {
   if (!g_extras[1 - slot].player) ForgetView();
 }
 
+// Where each user's Skylander is on the screen, for the swap wheel over it (Core of Light #280): worked out here, on
+// the game's thread, from the main scene's matrix and the player object's position; read by the lib on the UI thread.
+// Only while the wheel has a button.
+struct ScreenSpot {
+  float x = 0, y = 0;
+  HandClock::time_point at{};
+};
+std::mutex g_spots_mutex;
+ScreenSpot g_spots[4];
+// Above the origin at the feet: a Skylander is about two of the ring's radius high, the bigger ones a little more.
+constexpr float kOverHead = 2.4f;
+
+void KeepSpots(uint8_t* base, const float m[16]) {
+  const auto now = HandClock::now();
+  for (uint32_t user = 0; user < 4; ++user) {
+    const uint32_t player = PlayerOfUser(base, user);
+    const uint32_t entity = player ? Word(base, player + 12) : 0;
+    if (!HeapPointer(entity)) continue;
+    const float x = WordFloat(base, entity + 52), y = WordFloat(base, entity + 56);
+    const float z = WordFloat(base, entity + 60) + kOverHead;
+    const float w = x * m[3] + y * m[7] + z * m[11] + m[15];
+    if (!(w > 0.01f)) continue;
+    const float sx = 0.5f + 0.5f * (x * m[0] + y * m[4] + z * m[8] + m[12]) / w;
+    const float sy = 0.5f - 0.5f * (x * m[1] + y * m[5] + z * m[9] + m[13]) / w;
+    if (!(sx >= 0 && sx <= 1 && sy >= -0.5f && sy <= 1)) continue;  // not in view (NaN too)
+    std::lock_guard lock(g_spots_mutex);
+    g_spots[user] = {sx, sy, now};
+  }
+}
+
 extern "C" void __imp__sub_826340A0(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_826340A0) {
   const uint32_t state = ctx.r3.u32;
   __imp__sub_826340A0(ctx, base);
   // A few render states a frame; only the main scene's matrix is kept, and only while an extra player can be in the
   // world.
-  if (!On() || !AnyExtra() || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
+  const bool extra = On() && AnyExtra();
+  static thread_local uint32_t checks = 0;
+  static thread_local bool wheel = false;
+  if (checks++ % 256 == 0) wheel = !REXCVAR_GET(portal_swap_wheel_buttons).empty();
+  if (!(extra || wheel) || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
   float m[16];
   for (uint32_t k = 0; k < 16; ++k) m[k] = WordFloat(base, state + kViewProjection + 4 * k);
+  if (wheel) KeepSpots(base, m);
+  if (!extra) return;
   std::lock_guard lock(g_view_mutex);
   std::memcpy(g_view_projection, m, sizeof m);
   g_have_view = true;
@@ -3694,4 +3730,12 @@ bool ExtraPlayersHealingItem(PPCRegister& item) {
   g_line_index[1] = user;
   g_line_remap = true;
   return true;
+}
+
+std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
+  if (user >= 4) return std::nullopt;
+  std::lock_guard lock(g_spots_mutex);
+  const ScreenSpot& spot = g_spots[user];
+  if (HandClock::now() - spot.at > std::chrono::milliseconds(200)) return std::nullopt;
+  return skylanders::ScreenPoint{spot.x, spot.y};
 }

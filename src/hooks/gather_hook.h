@@ -3,13 +3,20 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 #include <rex/ppc/context.h>
+
+#include "portal_rex/portal_menu.h"
 
 namespace ssarecomp {
 
 // The button entry and its handler (the lib's ButtonAction::kGather). After the lib's input is set up.
 void InstallGather();
+
+// The point over a user's Skylander on the screen (0 .. 1), from the last fifth of a second; nullopt when it isn't in
+// view (extra_players_hook.cpp, for the swap wheel). Any thread.
+std::optional<skylanders::ScreenPoint> SkylanderOnScreen(uint32_t user);
 
 // Moves the players for a press since the last frame. From where_hook.cpp's hook at the start of the game's
 // per-frame update, on the game thread; an atomic read when nothing was pressed.
