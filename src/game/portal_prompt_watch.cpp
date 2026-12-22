@@ -128,16 +128,20 @@ Screen CurrentScreen(rex::memory::Memory* memory) {
     g_last_mode = mode;
   }
   Screen screen;
-  if (mode != kModePrompt) return screen;
+  static uint32_t last_text = 0, last_user = 0;  // of the screen that is up
+  if (mode != kModePrompt) {
+    last_text = 0;  // the next one is a new one, also with the same words
+    return screen;
+  }
   const uint32_t text = ShownText(memory);
   if (text == kTextAskPlayer1) screen.asks = 0u;
   if (text == kTextAskPlayer2) screen.asks = 1u;
-  static uint32_t last_text = 0;
   if (text == kTextNeedsBreak) {
     // Until 0.11.0-beta.9 always player 1's: with player 2's Skylander down, player 1's was crossed out in the menu.
     const uint32_t user = Load(memory, kPromptObject + kScreenUser);
     screen.asks = user == 1 ? 1u : 0u;
-    if (text != last_text) {
+    if (text != last_text || user != last_user) {
+      last_user = user;
       REXLOG_INFO("Portal prompt: user {}'s Skylander needs a break", int32_t(user));
       if (user < 2) skylanders::PlayerSkylanderTired(user);
     }
