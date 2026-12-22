@@ -56,6 +56,10 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kPromptObject = 0x82C569B0;
 constexpr uint32_t kModeOffset = 56;
+// The user whose Skylander needs a break: sub_827E8D08(object, user), called after the death animation (sub_826E0D40),
+// stores its second argument there and then opens the screen (+52 = 4). 0 and 1 are players 1 and 2; players 3 and 4
+// (extra_players_hook.cpp, 18.) get no such screen, but one put back on while it rests brings it with 3 or 4.
+constexpr uint32_t kScreenUser = 72;
 constexpr uint32_t kModePrompt = 2;
 constexpr uint32_t kHudPortalMessage = 0x82C56AF8 + 3260;
 constexpr uint32_t kMessageTextElement = 376;
@@ -67,7 +71,7 @@ constexpr uint32_t kTextTooManySkylanders = 0xCE3BDD24;
 // "304_PortalError_NeedsRemoval": "Dieser Skylander braucht eine Pause. Bitte entferne den
 // Skylander vom Portal of Power." (global.lxb), the game's text when a Skylander is out of health.
 // The portal menu opens then, to swap it for another (the owner, 2026-10-25: in every game, as in
-// SuperChargers). The text doesn't name the player; the menu is player 1's.
+// SuperChargers). Whose Skylander it is stands in kScreenUser.
 constexpr uint32_t kTextNeedsBreak = 0x8F980361;
 constexpr uint32_t kTextsTooManyToys[] = {0xC23393BE, 0xA66A468E, 0xF568FF72, 0x4F826D46};
 
@@ -128,9 +132,16 @@ Screen CurrentScreen(rex::memory::Memory* memory) {
   const uint32_t text = ShownText(memory);
   if (text == kTextAskPlayer1) screen.asks = 0u;
   if (text == kTextAskPlayer2) screen.asks = 1u;
-  if (text == kTextNeedsBreak) screen.asks = 0u;
   static uint32_t last_text = 0;
-  if (text != last_text && text == kTextNeedsBreak) skylanders::PlayerSkylanderTired(0);
+  if (text == kTextNeedsBreak) {
+    // Until 0.11.0-beta.9 always player 1's: with player 2's Skylander down, player 1's was crossed out in the menu.
+    const uint32_t user = Load(memory, kPromptObject + kScreenUser);
+    screen.asks = user == 1 ? 1u : 0u;
+    if (text != last_text) {
+      REXLOG_INFO("Portal prompt: user {}'s Skylander needs a break", int32_t(user));
+      if (user < 2) skylanders::PlayerSkylanderTired(user);
+    }
+  }
   last_text = text;
   if (text == kTextTooManySkylanders) screen.check_reason = kCheckReasonTooManySkylanders;
   for (uint32_t toys : kTextsTooManyToys) {
