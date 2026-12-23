@@ -31,7 +31,9 @@
 //    Skylander swapped before its fall is over never brings the game's "needs to rest" screen.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <string>
 
 #include <rex/logging.h>
 #include <rex/memory.h>
@@ -133,9 +135,14 @@ void DeathCountHook(PPCRegister& r31) {
   if (other) ++g_other_deaths;
   REXLOG_INFO("Level goals: death {} of this run, {} (user {}, kind {}, object {:08X}, class {:08X})", before + 1,
               other ? "not a player's, it won't count" : "a player's", user, kind, r31.u32, Load(r31.u32));
-  // User 2 is the companion's unless a fourth player can play. In a battle arena everybody falls all the time.
-  const bool versus = skylanders::portal::run::IsVersusLevel(skylanders::dev::CurrentLevel());
-  if (user >= 0 && (user != 2 || FourPlayers()) && !versus) skylanders::PlayerSkylanderTired(uint32_t(user));
+  // User 2 is the companion's unless a fourth player can play. In a battle arena everybody falls all the time, and in a
+  // Heroic Challenge (Challenge_Level_001 and on) the game lets the Skylander play on: sub_827E8D08 asks for no rest there.
+  const std::string level = skylanders::dev::CurrentLevel();
+  const bool rests = !skylanders::portal::run::IsVersusLevel(level) && !level.starts_with("Challenge_Level");
+  // The menu puts the next Skylander on up to 800 ms after it took the last one off, and that one may still fall then.
+  if (user >= 0 && (user != 2 || FourPlayers()) && rests) {
+    skylanders::PlayerSkylanderTired(uint32_t(user), std::chrono::milliseconds(1500));
+  }
 }
 
 // At the level's end, before the test of the run's deaths (r11).
