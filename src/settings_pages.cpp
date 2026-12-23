@@ -463,6 +463,16 @@ SettingsPage PortalPage() {
        "Dokumente\\Skylanders\\Figures (zum Beispiel Dumps deiner eigenen Figuren).\n"
        "Aus: jeder Skylander des Spiels."});
   page.settings.push_back(
+      {"portal_menu_ask_version", "Ask which version", "Nach der Version fragen",
+       "For a Skylander with several versions (Series 2, LightCore and so on).\n"
+       "On: the portal menu asks which one goes on.\n"
+       "Off: the one on the card goes on at once. That is the version you picked last, or else the highest series you have a "
+       "figure file for. Y (P on the keyboard) opens the list.",
+       "F\xC3\xBCr einen Skylander mit mehreren Versionen (Serie 2, LightCore und so weiter).\n"
+       "Ein: Das Portal-Men\xC3\xBC fragt, welche aufs Portal soll.\n"
+       "Aus: Die Version auf der Karte kommt sofort drauf. Das ist die zuletzt gew\xC3\xA4hlte, sonst die h\xC3\xB6" "chste Serie, "
+       "f\xC3\xBCr die du eine Figurendatei hast. Y (P auf der Tastatur) \xC3\xB6" "ffnet die Liste."});
+  page.settings.push_back(
       {"portal_menu_later_versions", "Later games' figures", "Figuren sp\xC3\xA4terer Spiele",
        "Also shows the tabs of later games, with figures of the Skylanders this game knows.\n"
        "\n"
