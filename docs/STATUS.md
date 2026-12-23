@@ -1010,3 +1010,7 @@ above and docs/roadmap.md.
 ## 2026-12-22: shared libraries
 
 - New look for the portal menu and the F4 menus; a swap wheel; left and right click attack; a magic item can be chosen when the game asks for a Skylander
+
+## 2026-12-23: shared libraries
+
+- Faster on Intel graphics, and a faster preset for laptops; the normal version of a Skylander on its card; marks for special toys; player 2 can leave the game again; better problem reports
