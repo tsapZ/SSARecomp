@@ -13,7 +13,12 @@
 //    read here anyway; the numbers in memory and in the save stay as they are, so a save that has 57 or 77 gets its
 //    star at once.
 //
-// 2. No death (Core of Light #189, Dragon's Peak). +84 is the stored "a run without a death" (53AB42F3). The level's
+// 2. Areas (Core of Light #189). Dragon's Peak (Level_046) has 6 areas and asks for 6 while it is played, so its own
+//    result shows three stars; the chapter list gets a goal of 8 from the game's data and never shows the third. It is
+//    the only level where the two differ (all 26 compared in a finished save, 2026-12-23). AreaGoalHook gives the
+//    compare the 6. As above, a save that has them gets its star at once.
+//
+// 3. No death. +84 is the stored "a run without a death" (53AB42F3). The level's
 //    end (sub_82765908) sets it when the run's count of deaths (0x82C7CC80, A09B3D46) is 0. The death handler
 //    (sub_826E09B0) raises that count for the players, but also for characters the game itself plays on the players'
 //    side (sub_82206618: the control component at +396 is of kind 1, a player, or of kind 2, the game's, with the byte
@@ -22,7 +27,7 @@
 //    the game's list of players (0x82AB9C94), whose control component has the player's number at +0x1C. The kind alone
 //    didn't tell it: it read 0 for the players in every log (2026-12-23).
 //
-// 3. The same place tells the portal menu and a Nuzlocke run that a player's Skylander fell, at the moment it does: a
+// 4. The same place tells the portal menu and a Nuzlocke run that a player's Skylander fell, at the moment it does: a
 //    Skylander swapped before its fall is over never brings the game's "needs to rest" screen.
 
 #include <atomic>
@@ -50,6 +55,9 @@ constexpr EnemyGoal kEnemyGoals[] = {
     {59, 7, 731, 57},  // Level_003, Empire of Ice
     {78, 5, 403, 77},  // Level_039, Quicksilver Vault
 };
+
+// Dragon's Peak's three goals in the chapter list, and the areas it has.
+constexpr uint32_t kPeakEnemies = 105, kPeakAreas = 8, kPeakSeconds = 1016, kPeakAreasReachable = 6;
 
 constexpr uint32_t kRunDeaths = 0x82C7CC80;
 constexpr uint32_t kControlComponent = 396;
@@ -107,6 +115,12 @@ void EnemyGoalHook(PPCRegister& r3, PPCRegister& r10) {
     r10.u64 = goal.reachable;
     return;
   }
+}
+
+// Before the compare of the areas found (r11) with the goal (r10), r3 the level's block.
+void AreaGoalHook(PPCRegister& r3, PPCRegister& r10) {
+  if (r10.u32 != kPeakAreas || Load(r3.u32 + 36) != kPeakEnemies || Load(r3.u32 + 48) != kPeakSeconds) return;
+  r10.u64 = kPeakAreasReachable;
 }
 
 // In the death handler, on the way that counts against "No Lives Lost"; r31 the one who died.

@@ -323,6 +323,15 @@ address = 0x82763A38
 name = "EnemyGoalHook"
 registers = ["r3", "r10"]
 
+# 0x82763A54 is cmpw cr6,r11,r10 in the same function: r11 the areas found, r10 the level's goal, r3 the level's block.
+# Dragon's Peak has 6 areas, but the chapter list asks for 8, so its third star never showed (Core of Light #189). Found
+# 2026-12-23 by logging the numbers of all 26 levels in the hub and in the levels. Safe: only the compare's r10 changes,
+# for this one level (known by its three goals), and r10 is loaded anew right after.
+[[midasm_hook]]
+address = 0x82763A54
+name = "AreaGoalHook"
+registers = ["r3", "r10"]
+
 # 0x826E0C8C is the bl to the level's numbers in sub_826E09B0, the death handler, on the way that counts a death of the
 # players' side (r31 the one who died). The hook only reads and logs whose death it was.
 [[midasm_hook]]
