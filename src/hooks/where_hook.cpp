@@ -11,6 +11,7 @@
 // the one the game's own Lua player_obj(0).position() returns. Found 2026-10-28 with a search for
 // the Lua position's three floats behind that list, before and after a teleport.
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -126,6 +127,16 @@ std::vector<std::string> g_story_levels;  // set before the game runs
 // never finish them, and the last story level would free only part of the rest.
 const std::vector<std::string> kAdventurePacks = {"Level_046", "Level_003", "Level_008", "Level_036"};
 
+// A run counts a level the first time it is finished in the run, whatever the save says: with only the save's flag below a
+// Nuzlocke run on a finished save never got a new Skylander (2026-12-23). The game's level end reports it (LevelEndedHook);
+// the save's flag stays for a level that ends some other way, and is quiet about one the hook has just reported.
+std::atomic<uint32_t> g_ended_level{0};  // its name's hash
+
+bool Finishable(const std::string& level) {
+  return std::find(g_story_levels.begin(), g_story_levels.end(), level) != g_story_levels.end() ||
+         std::find(kAdventurePacks.begin(), kAdventurePacks.end(), level) != kAdventurePacks.end();
+}
+
 // The Skylanders whose Soul Gem the newer save has and the older hasn't (portal/save_medals.h): a level's
 // "champion upgrade medal" going up. A level with two gems and one new medal: the first of its two that
 // wasn't found yet in this session (the save doesn't say which; the run counts one unlock either way).
@@ -138,7 +149,7 @@ std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<con
   finishable.insert(finishable.end(), kAdventurePacks.begin(), kAdventurePacks.end());
   for (const std::string& level : finishable) {
     const uint32_t key = NameCrc32(level);
-    if (GroupItem(after, key, kCleared) > GroupItem(before, key, kCleared)) {
+    if (g_ended_level != key && GroupItem(after, key, kCleared) > GroupItem(before, key, kCleared)) {
       REXLOG_INFO("Level finished (the save): {}", level);
       skylanders::LevelFinished(level);
     }
@@ -231,6 +242,21 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
 }
 
 }  // namespace ssarecomp
+
+// A level was finished (0x8276DA98, config/default.toml): r30 its name's hash. The Lair of Kaos' chapter has two parts,
+// Level_010 and Level_010b: the first one's end is only the way into the second, and the second counts as Level_010, as
+// in the game itself.
+void LevelEndedHook(PPCRegister& r30) {
+  const auto it = g_names.find(r30.u32);
+  if (it == g_names.end()) return;
+  std::string level = it->second;
+  if (g_names.contains(Crc32(level + "b"))) return;
+  if (level.ends_with('b')) level.pop_back();
+  if (!Finishable(level)) return;
+  g_ended_level = Crc32(level);
+  REXLOG_INFO("Level finished: {}", level);
+  skylanders::LevelFinished(level);
+}
 
 extern "C" void __imp__sub_8280A008(PPCContext& __restrict ctx, uint8_t* base);
 

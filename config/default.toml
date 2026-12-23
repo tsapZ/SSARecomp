@@ -346,6 +346,14 @@ address = 0x82765B44
 name = "RunDeathsHook"
 registers = ["r11"]
 
+# 0x8276DA98 is lis r11,-20924 in sub_8276D9E0, a level's result, on the way of a finished level only (not a Heroic
+# Challenge): r30 is the hash of the level's name. The hook tells a Soul Gem or Nuzlocke run that the level was finished;
+# the save's own flag goes up only the first time. Found 2026-12-23 with the kit's levelend. Safe: it only reads r30.
+[[midasm_hook]]
+address = 0x8276DA98
+name = "LevelEndedHook"
+registers = ["r30"]
+
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value
