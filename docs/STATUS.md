@@ -1014,3 +1014,7 @@ above and docs/roadmap.md.
 ## 2026-12-23: shared libraries
 
 - Faster on Intel graphics, and a faster preset for laptops; the normal version of a Skylander on its card; marks for special toys; player 2 can leave the game again; better problem reports
+
+## 2026-12-23: shared libraries
+
+- The Nuzlocke run; Dragon's Peak's third star; dots for a Skylander's versions
