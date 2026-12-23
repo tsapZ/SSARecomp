@@ -359,6 +359,7 @@ begin
   Contents := ReplaceAll(Contents, '__PORTAL_MODE__', PortalModeTomlValue);
   Contents := ReplaceAll(Contents, '__RESOLUTION__', ResolutionCombo.Items[ResolutionCombo.ItemIndex]);
   Contents := ReplaceAll(Contents, '__RESOLUTION_SCALE__', ResolutionScale);
+  Contents := FastestPicture(Contents, '1024x576', ScaleValue);
 
   // {app} exists only once something was put there: with /NOROM=1 nothing is before this page.
   ForceDirectories(ExtractFileDir(DestPath));

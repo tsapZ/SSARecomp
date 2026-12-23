@@ -53,7 +53,8 @@ Setting PresetSetting() {
       "Grafikkarte.\n"
       "\n"
       "Jede Stufe h\xC3\xB6her halbiert ungef\xC3\xA4hr die Bildrate.";
-  s.options = {{"performance", "Performance", "Leistung"},
+  s.options = {{"fastest", "Fastest", "Schnellste"},
+               {"performance", "Performance", "Leistung"},
                {"quality", "Quality", "Qualit\xC3\xA4t"},
                {"best", "Best", "Beste"}};
   s.restart = true;
@@ -66,6 +67,7 @@ Setting PresetSetting() {
     return std::string();
   };
   s.preset = [](const std::string& value) -> std::vector<std::pair<std::string, std::string>> {
+    if (value == "fastest") return {{"resolution_scale", "1"}, {"present_effect", "bilinear"}, {"scene_size", "1024x576"}};
     if (value == "performance") return {{"resolution_scale", "1"}, {"present_effect", "fsr"}, {"scene_size", ""}};
     if (value == "best") return {{"resolution_scale", "3"}, {"present_effect", "fsr"}, {"scene_size", "1280x720"}};
     return {{"resolution_scale", "2"}, {"present_effect", "fsr"}, {"scene_size", "1280x720"}};
@@ -73,10 +75,18 @@ Setting PresetSetting() {
   // "As on the console" (Core of Light #72): the Xbox 360's picture, its 720p unsharpened without the
   // native 3D picture, 30 FPS, no extra edge smoothing, glow and motion blur as in the game (motion
   // blur where the game has the setting). Another preset after it puts the frame rate back to 60.
+  // "Fastest": for graphics built into the processor (measured on an Iris Xe, 2026-12-23: about 1.4 times the frame rate of the
+  // Native 3D picture at 1x). The scene is a little smaller than the Xbox 360's 1120x704.
+  s.help_en += "\nFastest: for laptops and PCs without a graphics card of their own. A bit softer than on the Xbox 360.";
+  s.help_de += "\nSchnellste: f\xC3\xBCr Laptops und PCs ohne eigene Grafikkarte. Etwas weicher als auf der Xbox 360.";
   s.options.push_back({"console", "As on the console", "Wie auf der Konsole"});
   s.help_en += "\nAs on the console: the Xbox 360's 720p picture without sharpening, at 30 FPS.";
   s.help_de += "\nWie auf der Konsole: das 720p-Bild der Xbox 360 ohne Nachsch\xC3\xA4rfen, mit 30 FPS.";
   s.current = [base = s.current] {
+    if (rex::cvar::GetFlagByName("resolution_scale") == "1" && rex::cvar::GetFlagByName("present_effect") == "bilinear" &&
+        rex::cvar::GetFlagByName("scene_size") == "1024x576") {
+      return std::string("fastest");
+    }
     if (rex::cvar::GetFlagByName("resolution_scale") == "1" && rex::cvar::GetFlagByName("present_effect") == "bilinear" &&
         rex::cvar::GetFlagByName("frame_rate_limit") == "30") {
       return std::string("console");
@@ -132,7 +142,8 @@ SettingsPage GraphicsPage() {
                 "Sch\xC3\xA4rfer bei jeder internen Aufl\xC3\xB6sung.\n"
                 "\n"
                 "Kostet bei 2x etwa 12 % Bildrate, bei 1x fast nichts. Die Voreinstellung Leistung schaltet es aus. Braucht D3D12.",
-                {{"", "Off (1120x704)", "Aus (1120x704)"},
+                {{"1024x576", "Small (1024x576)", "Klein (1024x576)"},
+                 {"", "Off (1120x704)", "Aus (1120x704)"},
                  {"1280x720", "Native (720p)", "Nativ (720p)"}}};
   scene.restart = true;
   page.settings.push_back(scene);
