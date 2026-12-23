@@ -88,5 +88,7 @@ REX_HOOK_RAW(sub_8276D9E0) {
   ctx.r4.u64 = kLast;
   __imp__sub_8276ABB0(ctx, base);
   ctx = saved;
+  // The call can switch the processor's flush mode: back to what the context says (as in gather_hook).
+  ctx.fpscr.restoreGuestBits(saved.fpscr.csr);
   SetCounter(base, data, kAll);
 }
