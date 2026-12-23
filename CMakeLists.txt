@@ -70,6 +70,7 @@ set(SSARECOMP_SOURCES
     src/hooks/extra_players_hook.cpp
     src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
+    src/hooks/last_accolade_hook.cpp
     src/hooks/level_star_hook.cpp
     src/hooks/lua_error_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp

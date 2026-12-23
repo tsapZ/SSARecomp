@@ -60,6 +60,10 @@ constexpr uint32_t kModeOffset = 56;
 // stores its second argument there and then opens the screen (+52 = 4). 0 and 1 are players 1 and 2; players 3 and 4
 // (extra_players_hook.cpp, 18.) get no such screen, but one put back on while it rests brings it with 3 or 4.
 constexpr uint32_t kScreenUser = 72;
+// Which screen the session has up: 4 is "This Skylander needs to rest" (sub_827E8D08 sets it). Looking for its text only
+// didn't find it (2026-12-23, a real fall in a kit run and the falls in a player's report).
+constexpr uint32_t kScreenOffset = 52;
+constexpr uint32_t kScreenNeedsBreak = 4;
 constexpr uint32_t kModePrompt = 2;
 constexpr uint32_t kHudPortalMessage = 0x82C56AF8 + 3260;
 constexpr uint32_t kMessageTextElement = 376;
@@ -129,6 +133,18 @@ Screen CurrentScreen(rex::memory::Memory* memory) {
   }
   Screen screen;
   static uint32_t last_text = 0, last_user = 0;  // of the screen that is up
+  if (Load(memory, kPromptObject + kScreenOffset) == kScreenNeedsBreak) {
+    const uint32_t user = Load(memory, kPromptObject + kScreenUser);
+    if (user < 2) screen.asks = user;  // players 3 and 4 swap in their own menus
+    if (last_text != kTextNeedsBreak || user != last_user) {
+      last_text = kTextNeedsBreak;
+      last_user = user;
+      // The run and the menu's mark have it since the fall itself (level_star_hook.cpp).
+      REXLOG_INFO("Portal prompt: user {}'s Skylander needs a break (mode {}, text {:08X})", int32_t(user), mode,
+                  ShownText(memory));
+    }
+    return screen;
+  }
   if (mode != kModePrompt) {
     last_text = 0;  // the next one is a new one, also with the same words
     return screen;
@@ -136,16 +152,6 @@ Screen CurrentScreen(rex::memory::Memory* memory) {
   const uint32_t text = ShownText(memory);
   if (text == kTextAskPlayer1) screen.asks = 0u;
   if (text == kTextAskPlayer2) screen.asks = 1u;
-  if (text == kTextNeedsBreak) {
-    // Until 0.11.0-beta.9 always player 1's: with player 2's Skylander down, player 1's was crossed out in the menu.
-    const uint32_t user = Load(memory, kPromptObject + kScreenUser);
-    screen.asks = user == 1 ? 1u : 0u;
-    if (text != last_text || user != last_user) {
-      last_user = user;
-      REXLOG_INFO("Portal prompt: user {}'s Skylander needs a break", int32_t(user));
-      if (user < 2) skylanders::PlayerSkylanderTired(user);
-    }
-  }
   last_text = text;
   if (text == kTextTooManySkylanders) screen.check_reason = kCheckReasonTooManySkylanders;
   for (uint32_t toys : kTextsTooManyToys) {
