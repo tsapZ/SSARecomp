@@ -108,7 +108,7 @@ which card you have.
 |---|---|---|
 | **Third player (experimental)**<br><sub>Next start</sub> | On / **Off** | A third Skylander on the portal plays as player 3, with the third controller. Experimental: the parts made for two players (cannons, minigames) aren't all checked yet.<br>Off: a third figure is 'too many', as in the original. |
 | **Fourth player (experimental)**<br><sub>Next start</sub> | On / **Off** | A fourth Skylander on the portal plays as player 4, with the fourth controller. Only with Third player on; experimental like it. With four players the game has no room left for a magic item or an adventure pack.<br>Off: a fourth figure is 'too many'. |
-| **Show cheats** | **On** / Off | Off takes every cheat off this page and switches them off; achievements unlock as usual again. The page leaves them out from the next time the menu opens. |
+| **Show cheats** | **On** / Off | Off takes every cheat off this page and switches them off; achievements unlock as usual again. |
 | **Cheats pause achievements** | **On** / Off | On, achievements don't unlock while a cheat is on. Off, they unlock with cheats on too; they are only on this PC either way. |
 | **No health loss** | On / **Off** | Your Skylanders' health keeps refilling to full.<br>While this is on, achievements don't unlock (unless Cheats pause achievements is off). |
 | **Full gold** | On / **Off** | Every Skylander you put on the portal comes with full gold (65000) and keeps it like gold it earned. Its backups (portal menu &gt; details &gt; Y) still have the old amount.<br>While this is on, achievements don't unlock (unless Cheats pause achievements is off). |
