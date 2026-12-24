@@ -328,6 +328,9 @@ struct ExtraPlayer {
   std::chrono::steady_clock::time_point apart_since{}, coop_teleport_sent{};  // 20.: the co-op teleport
   std::chrono::steady_clock::time_point cut_apart_since{}, cut_follow_sent{};  // the follow after a cutscene
   bool cut_followed = false;  // 29c.: moved in this scene, and the time since it is over
+  float cut_first_at[3] = {};  // 29d.: where player 1 stands in the scene, and since when
+  std::chrono::steady_clock::time_point cut_first_since{};
+  std::chrono::steady_clock::time_point no_line_until{};  // 14.: his line waits for the move after a scene
   std::chrono::steady_clock::time_point cut_over_since{};
   // 31./29b.: when the level's start spawned him (steady_clock ticks, 0 none; set there, maybe off the main thread),
   // and since when play has run on after it (no cutscene, player 1 not held).
@@ -1875,6 +1878,17 @@ REX_HOOK_RAW(sub_827EEA08) {
     const uint32_t third = ExtraObject(base, slot);
     const uint32_t one = PlayerOfUser(base, 0), two = PlayerOfUser(base, 1);
     if (!third || (!one && !two)) continue;
+    // In a scene the game draws no line: sub_827F0540 calls sub_827EBA50(hide) at 0x827F15E0 with the cutscene byte
+    // (kInCinematic) or a held player, that stores hide at 0x82BB49E8, and the line function leaves at once while it is
+    // set (0x827EEA84), here too. But the byte goes back when the scene is over, and an extra player whom the scene left
+    // behind is only brought over half a second later (29c.): for that time his line ran right across the picture to
+    // where he still stood (kit run ssa_p4_openings_d, 2026-12-24). So no line for him until that is settled
+    // (cut_followed, cleared in AfterScene) and the move has come (no_line_until: it is made in the next frame); one
+    // pass less, nothing else changes.
+    if (g_extras[slot].cut_followed || std::chrono::steady_clock::now() < g_extras[slot].no_line_until) {
+      DrawExtraRingInScene(ctx, base, slot, third);
+      continue;
+    }
     const uint32_t nearer =
         !two ? one : !one ? two : GroundDistanceSq(base, third, one) <= GroundDistanceSq(base, third, two) ? one : two;
     const int i3 = UserIndex(base, third), in = UserIndex(base, nearer);
@@ -3044,23 +3058,69 @@ bool CoopStateAllows(PPCContext& __restrict ctx, uint8_t* base) {
 // Player 1 is always there in a level, so player 3 follows him.
 // (moved into struct ExtraPlayer above part 4: cut_apart_since, cut_follow_sent)
 
+// Further from another player than 29c. allows (below).
+constexpr float kLeftOverGround = 10.0f, kLeftOverHeight = 4.0f;
+bool FurtherThan(uint8_t* base, uint32_t a, uint32_t b, float ground, float height) {
+  const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
+  if (!HeapPointer(ta) || !HeapPointer(tb)) return false;
+  return std::hypot(WordFloat(base, tb + 52) - WordFloat(base, ta + 52), WordFloat(base, tb + 56) - WordFloat(base, ta + 56)) >
+             ground ||
+         std::fabs(WordFloat(base, tb + 60) - WordFloat(base, ta + 60)) > height;
+}
+
+// 29d. The scene moves player 1 on again while it runs. Kit run ssa_p4_openings_d (2026-12-24, Level_032): part 29 had
+// put both extra players beside player 1 at the first place, 3 apart; then the scene took him on to its last place, 28.2
+// from player 4 and 25.7 from player 3. The leash is 26.5, so player 4 came along and player 3 stood alone until the scene
+// was over, 11 s later. So once part 29 has moved somebody in this scene, both count as brought along (cut_followed), and
+// for them the shorter distances of 29c. are enough as soon as player 1 has stood still for kFirstStillFor (while the
+// scene walks him the leash alone counts, or they would jump after him all the way). Both may go in the same frame:
+// gather_hook.cpp places one after the other, each on the spot farthest from the others where they stand by then.
+// Not for a player who is held because there is no floor (48.): he waits for the end of the scene.
+constexpr auto kFirstStillFor = std::chrono::milliseconds(500);
+constexpr float kFirstStill = 0.5f;
+
+// Whether player 1 has stood still (within kFirstStill) for kFirstStillFor; asked every frame of a scene.
+bool FirstSettled(uint8_t* base, ExtraPlayer& extra, uint32_t first, HandClock::time_point now) {
+  const uint32_t node = Word(base, first + 12);
+  if (!HeapPointer(node)) return false;
+  const float at[3] = {WordFloat(base, node + 52), WordFloat(base, node + 56), WordFloat(base, node + 60)};
+  const float moved = std::hypot(at[0] - extra.cut_first_at[0], at[1] - extra.cut_first_at[1], at[2] - extra.cut_first_at[2]);
+  if (extra.cut_first_since == HandClock::time_point{} || !(moved < kFirstStill)) {
+    for (int k = 0; k < 3; ++k) extra.cut_first_at[k] = at[k];
+    extra.cut_first_since = now;
+  }
+  return now - extra.cut_first_since >= kFirstStillFor;
+}
+
 void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_point now) {
   ExtraPlayer& extra = g_extras[slot];
   const uint32_t first = PlayerOfUser(base, 0);
   if (InArena(base) || InFrontEnd(base) || HeldBack(base, third) || !HeapPointer(first) || first == third ||
-      HeldBack(base, first) || !Apart(base, third, first)) {
+      HeldBack(base, first)) {
     extra.cut_apart_since = {};
+    extra.cut_first_since = {};
     return;
   }
+  const bool settled = FirstSettled(base, extra, first, now) && extra.cut_followed && !extra.floor.held;  // 29d.
+  const auto left = [&](uint32_t other) {
+    return Apart(base, third, other) || (settled && FurtherThan(base, third, other, kLeftOverGround, kLeftOverHeight));
+  };
   const uint32_t second = PlayerOfUser(base, 1);
-  if (HeapPointer(second) && second != third && (HeldBack(base, second) || !Apart(base, third, second))) {
+  if (!left(first) || (HeapPointer(second) && second != third && (HeldBack(base, second) || !left(second)))) {
     extra.cut_apart_since = {};
     return;
   }
   if (extra.cut_apart_since == HandClock::time_point{}) extra.cut_apart_since = now;
   if (now - extra.cut_apart_since < kApartFor || now - extra.cut_follow_sent < kCoopTeleportGap) return;
   extra.cut_follow_sent = now;
-  extra.cut_followed = true;  // 29c.
+  // 29c., 29d.: for the other one too, who may stand just inside the leash; not while he waits for player 1 at the
+  // level's real start (29b.).
+  for (int other = 0; other < kExtras; ++other) {
+    ExtraPlayer& each = g_extras[other];
+    if (other == slot || (each.player && each.present && !each.resting && each.start_spawn_ticks.load() == 0)) {
+      each.cut_followed = true;
+    }
+  }
   REXLOG_INFO("Extra players: a cutscene left player {} behind; asking to move him to player 1", kExtraPlayer[slot]);
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
@@ -3072,15 +3132,6 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
 // The co-op teleport (20.) waits its 3 s after that: beyond the leash both came in the same frame, and the teleport, which
 // knows one place for everybody, put players 3 and 4 into each other (kit run ssa_p4_openings_c, 2026-12-24, Level_002).
 constexpr auto kLeftOverAfter = std::chrono::milliseconds(500);
-constexpr float kLeftOverGround = 10.0f, kLeftOverHeight = 4.0f;
-
-bool FurtherThan(uint8_t* base, uint32_t a, uint32_t b, float ground, float height) {
-  const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
-  if (!HeapPointer(ta) || !HeapPointer(tb)) return false;
-  return std::hypot(WordFloat(base, tb + 52) - WordFloat(base, ta + 52), WordFloat(base, tb + 56) - WordFloat(base, ta + 56)) >
-             ground ||
-         std::fabs(WordFloat(base, tb + 60) - WordFloat(base, ta + 60)) > height;
-}
 
 void AfterScene(uint8_t* base, int slot, uint32_t third, bool cut, HandClock::time_point now) {
   ExtraPlayer& extra = g_extras[slot];
@@ -3101,6 +3152,7 @@ void AfterScene(uint8_t* base, int slot, uint32_t third, bool cut, HandClock::ti
   REXLOG_INFO("Extra players: the scene is over and player {} is not beside player 1; asking to move him there",
               kExtraPlayer[slot]);
   extra.coop_teleport_sent = now;
+  extra.no_line_until = now + std::chrono::milliseconds(250);  // 14.
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
 
@@ -3342,6 +3394,7 @@ REX_HOOK_RAW(sub_827EF120) {
       ForgetFloor(ctx, base, slot);  // 48.
       continue;
     }
+    if (!cut) extra.cut_first_since = {};  // 29d.
     // 48., from his first frame in the level on: he sinks at once.
     SceneFloor(ctx, base, slot, PlayerOfUser(base, kExtraUser[slot]), cut, extra.start_spawn_ticks.load() != 0, now);
     if (!extra.present || now - extra.present_since < kThirdSettle) {
