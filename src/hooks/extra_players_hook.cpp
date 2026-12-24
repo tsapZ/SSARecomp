@@ -3511,6 +3511,9 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
+// The line that asks a player in is wider than a panel and stands further inside: this much puts it into his free place
+// (measured in kit run ssa_p4_hudrow, where the panel's own move laid it over player 3's).
+constexpr float kRowJoinIn = 10.0f;
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
 constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
 constexpr uint32_t kExtraPage[kExtras] = {704, 708};  // a HUD's HUDpage_P1 / _P2: players 3 and 4's on the second one
@@ -3906,12 +3909,12 @@ void MovePage(uint8_t* base, uint32_t page, float dx, float dy) {
 
 // A page of record 8: player 3's (HUDpage_P1) and player 4's (HUDpage_P2) while each is shown, its matrix moved to its
 // place in the row for this draw and put back after; players 1 and 2's own pages move outwards then. The line that asks
-// a player in who isn't there yet stands above players 1 and 2's panels as long as there is no row.
+// a player in who isn't there yet stands in his free place, above players 1 and 2's panels as long as there is no row.
 namespace {
 bool PanelRow() { return g_hud2 != 0 && (PageShown(0) || PageShown(1)); }
 float RowMove(bool second_hud, int panel) {
   if (!PanelRow()) return 0.0f;
-  const float move = second_hud ? kRowIn : -kRowOut;
+  const float move = !second_hud ? -kRowOut : PageShown(panel) ? kRowIn : kRowJoinIn;
   return panel == 0 ? move : -move;
 }
 }  // namespace
