@@ -31,6 +31,13 @@
 // before the cannon itself is taken away (sub_82779788, slot 1, the level's end and a quit) or destroyed (sub_82233438).
 // The block is never freed, only used again; if the physics world went away in between, it is left alone for good.
 //
+// Threads: the object manager calls the game's per-frame updaters one after another (sub_82856610 walks the list at
+// +72, sub_8213A0E8 sorts them in by priority). The objects' updates, so the cannon's too, are number 7 (sub_82856B58)
+// and the physics step, which empties the array of new queries, is number 15 (sub_8283FF28): never at the same time. The
+// game's own destructors run in the same list and take no lock. Sending a query does (sub_8283D868, the word at the
+// world's +0x2803C), and whether a job on another thread ever sends one can't be seen in the code (they go through
+// pointers), so RemoveQuery takes a query out of the array under that lock.
+//
 // Holding a player without the game's dummy (lux::CinemaCharacterDummy, for players 1 and 2): sub_82770AF0 alone takes
 // him out of the physics (flag 2 in his node's +96, flag 4 in his +424), so he neither falls nor collides, but his state
 // machine runs on and the fire button would make the invisible Skylander attack. The dummy's constructor sub_827C2C70
@@ -69,6 +76,8 @@ void sub_82776150(PPCContext& __restrict ctx, uint8_t* base);  // who fires(cann
 void sub_8277AB68(PPCContext& __restrict ctx, uint8_t* base);  // fire(cannon, 0, 1 or 2)
 void sub_82207330(PPCContext& __restrict ctx, uint8_t* base);  // a ray query's constructor(query)
 void sub_8296ED68(PPCContext& __restrict ctx, uint8_t* base);  // a ray query's destructor(query)
+void sub_82838BA8(PPCContext& __restrict ctx, uint8_t* base);  // a query out of the array of new ones(query)
+void sub_828A1548(PPCContext& __restrict ctx, uint8_t* base);  // take a spinlock(lock)
 void sub_82856AA8(PPCContext& __restrict ctx, uint8_t* base);  // the object manager()
 void sub_82205E20(PPCContext& __restrict ctx, uint8_t* base);  // player to state(player, state, now, force)
 void sub_82225800(PPCContext& __restrict ctx, uint8_t* base);  // cinema on / off(node, 1 or 0)
@@ -95,7 +104,11 @@ constexpr uint32_t kStandingState = 0xB6CF4158;   // the state the cannon puts p
 // same two on the node, 8: in a cinema, 0x20000: drawn), as sub_82770AF0 sets and state 13 (0x82779398) clears them.
 constexpr uint32_t kPlayerHeld = 4 | 8 | 0x1000, kPlayerSetUp = 0x40;
 constexpr uint32_t kNodeHeld = 2 | 0x80, kNodeCinema = 8, kNodeDrawn = 0x20000;
-constexpr int kJoinFrames = 60;                   // a Skylander put on in the middle: let him come in first
+// In his arrival or a teleport (+424 and +428 bit 0), as extra_players_hook.cpp reads them: the seat would break it off.
+constexpr uint32_t kPlayerArriving = 0x40000000;
+constexpr float kArrivalSeconds = 1.5f;           // and this long after it (kThirdSettle there)
+constexpr uint32_t kWorldLock = 0x2803C;          // the physics world's lock, 0x30000 - 32708 in sub_8283D868
+constexpr uint32_t kQueryIsNew = 122;             // the query's byte: it is in the array of new ones
 
 uint32_t Load(uint8_t* base, uint32_t at) { return rex::memory::load_and_swap<uint32_t>(base + at); }
 void Store(uint8_t* base, uint32_t at, uint32_t v) { rex::memory::store_and_swap<uint32_t>(base + at, v); }
@@ -152,8 +165,8 @@ struct Seat {
   bool our_cinema = false;  // we switched his cinema on (it wasn't already)
   bool shown = false;       // state 16 was here: he is drawn again
   float at[3] = {};         // where he stood when he sat down, for the log
-  uint32_t waiting_for = 0;  // a player who came in the middle, and the frames he has been there
-  int waited = 0;
+  uint32_t waiting_for = 0;  // a player who came in the middle, and the seconds since his arrival
+  float waited = 0.0f;
   uint32_t shots = 0;
 };
 
@@ -165,6 +178,11 @@ uint32_t g_world = 0;   // the physics world its queries went to
 uint32_t g_state = 0;   // the cannon's state at our last frame
 Clock::time_point g_last_frame{};
 Seat g_seats[2];
+uint32_t g_without_us = 0;  // a cannon that already shot while neither player 3 nor 4 was in play
+// The element last fired out of each barrel, by the game's players (0) and by ours (1); 0 nothing yet. And whose
+// sub_8277AB68 runs now. Set and read inside the cannon's update only.
+uint32_t g_fired[2][2] = {};
+bool g_ours_fire = false;
 // The last shot sub_8277A448 made out of a barrel (for the log): its element, the live shots after it, the limit.
 uint32_t g_shot_element = 0, g_shot_live = 0, g_shot_limit = 0;
 
@@ -243,23 +261,9 @@ void LeaveSeat(GuestCalls& call, uint8_t* base, int s) {
               PlayerNumber(s), seat.shots, Load(base, seat.object + 424), Heap(node) ? Load(base, node + 96) : 0);
 }
 
-// The shadow's rays out of the physics world and the seats empty. `why` for the log.
-void End(PPCContext& ctx, uint8_t* base, const char* why) {
-  if (!g_cannon.load(std::memory_order_relaxed)) return;
-  GuestCalls call(ctx, base);
-  const uint32_t world = Load(base, kPhysicsWorld);
-  if (g_shadow && world && world == g_world) {
-    for (const uint32_t query : kQuery) call(sub_8296ED68, g_shadow + query);
-    std::memset(base + g_shadow, 0, kCannonSize);  // nothing points at it any more; ready for the next cannon
-    REXLOG_INFO("Cannon seats: {}; both rays are out of the physics world {:08X}", why, world);
-  } else {
-    // The world the queries hang in is gone: nothing to leave, and nothing of it may be touched. The block stays as it
-    // is, the next cannon gets a new one.
-    REXLOG_WARN("Cannon seats: {}, but the physics world changed ({:08X} -> {:08X}); the block {:08X} is left alone",
-                why, g_world, world, g_shadow);
-    g_shadow = 0;
-  }
-  const bool playing = Load(base, kGameState) == 2;  // else the level goes, and the players with it
+// Both seats empty. A player who is still there gets everything back; else the level goes, or he is gone already.
+void FreeSeats(GuestCalls& call, uint8_t* base) {
+  const bool playing = Load(base, kGameState) == 2;
   for (int s = 0; s < 2; ++s) {
     if (playing && g_seats[s].object && ssarecomp::ExtraPlayerInPlay(base, s) == g_seats[s].object) {
       LeaveSeat(call, base, s);
@@ -269,6 +273,43 @@ void End(PPCContext& ctx, uint8_t* base, const char* why) {
     }
     g_seats[s] = Seat{};
   }
+}
+
+// A query out of the physics world. It is still in the array of new ones only when it was sent and no physics step came
+// yet. The destructor takes it out of there without a lock (sub_82838BA8 at 0x8296EDA0), so we do that part first, under
+// the lock a sender holds (see the top), and the destructor finds the byte cleared and skips it. Not the whole
+// destructor: its sub_828379F0 takes the same lock, which would wait for itself. Safe: sub_82838BA8 calls only the
+// array's growth, as the sender does under this lock.
+void RemoveQuery(GuestCalls& call, uint8_t* base, uint32_t world, uint32_t query) {
+  if (base[query + kQueryIsNew]) {
+    call(sub_828A1548, world + kWorldLock);
+    if (base[query + kQueryIsNew]) {
+      call(sub_82838BA8, query);
+      base[query + kQueryIsNew] = 0;
+    }
+    std::atomic_thread_fence(std::memory_order_seq_cst);  // the game's lwsync before it writes the 0
+    Store(base, world + kWorldLock, 0);
+  }
+  call(sub_8296ED68, query);
+}
+
+// The shadow's rays out of the physics world and the seats empty. `why` for the log.
+void End(PPCContext& ctx, uint8_t* base, const char* why) {
+  if (!g_cannon.load(std::memory_order_relaxed)) return;
+  GuestCalls call(ctx, base);
+  const uint32_t world = Load(base, kPhysicsWorld);
+  if (g_shadow && world && world == g_world) {
+    for (const uint32_t query : kQuery) RemoveQuery(call, base, world, g_shadow + query);
+    std::memset(base + g_shadow, 0, kCannonSize);  // nothing points at it any more; ready for the next cannon
+    REXLOG_INFO("Cannon seats: {}; both rays are out of the physics world {:08X}", why, world);
+  } else {
+    // The world the queries hang in is gone: nothing to leave, and nothing of it may be touched. The block stays as it
+    // is, the next cannon gets a new one.
+    REXLOG_WARN("Cannon seats: {}, but the physics world changed ({:08X} -> {:08X}); the block {:08X} is left alone",
+                why, g_world, world, g_shadow);
+    g_shadow = 0;
+  }
+  FreeSeats(call, base);
   g_state = 0;
   g_cannon.store(0, std::memory_order_relaxed);
 }
@@ -300,6 +341,7 @@ bool Start(PPCContext& ctx, uint8_t* base, uint32_t cannon, uint32_t state) {
   g_cannon.store(cannon, std::memory_order_relaxed);
   g_state = state;
   for (Seat& seat : g_seats) seat = Seat{};
+  std::memset(g_fired, 0, sizeof(g_fired));
   REXLOG_INFO("Cannon seats: the shooting starts at cannon {:08X} (state {}, round {} of {}), shadow {:08X}, world "
               "{:08X}, barrels {:08X} {:08X}, cooldown {:.2f} s",
               cannon, state, Load(base, cannon + 1476), Load(base, cannon + 1480), g_shadow, g_world,
@@ -307,9 +349,10 @@ bool Start(PPCContext& ctx, uint8_t* base, uint32_t cannon, uint32_t state) {
   return true;
 }
 
-// Who sits where this frame. The seats at the start are taken at once; a Skylander put on later waits until his
-// arrival is over.
-void UpdateSeats(GuestCalls& call, uint8_t* base, bool first) {
+// Who sits where this frame. When the shooting starts the seats are taken at once; a Skylander put on later, or one who
+// is just arriving then, waits until his arrival has been over for a while (sub_82205E20 in TakeSeat would force him out
+// of it).
+void UpdateSeats(GuestCalls& call, uint8_t* base, bool at_start, double dt) {
   for (int s = 0; s < 2; ++s) {
     Seat& seat = g_seats[s];
     const uint32_t object = ssarecomp::ExtraPlayerInPlay(base, s);
@@ -317,11 +360,14 @@ void UpdateSeats(GuestCalls& call, uint8_t* base, bool first) {
       REXLOG_INFO("Cannon seats: player {}'s Skylander {:08X} left in the middle after {} shots", PlayerNumber(s),
                   seat.object, seat.shots);
       seat = Seat{};
+      g_fired[1][0] = g_fired[1][1] = 0;  // the one who stays writes his own again with the next shot
     }
     if (!object || seat.object || (Load(base, object + 424) & kPlayerSetUp) == 0) continue;
-    if (!first) {
-      if (seat.waiting_for != object) seat.waiting_for = object, seat.waited = 0;
-      if (++seat.waited < kJoinFrames) continue;
+    const bool arriving = (Load(base, object + 424) & kPlayerArriving) != 0 || (Load(base, object + 428) & 1) != 0;
+    if (!at_start || arriving) {
+      if (seat.waiting_for != object || arriving) seat.waiting_for = object, seat.waited = 0.0f;
+      seat.waited += arriving ? 0.0f : float(dt);
+      if (seat.waited < kArrivalSeconds) continue;
     }
     TakeSeat(call, base, s, object);
   }
@@ -333,7 +379,9 @@ void Fire(GuestCalls& call, uint8_t* base) {
   // With one seat empty, 0 or 1 fires both barrels, as for a player 1 who is alone; 2 is one barrel for each who is there.
   const bool both = g_seats[0].object && g_seats[1].object;
   g_shot_element = g_shot_live = g_shot_limit = 0;
+  g_ours_fire = true;
   call(sub_8277AB68, g_shadow, both ? uint32_t(who) : 2u);
+  g_ours_fire = false;
   for (int s = 0; s < 2; ++s) {
     Seat& seat = g_seats[s];
     if (!seat.object || (who != 2 && who != s)) continue;
@@ -354,8 +402,15 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
   const bool shooting = state == 9 || state == 11;
   const uint32_t ours = g_cannon.load(std::memory_order_relaxed);
   if (ours != cannon) {
-    if (!shooting) return;  // every other frame of every cannon ends here
-    if (!ssarecomp::ExtraPlayerInPlay(base, 0) && !ssarecomp::ExtraPlayerInPlay(base, 1)) return;
+    if (!shooting && state != 10 && state != 14) {  // every other frame of every cannon ends here
+      if (g_without_us == cannon) g_without_us = 0;
+      return;
+    }
+    if (!ssarecomp::ExtraPlayerInPlay(base, 0) && !ssarecomp::ExtraPlayerInPlay(base, 1)) {
+      g_without_us = cannon;  // whoever comes now comes in the middle
+      return;
+    }
+    if (!shooting) return;
   }
   const auto now = Clock::now();
   if (ours && ours != cannon) {
@@ -368,8 +423,13 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
       }
       return;
     }
-    // The other one stopped without its end: its block may still be in the physics world.
+    // The other one stopped without its end: its block may still be in the physics world. Its players are let go, or
+    // they would stay hidden and held for good.
     REXLOG_WARN("Cannon seats: cannon {:08X} never ended; its block {:08X} is left alone", ours, g_shadow);
+    {
+      GuestCalls call(ctx, base);
+      FreeSeats(call, base);
+    }
     g_shadow = 0;
     g_cannon.store(0, std::memory_order_relaxed);
   }
@@ -385,8 +445,9 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
   const bool first = ours != cannon;
   if (first && !Start(ctx, base, cannon, state)) return;
   g_last_frame = now;
-  const bool new_state = first || state != g_state;
-  if (!first && new_state) {
+  const bool at_start = first && g_without_us != cannon;
+  if (first) g_without_us = 0;
+  if (!first && state != g_state) {
     REXLOG_INFO("Cannon seats: the cannon goes from state {} to {} (round {} of {})", g_state, state,
                 Load(base, cannon + 1476), Load(base, cannon + 1480));
   }
@@ -398,9 +459,14 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
     case 14: {
       Refresh(base, cannon);
       GuestCalls call(ctx, base);
-      UpdateSeats(call, base, first);
+      UpdateSeats(call, base, at_start, dt);
       for (int s = 0; s < 2; ++s) base[g_shadow + kSeatTaken + s] = g_seats[s].object ? 1 : 0;
-      if (!AnySeat()) return;
+      if (!AnySeat()) {
+        // Somebody is still arriving: his rays go on (no player is looked up in there), so that his first shot has its target.
+        call(sub_82774D18, g_shadow);
+        call(sub_827750A8, g_shadow);
+        return;
+      }
       const auto user = [](int s) {
         return g_seats[s].object ? ssarecomp::kExtraSlotUser[s] : ssarecomp::PlayerLookupScope::kNobody;
       };
@@ -417,13 +483,21 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
         const float left = LoadF(base, g_shadow + at);
         if (left > 0.0f) StoreF(base, g_shadow + at, left - float(dt));
       }
-      // Not in a round's first frame: the target is still the last round's.
-      if (!new_state) Fire(call, base);
+      // Not in our first frame: the target is still the one copied from the cannon.
+      if (!first) Fire(call, base);
       return;
     }
-    case 10:  // the next round: the game sets its cooldowns back too (0x8277889C)
+    case 10: {
+      // Between two rounds the game sets its cooldowns back (0x8277889C) and goes on with the aim's points and the rays, but
+      // not with the sticks and the reticles (from 0x8277BB4C). So do we, or the next round's first shot would fly to the
+      // last round's target.
+      Refresh(base, cannon);
       for (const uint32_t at : kCooldown) Store(base, g_shadow + at, 0);
+      GuestCalls call(ctx, base);
+      call(sub_82774D18, g_shadow);
+      call(sub_827750A8, g_shadow);
       return;
+    }
     case 12:
     case 15:
       return;
@@ -465,9 +539,10 @@ REX_HOOK_RAW(sub_82233438) {
 }
 
 // A shot out of a barrel. After making it the function counts the weapon's live shots (list at +76) and ends the oldest
-// ones above the limit in the shot's data (+32, read at 0x8277A754 only). The limit is per barrel, so two players on one
-// barrel would take each other's shots out of the air: while they share it the limit is twice as high, as if each had
-// a barrel of his own. Safe: the word is changed for this one call and put back; the functions the call hands the data
+// ones above the limit in the shot's data (+32, read at 0x8277A754 only). It counts all of them, whatever their element
+// (the loop at 0x8277A744), against the limit of the element fired. So two players on one barrel would take each
+// other's shots out of the air: once the other side (the game's players or ours) fired out of this barrel, the limit
+// of its element is added. Safe: the word is changed for this one call and put back; the functions the call hands the data
 // to (sub_8299EC20, sub_8266A0E0, sub_82670BB0) read other fields of it. The data is found as the function does it: the
 // weapon's list at +52, its nodes {+4 next, +8 element, +12 data}, the last match.
 REX_HOOK_RAW(sub_8277A448) {
@@ -485,19 +560,23 @@ REX_HOOK_RAW(sub_8277A448) {
     __imp__sub_8277A448(ctx, base);
     return;
   }
-  uint32_t data = 0;
+  g_fired[g_ours_fire ? 1 : 0][barrel] = element;
+  const uint32_t others = g_fired[g_ours_fire ? 0 : 1][barrel];
+  uint32_t data = 0, others_data = 0;
   uint32_t entry = Load(base, weapon + 56);
   for (int n = 0; n < 64 && entry != weapon + 52 && Heap(entry); ++n) {
     if (Load(base, entry + 8) == element) data = Load(base, entry + 12);
+    if (others && Load(base, entry + 8) == others) others_data = Load(base, entry + 12);
     entry = Load(base, entry + 4);
   }
   const uint32_t limit = Heap(data) ? Load(base, data + 32) : 0;
-  const bool shared = g_seats[barrel].object && limit > 0 && limit <= 64;
-  if (shared) Store(base, data + 32, limit * 2);
+  const uint32_t others_limit = Heap(others_data) ? Load(base, others_data + 32) : 0;
+  const bool shared = limit > 0 && limit <= 64 && others_limit > 0 && others_limit <= 64;
+  if (shared) Store(base, data + 32, limit + others_limit);
   __imp__sub_8277A448(ctx, base);
   if (shared) Store(base, data + 32, limit);
   g_shot_element = element;
-  g_shot_limit = shared ? limit * 2 : limit;
+  g_shot_limit = shared ? limit + others_limit : limit;
   g_shot_live = 0;
   for (uint32_t shot = Load(base, weapon + 80); shot != weapon + 76 && Heap(shot) && g_shot_live < 999;
        shot = Load(base, shot + 4)) {
