@@ -3873,6 +3873,25 @@ bool ExtraPlayersTeleportPlace(PPCRegister& r1, PPCRegister& r28) {
   return true;
 }
 
+// ---- 44. What a find or a level's end gives everybody reaches players 3 and 4 too -----------------------------------
+// Gold that lies around goes to whoever takes it (25.); a few things are given to every player, in loops over
+// sub_82821220(counter) for 0 and 1:
+// - lux::SpyroCollectionPickupItem's sub_8276C700 (vtable slot 11, the find is taken; r26, top 0x8276C7B4), for the
+//   kind 0x1E9C73DC (+452): sub_8275A440 adds the gold at +176 of sub_827663A0()'s object to each player's own figure data
+//   (his handle at +300), the number flies up over him, and the entry 0x4F0E9756 of the same data is written.
+// - lux::LevelTrigger's sub_8276D5A0 (from sub_8276D9E0, r29, top 0x8276D60C): sets this mission's bit in the entry
+//   0xDB8FC4BA of each figure (32 bits; all of them set ends in an achievement). By its use the Heroic Challenges a
+//   Skylander has won (a guess: the entry has no name in the program).
+// - lux::SpyroPlayerDataHandler's sub_8276DFD8 (r31, top 0x8276E330): a Skylander new to the collection comes, and the other
+//   players' figures get their element's number counted again (sub_82765BD0).
+// Each pass writes to that player's own data only, through the figure handle the game's own code takes from him.
+// The counters are only the lookup's argument; right after the loops the registers are set anew.
+bool ExtraPlayersFindForAll(PPCRegister& r26) { return ToNextExtraUser(r26); }
+
+bool ExtraPlayersMissionDone(PPCRegister& r29) { return ToNextExtraUser(r29); }
+
+bool ExtraPlayersCollectionCount(PPCRegister& r31) { return ToNextExtraUser(r31); }
+
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;
   std::lock_guard lock(g_spots_mutex);

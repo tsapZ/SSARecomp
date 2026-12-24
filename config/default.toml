@@ -1841,6 +1841,31 @@ name = "ExtraPlayersTeleportPlace"
 registers = ["r1", "r28"]
 jump_address_on_true = 0x8297BE2C
 
+# Extra players 44 (2026-12-24): what the game gives to every player reached players 1 and 2 only. In order:
+# lux::SpyroCollectionPickupItem's sub_8276C700 (a find of the kind 0x1E9C73DC: gold for each player's figure),
+# lux::LevelTrigger's sub_8276D5A0 (the mission's bit in each figure's data at a level's end) and
+# lux::SpyroPlayerDataHandler's sub_8276DFD8 (the element's number of the other players' figures when a new one comes).
+# Hooked on their compare as part 25. Found with two_player_loops.py and the classes' vtables. Safe: the counter is only
+# the lookup's argument and set anew after the loop, no loop walks an array with places for two, and each pass writes
+# through that player's own figure handle (+300); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x8276C920
+name = "ExtraPlayersFindForAll"
+registers = ["r26"]
+jump_address_on_true = 0x8276C7B4
+
+[[midasm_hook]]
+address = 0x8276D7E4
+name = "ExtraPlayersMissionDone"
+registers = ["r29"]
+jump_address_on_true = 0x8276D60C
+
+[[midasm_hook]]
+address = 0x8276E390
+name = "ExtraPlayersCollectionCount"
+registers = ["r31"]
+jump_address_on_true = 0x8276E330
+
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
 # sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11
