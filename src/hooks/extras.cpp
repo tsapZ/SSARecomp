@@ -94,9 +94,17 @@ void KeepHealthFull(uint8_t* base) {
 
 namespace ssarecomp {
 
-uint32_t SkylanderHealthAddress(uint8_t* base, uint32_t player_object) {
+bool ReadSkylanderHealth(uint8_t* base, uint32_t player_object, float& now, float& full) {
   const uint32_t health = HeapPointer(player_object) ? HealthComponent(base, player_object) : 0;
-  return health ? health + kHealth : 0;
+  if (!health) return false;
+  full = LoadFloat(base, health + kLevelHealth) * LoadFloat(base, health + kHealthFactor);
+  now = LoadFloat(base, health + kHealth);
+  return full > 0.0f && full < 100000.0f && now >= 0.0f && now < 100000.0f;  // as KeepHealthFull
+}
+
+void WriteSkylanderHealth(uint8_t* base, uint32_t player_object, float value) {
+  const uint32_t health = HeapPointer(player_object) ? HealthComponent(base, player_object) : 0;
+  if (health) StoreFloat(base, health + kHealth, value);
 }
 
 void ApplyExtras(uint8_t* base) {

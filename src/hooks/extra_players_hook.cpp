@@ -1106,27 +1106,38 @@ uint32_t ExtraObject(uint8_t* base, int slot) {
 // ---- 39. The cannon view: players 3 and 4 have no seat -------------------------------------------------------------
 // The cannon parts have two seats (lux::SpyroCannonBody keeps a control handle for player 1 and one for player 2,
 // sub_82777518 827776E0), so players 3 and 4 stood outside the picture and lost one Skylander after another (Discord
-// auraoflucario991, 2026-12-20). While the game shows the cannon view (kHudPlayersHidden) their health doesn't go down;
-// it can still go up (food, a swapped figure). Nothing else changes for them, and players 1 and 2 are left alone.
-float g_cannon_health[kExtras] = {};  // what he has at least while the view is on; 0: the view is off or he is not in
+// auraoflucario991, 2026-12-20). While the game shows the cannon view (kHudPlayersHidden) their health is full at every
+// frame's start: the hurt function (sub_828279A0) kills inside the hit, so keeping only what he came with would still
+// let a weak one fall. When the view ends he gets back what he came with, so the cannon heals nobody. Players 1 and 2 are
+// left alone.
+struct CannonView {
+  uint32_t object = 0;  // whose health is held; 0: the view is off or he is not in the world
+  float came_with = 0.0f;
+};
+CannonView g_cannon_view[kExtras];
 
 void HoldHealthInCannonView(uint8_t* base, int slot, uint32_t object) {
-  float& held = g_cannon_health[slot];
-  const uint32_t at = object && Word(base, kGameState) == 2 && base[kHudPlayersHidden] != 0
-                          ? ssarecomp::SkylanderHealthAddress(base, object)
-                          : 0;
-  if (!at) {
-    held = 0.0f;
+  CannonView& view = g_cannon_view[slot];
+  float now = 0.0f, full = 0.0f;
+  // Another object, a load or his leaving: nothing to give back, the held one is gone or new with its own health.
+  if (!object || Word(base, kGameState) != 2 || (view.object && view.object != object)) view.object = 0;
+  if (!object || Word(base, kGameState) != 2 || !ssarecomp::ReadSkylanderHealth(base, object, now, full)) return;
+  if (base[kHudPlayersHidden] == 0) {
+    if (view.object) {
+      if (now > view.came_with) ssarecomp::WriteSkylanderHealth(base, object, view.came_with);
+      REXLOG_INFO("Extra players: the cannon view is over, player {} has {:.0f} health again", kExtraPlayer[slot],
+                  std::min(now, view.came_with));
+      view.object = 0;
+    }
     return;
   }
-  const float now = rex::memory::load_and_swap<float>(base + at);
-  if (!(now >= 0.0f && now < 100000.0f)) return;
-  if (held == 0.0f) REXLOG_INFO("Extra players: cannon view, player {} keeps {:.0f} health", kExtraPlayer[slot], now);
-  if (now < held) {
-    rex::memory::store_and_swap<float>(base + at, held);
-  } else {
-    held = now;
+  if (!view.object) {
+    if (now <= 0.0f) return;  // already falling: his rest takes its way
+    view = {object, now};
+    REXLOG_INFO("Extra players: cannon view, player {} came with {:.0f} of {:.0f} health and can't lose it",
+                kExtraPlayer[slot], now, full);
   }
+  if (now > 0.0f && now < full) ssarecomp::WriteSkylanderHealth(base, object, full);
 }
 
 // An extra player's object deleted as the world bounds check deletes an object (sub_82842F08: sub_82856AA8() for the
@@ -2673,6 +2684,12 @@ REX_HOOK_RAW(sub_827E8D08) {
   ForgetViewUnlessOther(slot);
   REXLOG_INFO("Extra players: player {}'s Skylander is out of health; he rests until his figure leaves the portal",
               kExtraPlayer[slot]);
+  // He gets no screen of the game's, so a word of ours: without it his Skylander was simply gone.
+  const std::string en = fmt::format("Player {}: your Skylander needs a rest. Open the portal menu and pick another one.",
+                                     kExtraPlayer[slot]);
+  const std::string de = fmt::format("Spieler {}: Dein Skylander braucht eine Pause. W\xC3\xA4hle im Portal-Men\xC3\xBC "
+                                     "einen anderen.", kExtraPlayer[slot]);
+  skylanders::PostPortalToast(en.c_str(), de.c_str(), 6.0f);
 }
 
 // ---- 12. The session's full reset -----------------------------------------------------------------------------------
