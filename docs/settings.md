@@ -27,7 +27,7 @@ which card you have.
 |---|---|---|
 | **Preset**<br><sub>Next start</sub> | Fastest / Performance / **Quality** / Best / As on the console | Sets the most important picture settings for you, all at once.<br>Performance: for weaker PCs.<br>Quality (recommended): for most gaming PCs. Sharp on screens up to 1440p, and much faster than Best on a 4K screen.<br>Best: for 4K screens and a strong graphics card.<br>Fastest: for laptops and PCs without a graphics card of their own. A bit softer than on the Xbox 360.<br>As on the console: the picture of the Xbox 360, at 30 FPS.<br>From Performance to Quality to Best, each step roughly halves the frame rate. |
 | **Resolution**<br><sub>Next start</sub> | 1x (720p) / **2x (1440p)** / 3x (4K) / 4x | How finely the game draws its picture. 1x is close to the console.<br>2x: sharp on screens up to 1440p.<br>3x: for 4K screens.<br>Higher is sharper but slower: each step roughly halves the frame rate. |
-| **Base resolution**<br><sub>Next start</sub> | Low (1024x576) / Original (1120x704) / **Full (720p)** | How large the game draws its 3D world, before "Resolution" makes it larger.<br>Low: softer, for weak PCs.<br>Original: as on the Xbox 360, a bit soft.<br>Full: sharper at every step of it.<br>Full costs about 12 % of the frame rate at 2x and almost nothing at 1x. Only works with DirectX 12. |
+| **Base resolution**<br><sub>Next start</sub> | Low (1024x576) / Original (1120x704) / **Full (720p)** | How large the game draws its 3D world, before "Resolution" makes it larger.<br>Low: softer, for weak PCs.<br>Original: as on the Xbox 360, a bit soft.<br>Full: sharper at every step of "Resolution".<br>Full costs about 12 % of the frame rate at 2x and almost nothing at 1x. Only works with DirectX 12. |
 | **Sharpening**<br><sub>Next start</sub> | Off / On / **Automatic** | Makes the finished picture crisper.<br>Off: a softer picture.<br>On: sharper.<br>Automatic (recommended): sharper too, and better than On when your screen is larger than the picture.<br>Costs almost nothing. The methods behind it are called CAS and FSR. |
 | **Sharpening strength**<br><sub>Next start</sub> | **Normal** / High / Maximum | How strongly "Sharpening" works.<br>Normal: gentle.<br>High: shows more fine detail.<br>Maximum: can look grainy.<br>Changes nothing while "Sharpening" is off, or while its Automatic enlarges the picture. |
 | **Smooth sky and fog**<br><sub>Next start</sub> | **On** / Off | The colours of skies and fog fade softly into each other.<br>Off: you may see stripes in them. |
@@ -59,7 +59,7 @@ which card you have.
 | **Language**<br><sub>Next start</sub> | **Automatic** / English / Deutsch / Français / Español / Italiano | Text and voices.<br>Automatic: the language of Windows, if the game has it. |
 | **Skip logos**<br><sub>Next start</sub> | On / **Off** | Skips the Activision, XPEC and Toys for Bob logo videos and the legal notice at start-up. |
 | **Skip intro movie** | On / **Off** | Skips the movie at the start of a new game (Eon, about a minute). |
-| **Skip dialogue with B** | On / **Off** | B skips every talk and cutscene in the levels, also the ones the game doesn't let you skip. From the next level on. |
+| **Skip dialogue with B** | On / **Off** | B skips all dialogue and cutscenes in the levels, even those the game doesn't let you skip. Takes effect from the next level on. |
 | **Skip movies with a button** | Off / **Start** / A / Start or A | Ends the movie that is playing when you press this button, as if it had played out. Scenes the game draws itself are not movies and play as usual. |
 | **Discord status** | **On** / Off | Shows on your Discord profile which Skylanders game you play, with which Skylander and where, while the Discord app runs on this PC.<br>Your Discord friends see it. Switch it off here if you don't want that. |
 | **Volume** | Off ... **100 %** | How loud the game is, heard while you change it.<br>Windows' own volume stays as it is. |
@@ -69,12 +69,12 @@ which card you have.
 
 | Setting | Choices (**bold** = how it starts) | What it does |
 |---|---|---|
-| **Free camera** | On / **Off** | Two more cameras besides the game's own: a third-person camera behind your Skylander and one you turn yourself. LT + R3 switches between the three; LT + right stick (or the right mouse button) turns the camera. The game takes its camera back in talks and cutscenes. |
+| **Free camera** | On / **Off** | Two more cameras besides the game's own: a third-person camera behind your Skylander and one you turn yourself. LT + R3 switches between the three; LT + right stick (or the right mouse button) turns the camera. During dialogue and cutscenes the game uses its own camera. |
 | **Field of view** | As in the game / 60° / 70° / 80° / 90° / **100°** / 110° / 120° / 130° | How much you see at once with the third-person camera and the one you turn yourself. Higher shows more to the sides.<br>The game's own camera stays as it is. |
 | **Turning speed** | 0.5x / 0.75x / **1x** / 1.25x / 1.5x / 2x | How fast the right stick turns the camera. |
 | **Invert left / right** | On / **Off** | Right on the right stick (or the mouse) turns the camera the other way. |
 | **Invert up / down** | On / **Off** | Up on the right stick (or the mouse) turns the camera the other way. |
-| **Mouse look** | **On** / Off | Holding the right mouse button, the mouse turns the camera. |
+| **Mouse look** | **On** / Off | Hold the right mouse button and move the mouse to turn the camera. |
 | **Third person: distance** | 6 / 8 / **10** / 12 / 15 / 20 | How far the third-person camera stays behind your Skylander. |
 | **Third person: camera angle** | 0° / 10° / 15° / **20°** / 25° / 30° / 40° | How far the third-person camera looks down at your Skylander, in degrees. |
 
@@ -82,7 +82,7 @@ which card you have.
 
 | Setting | Choices (**bold** = how it starts) | What it does |
 |---|---|---|
-| **Portal**<br><sub>Next start</sub> | **Automatic (menu + real portal)** / Virtual (menu only) / Real portal only / None | Where the figures come from.<br>Automatic: the portal menu (Xbox button) puts figures on, and a real Portal of Power works as soon as it's plugged in, for the figures you have and the ones you don't.<br>Virtual: only the menu; a real portal is ignored.<br>Real portal only: no menu.<br>None: no portal at all.<br>Real figures are backed up in figures\\real before the game writes to them. |
+| **Portal**<br><sub>Next start</sub> | **Automatic (menu + real portal)** / Virtual (menu only) / Real portal only / None | Where the figures come from.<br>Automatic: the portal menu (Xbox button) has every figure, and a real Portal of Power works too as soon as it's plugged in.<br>Virtual: only the menu; a real portal is ignored.<br>Real portal only: no menu.<br>None: no portal at all.<br>Real figures are backed up in figures\\real before the game writes to them. |
 | **Open menu automatically** | **On** / Off | When the game asks for a Skylander, the portal menu comes up for that player. |
 | **Menu takes Skylander off** | On / **Off** | What happens when you open the portal menu while playing.<br>Off: your Skylander stays on and the game pauses.<br>On: your Skylander comes off, as if you lifted the toy, and the game shows its own portal screen. Closing the menu puts it back on. |
 | **Show only my figures** | On / **Off** | The portal menu lists only the figures you have a figure file for, in Documents\\Skylanders\\Figures (for example copies of your own toys).<br>Off: every Skylander of the game. |
@@ -99,7 +99,7 @@ which card you have.
 | **Gather players** | **Back+L3** / Off | Brings the other players to the one who presses it, e.g. when player 3 got left behind. Only with a third player. |
 | **Settings menu** | **Back+RB** / Back+X | Opens this menu (keyboard: F4). With Back+X, Quick swap has no button. |
 | **Keyboard and mouse** | **On** / Off | Play with the keyboard as a controller. |
-| **Keyboard plays as** | **Player 1** / Player 2 | Which player the keyboard is. Controllers are assigned in the player menu (L3 + R3). |
+| **Keyboard plays as** | **Player 1** / Player 2 | Which player the keyboard controls. Controllers are assigned in the player menu (L3 + R3). |
 | **Button icons**<br><sub>Next start</sub> | **Automatic** / Xbox / PlayStation / Nintendo | Which buttons the game shows in its hints.<br>Automatic: those of the controller you used last. PlayStation and Nintendo controllers get their own icons, all others show Xbox, also controllers through Steam Input.<br>Nintendo: by position, the bottom button is B.<br>With Vulkan the game keeps its own icons. The PlayStation icons are by Laytonator2. |
 
 ## Extras
@@ -107,7 +107,7 @@ which card you have.
 | Setting | Choices (**bold** = how it starts) | What it does |
 |---|---|---|
 | **Third player (experimental)**<br><sub>Next start</sub> | On / **Off** | A third Skylander on the portal plays as player 3, with the third controller: press A on it once players 1 and 2 are in. Experimental: the parts made for two players (cannons, minigames) aren't all checked yet.<br>Off: a third figure is 'too many', as in the original. |
-| **Fourth player (experimental)**<br><sub>Next start</sub> | On / **Off** | A fourth Skylander on the portal plays as player 4, with the fourth controller. Only with Third player on; experimental like it. With four players the game has no room left for a magic item or an adventure pack.<br>Off: a fourth figure is 'too many'. |
+| **Fourth player (experimental)**<br><sub>Next start</sub> | On / **Off** | A fourth Skylander on the portal plays as player 4, with the fourth controller. Needs "Third player" on, and is just as experimental. With four players the game has no room left for a magic item or an adventure pack.<br>Off: a fourth figure is 'too many'. |
 | **Show cheats** | **On** / Off | Off takes every cheat off this page and switches them off; achievements unlock as usual again. |
 | **No achievements with cheats** | **On** / Off | On: while a cheat is on, achievements don't unlock.<br>Off: they unlock with cheats too.<br>Your achievements are only on this PC either way. |
 | **Invincible** | On / **Off** | Your Skylanders' health keeps refilling to full.<br>While this is on, achievements don't unlock (unless "No achievements with cheats" is off). |
@@ -116,7 +116,7 @@ which card you have.
 | **Elemental power everywhere** | On / **Off** | Your Skylanders get their element's bonus in every area, as if each area were theirs.<br>While this is on, achievements don't unlock (unless "No achievements with cheats" is off). |
 | **Gold multiplier** | **Off** / x2 / x3 / x5 / x10 | Gold your Skylanders pick up counts this many times. The game saves it to the figure like any gold it earns, up to its limit of 65000.<br>While this is on, achievements don't unlock (unless "No achievements with cheats" is off). |
 | **XP multiplier** | **Off** / x2 / x3 / x5 / x10 | XP your Skylanders pick up counts this many times, so they level up faster. The game saves the levels to the figure.<br>While this is on, achievements don't unlock (unless "No achievements with cheats" is off). |
-| **Unused voice lines** | On / **Off** | Gill Grunt's hose starts with the animation, valve sound and voice line his files have for it, which the game never plays. From the next level on. |
+| **Unused voice lines** | On / **Off** | Gill Grunt's hose starts with an animation, a valve sound and a voice line that are in the game's files but never used. Takes effect from the next level on. |
 
 ## More
 

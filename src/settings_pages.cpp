@@ -115,7 +115,7 @@ SettingsPage GraphicsPage() {
                 "How large the game draws its 3D world, before \"Resolution\" makes it larger.\n"
                 "Low: softer, for weak PCs.\n"
                 "Original: as on the Xbox 360, a bit soft.\n"
-                "Full: sharper at every step of it.\n"
+                "Full: sharper at every step of \"Resolution\".\n"
                 "\n"
                 "Full costs about 12 % of the frame rate at 2x and almost nothing at 1x. Only works with DirectX 12.",
                 "Wie gro\xC3\x9F das Spiel seine 3D-Welt zeichnet, bevor \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C "
@@ -376,8 +376,8 @@ SettingsPage GamePage() {
   // hooks/skip_talks_hook.cpp: the levels' talks and cutscenes made skippable when a level loads.
   page.settings.push_back({"skip_talks", "Skip dialogue with B",
                            "Dialoge mit B \xC3\xBC" "berspringen",
-                           "B skips every talk and cutscene in the levels, also the ones the game "
-                           "doesn't let you skip. From the next level on.",
+                           "B skips all dialogue and cutscenes in the levels, even those the game "
+                           "doesn't let you skip. Takes effect from the next level on.",
                            "B \xC3\xBC" "berspringt jedes Gespr\xC3\xA4" "ch und jede Zwischensequenz in "
                            "den Leveln, auch die, die das Spiel sonst nicht \xC3\xBC" "berspringen "
                            "l\xC3\xA4" "sst. Ab dem n\xC3\xA4" "chsten Level."});
@@ -393,8 +393,8 @@ SettingsPage PortalPage() {
   SettingsPage page{"Portal", "Portal", {}};
   Setting mode{"portal_mode", "Portal", "Portal",
                "Where the figures come from.\n"
-               "Automatic: the portal menu (Xbox button) puts figures on, and a real Portal of Power works as soon "
-               "as it's plugged in, for the figures you have and the ones you don't.\n"
+               "Automatic: the portal menu (Xbox button) has every figure, and a real Portal of Power works too as "
+               "soon as it's plugged in.\n"
                "Virtual: only the menu; a real portal is ignored.\n"
                "Real portal only: no menu.\n"
                "None: no portal at all.\n"
@@ -564,7 +564,7 @@ SettingsPage ControlsPage() {
        "Play with the keyboard as a controller.", "Mit der Tastatur als Controller spielen."});
   Setting keyboard_player{
       "keyboard_player", "Keyboard plays as", "Tastatur spielt als",
-      "Which player the keyboard is. Controllers are assigned in the player menu (L3 + R3).",
+      "Which player the keyboard controls. Controllers are assigned in the player menu (L3 + R3).",
       "Welcher Spieler die Tastatur ist. Controller teilst du im Spieler-Men\xC3\xBC zu (L3 + R3).",
       {{"1", "Player 1", "Spieler 1"},
        {"2", "Player 2", "Spieler 2"}}};
@@ -604,7 +604,7 @@ SettingsPage CameraPage() {
   add("free_camera", "Free camera", "Freie Kamera",
       "Two more cameras besides the game's own: a third-person camera behind your Skylander and "
       "one you turn yourself. LT + R3 switches between the three; LT + right stick (or the right "
-      "mouse button) turns the camera. The game takes its camera back in talks and cutscenes.",
+      "mouse button) turns the camera. During dialogue and cutscenes the game uses its own camera.",
       "Zwei weitere Kameras neben der des Spiels: eine Verfolgerkamera hinter deinem Skylander und "
       "eine, die du selbst drehst. LT + R3 wechselt zwischen den dreien; LT + rechter Stick (oder "
       "die rechte Maustaste) dreht die Kamera. In Gespr\xC3\xA4" "chen und Zwischensequenzen \xC3\xBC" "bernimmt das "
@@ -631,7 +631,7 @@ SettingsPage CameraPage() {
       "Up on the right stick (or the mouse) turns the camera the other way.",
       "Oben am rechten Stick (oder der Maus) dreht die Kamera andersherum.");
   add("free_camera_mouse", "Mouse look", "Mit der Maus umsehen",
-      "Holding the right mouse button, the mouse turns the camera.",
+      "Hold the right mouse button and move the mouse to turn the camera.",
       "Mit gehaltener rechter Maustaste dreht die Maus die Kamera.");
   add("free_camera_chase_distance", "Third person: distance", "Verfolgerkamera: Abstand",
       "How far the third-person camera stays behind your Skylander.",
@@ -664,8 +664,8 @@ SettingsPage ExtrasPage() {
     // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
     auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
                            "Vierter Spieler (experimentell)",
-                           "A fourth Skylander on the portal plays as player 4, with the fourth controller. Only "
-                           "with Third player on; experimental like it. With four players the game has no room left "
+                           "A fourth Skylander on the portal plays as player 4, with the fourth controller. Needs "
+                           "\"Third player\" on, and is just as experimental. With four players the game has no room left "
                            "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
                            "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem vierten Controller. "
                            "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
@@ -699,8 +699,8 @@ SettingsPage ExtrasPage() {
   page.settings.push_back(skylanders::XpMultiplierCheatSetting());
   // CoL #138: src/hooks/unused_lines_hook.cpp, Gill Grunt's hose start states. Not a cheat (achievements stay on).
   page.settings.push_back({"unused_voice_lines", "Unused voice lines", "Ungenutzte Spr\xC3\xBC" "che",
-                           "Gill Grunt's hose starts with the animation, valve sound and voice line his files have "
-                           "for it, which the game never plays. From the next level on.",
+                           "Gill Grunt's hose starts with an animation, a valve sound and a voice line that are in the "
+                           "game's files but never used. Takes effect from the next level on.",
                            "Gill Grunts Wasserschlauch startet mit der Animation, dem Ventil und der Sprachzeile, "
                            "die seine Dateien daf\xC3\xBCr haben, die das Spiel aber nie abspielt. Ab dem "
                            "n\xC3\xA4" "chsten Level."});
