@@ -12,6 +12,7 @@
 #include <rex/cvar.h>
 
 #include "portal_rex/achievements_ui.h"
+#include "portal/picture_preset.h"
 #include "portal_rex/button_prompts.h"
 #include "portal_rex/discord_presence.h"
 #include "portal_rex/player_menu.h"
@@ -58,20 +59,15 @@ Setting PresetSetting() {
                {"quality", "Quality", "Qualit\xC3\xA4t"},
                {"best", "Best", "Beste"}};
   s.restart = true;
+  // What each one sets, and which one the settings are now: portal/picture_preset.h, the same in all six games and what the
+  // setup writes. The row says "Custom" when they are no preset's (1x with the native 3D picture isn't Performance).
+  static constexpr const char* kSmallScene = "1024x576";
   s.current = [] {
-    const std::string scale = rex::cvar::GetFlagByName("resolution_scale");
-    const std::string effect = rex::cvar::GetFlagByName("present_effect");
-    if (scale == "1" && effect == "fsr") return std::string("performance");
-    if (scale == "2" && (effect == "cas" || effect == "fsr")) return std::string("quality");
-    if (scale == "3" && (effect == "cas" || effect == "fsr")) return std::string("best");
-    return std::string();
+    return skylanders::PresetOfPicture({rex::cvar::GetFlagByName("resolution_scale"), rex::cvar::GetFlagByName("present_effect"),
+                                        rex::cvar::GetFlagByName("scene_size")},
+                                       rex::cvar::GetFlagByName("frame_rate_limit"), kSmallScene);
   };
-  s.preset = [](const std::string& value) -> std::vector<std::pair<std::string, std::string>> {
-    if (value == "fastest") return {{"resolution_scale", "1"}, {"present_effect", "bilinear"}, {"scene_size", "1024x576"}};
-    if (value == "performance") return {{"resolution_scale", "1"}, {"present_effect", "fsr"}, {"scene_size", ""}};
-    if (value == "best") return {{"resolution_scale", "3"}, {"present_effect", "fsr"}, {"scene_size", "1280x720"}};
-    return {{"resolution_scale", "2"}, {"present_effect", "fsr"}, {"scene_size", "1280x720"}};
-  };
+  s.preset = [](const std::string& value) { return skylanders::SettingsOfPreset(value, kSmallScene); };
   // "As on the console" (Core of Light #72): the Xbox 360's picture, its 720p unsharpened without the
   // native 3D picture, 30 FPS, no extra edge smoothing, glow and motion blur as in the game (motion
   // blur where the game has the setting). Another preset after it puts the frame rate back to 60.
@@ -82,22 +78,10 @@ Setting PresetSetting() {
   s.options.push_back({"console", "As on the console", "Wie auf der Konsole"});
   s.help_en += "\nAs on the console: the Xbox 360's 720p picture without sharpening, at 30 FPS.";
   s.help_de += "\nWie auf der Konsole: das 720p-Bild der Xbox 360 ohne Nachsch\xC3\xA4rfen, mit 30 FPS.";
-  s.current = [base = s.current] {
-    if (rex::cvar::GetFlagByName("resolution_scale") == "1" && rex::cvar::GetFlagByName("present_effect") == "bilinear" &&
-        rex::cvar::GetFlagByName("scene_size") == "1024x576") {
-      return std::string("fastest");
-    }
-    if (rex::cvar::GetFlagByName("resolution_scale") == "1" && rex::cvar::GetFlagByName("present_effect") == "bilinear" &&
-        rex::cvar::GetFlagByName("frame_rate_limit") == "30") {
-      return std::string("console");
-    }
-    return base();
-  };
   s.preset = [base = s.preset](const std::string& value) -> std::vector<std::pair<std::string, std::string>> {
     if (value == "console") {
-      std::vector<std::pair<std::string, std::string>> look = {
-          {"resolution_scale", "1"}, {"present_effect", "bilinear"}, {"scene_size", ""},
-          {"frame_rate_limit", "30"}, {"swap_post_effect", "none"},  {"bloom_strength", "0"}};
+      std::vector<std::pair<std::string, std::string>> look = base(value);
+      look.insert(look.end(), {{"frame_rate_limit", "30"}, {"swap_post_effect", "none"}, {"bloom_strength", "0"}});
       if (rex::cvar::GetFlagInfo("motion_blur_strength")) look.push_back({"motion_blur_strength", "1"});
       return look;
     }
