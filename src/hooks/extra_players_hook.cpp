@@ -3226,7 +3226,10 @@ REX_HOOK_RAW(sub_827EF120) {
 //   page animations Show_JoinMSG and Hide_JoinMSG on the pages +704 / +708, that is how player 2's line comes. The same
 //   animations run here on the second HUD's pages; while the player isn't in, only those two of his page are drawn. Its
 //   text object is at item +432 (a name hash, its buffer of 2048 bytes at +4): sub_8267B808(text, 0) takes the key
-//   away and sub_82679C78(text, string) copies a string in, as sub_826D2070 does for the players' names. The string is
+//   away and sub_82679C78(text, string) copies a string in, as sub_826D2070 does for the players' names. Colours and
+//   button pictures (&COLOR, &ICON) are expanded before that by sub_82860FC8, as for every text of the game's table
+//   (sub_82861060): it returns a new buffer of 2048 bytes from the pool 0x82BB5488, sub_82132CC0(pool, buffer) gives
+//   it back (sub_82158E08 does so when it can't keep one). The string is
 //   the game's "Player 3" / "Player 4" (GAMESAVE_PLAYER_3_TITLE, ..4..) in the yellow of its other player lines and the
 //   line itself, so it has the game's language, font and button picture. Found 2026-12-24 in hudmenu.lxb's names and with
 //   the items read from a running game (kit/ssa_hud_item.py).
@@ -3413,6 +3416,8 @@ void ExtraPlayersCombo(PPCRegister& last_hit, PPCRegister& character) {
 extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
 extern "C" void sub_8267B808(PPCContext& __restrict ctx, uint8_t* base);  // a text object's key (text, hash or 0)
 extern "C" void sub_82679C78(PPCContext& __restrict ctx, uint8_t* base);  // a text object's own string (text, string)
+extern "C" void sub_82860FC8(PPCContext& __restrict ctx, uint8_t* base);  // expands a text's markup (text): a new buffer
+extern "C" void sub_82132CC0(PPCContext& __restrict ctx, uint8_t* base);  // gives a buffer back (pool, buffer)
 
 namespace {
 // GameText's words for the game's own text drawing. The Russian import's table for our menus is real Cyrillic; the
@@ -3492,9 +3497,17 @@ void UpdateJoinSigns(PPCContext& ctx, uint8_t* base) {
       ctx.r3.u64 = shown.item + kItemText;
       ctx.r4.u64 = 0;
       sub_8267B808(ctx, base);
+      ctx.r3.u64 = text;
+      sub_82860FC8(ctx, base);
+      const uint32_t expanded = ctx.r3.u32;
+      if (!expanded) continue;  // no memory: tried again next frame
       ctx.r3.u64 = shown.item + kItemText;
-      ctx.r4.u64 = text;
+      ctx.r4.u64 = expanded;
       sub_82679C78(ctx, base);
+      constexpr uint32_t kTextPool = 0x82BB5488;
+      ctx.r3.u64 = kTextPool;
+      ctx.r4.u64 = expanded;
+      sub_82132CC0(ctx, base);
     }
     if (want == JoinSign::kNone || shown.sign == JoinSign::kNone) {
       ctx.r3.u64 = page;
