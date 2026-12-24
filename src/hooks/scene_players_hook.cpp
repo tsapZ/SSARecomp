@@ -23,8 +23,8 @@
 // the same path at the same time, so in sub_827C0F50 his place is taken kGap further back on the way it has come: he walks
 // behind his partner over the ground the scene's maker laid the path on. At the scene's start, or when a scene moves its
 // actors at once to another place, there is no way yet and he stands behind his partner's back.
-// Safe: nothing here runs without an extra player. Only the loop's three registers that the jump target reads are set (r26
-// index, r30 the name, r24 the animation, the last as the loop had it; r14 to r23 are the loop's constants and stay). The
+// Safe: nothing here runs without an extra player. Only the loop's four registers that the jump target reads are set (r26
+// index, r25 the constants, r30 the name and r24 the animation as the loop had them; r14 to r23 stay as they are). The
 // stand-in's place is changed for the length of one call and put back.
 // Not in Persephone's upgrade scene (part 47 shows the buyer there) and not for a player who sits in the cannon or on a ride
 // (extra_seats.cpp holds him).
