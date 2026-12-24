@@ -11,15 +11,18 @@
 //   and keeps it in the list at +88. The manager has the layer it came from at +352.
 // - sub_82878078(out, layer, name hash, matrix) copies a named object of a layer to another place; the level scripts'
 //   spawn(name, x, y, z) is a wrapper round it (sub_8291FF00). The copy brings its own manager, so it makes its own character
-//   once it gets a message without a name.
-// - The character also gets the parts of a second named object, whose name's hash the manager keeps at +344
-//   (sub_82877D80): for the hub's characters their script and their button. The script enters its character into the hub's
-//   table npcPointers under a fixed name, so a plain copy takes the original's place in the story. That is why +344 of the
-//   copy points at "lockdoorABT" here, the one object that has the same button (in range 6, on from the start) and no script.
-//   All six archives have it in the same layer. sub_8281BDA0 is the only caller of sub_82877D80, so the call with that name is
-//   the one for the seller's own character: it says for certain which node is his (hook below). In the first run the
-//   character stood there and nobody saw a button (2026-12-24), so a missing one is asked for once more and the log says at
-//   which step it stopped.
+//   once it is told to.
+// - Beside the manager the object has a lux::CharacterDefinition (vtable 820AA48C), which can make the character too, on its
+//   own: sub_8281E7A0, what a message without a name ends in (sub_8278F2F0). It keeps him in the list at +188.
+// - Only the manager then gives the character the parts of a second named object (its +344, sub_82877D80, called by
+//   sub_8281BDA0): for the hub's characters their script and their button. The first two versions sent the copy a message
+//   without a name: the definition answered it and the manager never made anybody, so he stood there without a button
+//   (log of 2026-12-24 22:18: manager on, made 0). Now the hook asks the definition and makes the manager's call itself.
+// - The script enters its character into the hub's table npcPointers under a fixed name, so a copy with it takes the
+//   original's place in the story. That is why he gets the parts of "lockdoorABT", the one object that has the same button
+//   (in range 6, on from the start) and no script. All six archives have it in the same layer. The copy's manager stays off
+//   and keeps its own name at +344: at its start it deletes the object of that name from the hub (sub_8281AB98), which for
+//   "lockdoorABT" would be the real button of the locked door.
 // - The button is a lux::ActionButtonTrigger (vtable 820AE734; its states: extra_players_hook.cpp, part 15). A press sets
 //   its next state (+196) to 6 and keeps the player at +180; sub_8278ACE8 then goes there: only the button nearest to him,
 //   and only when no other press was taken before (the byte at 82BB4CFB), sends its messages. That is the press TalkedTo
@@ -53,10 +56,10 @@ bool SessionScreenUp(uint8_t* base);  // extra_players_hook.cpp: a join or a nee
 
 extern "C" void __imp__sub_8281B9F0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_8278ACE8(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" void __imp__sub_82877D80(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void sub_82877D80(PPCContext& __restrict ctx, uint8_t* base);  // add parts(layer, node reference, name hash)
 extern "C" void sub_82878078(PPCContext& __restrict ctx, uint8_t* base);  // copy(out, layer, name hash, matrix)
-extern "C" void sub_82205238(PPCContext& __restrict ctx, uint8_t* base);  // send(node, message)
+extern "C" void sub_8281E810(PPCContext& __restrict ctx, uint8_t* base);  // start(character definition), once
+extern "C" void sub_8281E7A0(PPCContext& __restrict ctx, uint8_t* base);  // make the character(character definition)
 extern "C" void sub_8214E508(PPCContext& __restrict ctx, uint8_t* base);  // weak reference(out, counted reference)
 extern "C" void sub_821395F0(PPCContext& __restrict ctx, uint8_t* base);  // release a counted reference(its counts)
 extern "C" void sub_82131DC8(PPCContext& __restrict ctx, uint8_t* base);  // release a weak reference(its counts)
@@ -67,9 +70,8 @@ namespace {
 constexpr uint32_t kHub = 0xD1F4E59D;             // "Level_Hub"
 constexpr uint32_t kModel = 0x6EFA7F3A;           // "Banker": the character that is copied
 constexpr uint32_t kButtonOnly = 0x7AD4E90D;      // "lockdoorABT"
-constexpr uint32_t kSpawnManager = 0xC47E916A;    // "CharacterSpawnManager"
+constexpr uint32_t kDefinition = 0xCB25593A;      // "CharacterDefinition"
 constexpr uint32_t kActionButton = 0x31B945CB;    // "ActionButtonTrigger"
-constexpr uint32_t kTriggerMessage = 0xD5D636C1;  // "Trigger"
 
 constexpr uint32_t kCurrentLevel = 0x82CA3700 + 12;  // where_hook.cpp
 constexpr uint32_t kInCinematic = 0x82BB49F6;        // the game's "in a cutscene" byte (gather_hook.cpp). Read only.
@@ -123,10 +125,8 @@ class GuestCalls {
 // The hub's layer with the characters, from its last load (the loader may have a thread of its own).
 std::atomic<uint32_t> g_layer{0};
 // The rest is the game thread's: the frame hook and the button triggers.
-uint32_t g_copy = 0, g_counts = 0;       // the copied object: a weak reference (the node, its counts)
-uint32_t g_node = 0, g_node_counts = 0;  // the character's own node, the same way, from the moment he gets his button
-uint32_t g_age = 0;                      // frames since he was placed
-uint32_t g_state = 0;                    // his button's state in the last frame, for the log
+uint32_t g_node = 0, g_counts = 0;  // the seller's own node in the scene: a weak reference (the node, its counts)
+uint32_t g_state = 0;               // his button's state in the last frame, for the log
 
 // A part of an object by its class (sub_828759B0): the table at +156 has +160 buckets, each a ring of
 // {previous, next, class, part}.
@@ -147,79 +147,30 @@ uint32_t Alive(uint8_t* base, uint32_t object, uint32_t counts) {
 }
 
 // The seller's own node in the scene, 0 while there is none.
-uint32_t SellerNode(uint8_t* base) {
-  if (const uint32_t node = Alive(base, g_node, g_node_counts)) return node;
-  const uint32_t copy = Alive(base, g_copy, g_counts);
-  const uint32_t manager = copy ? Part(base, copy, kSpawnManager) : 0;
-  if (!Heap(manager)) return 0;
-  const uint32_t first = Load(base, manager + 88);  // its characters: a ring round +88, each a weak reference at +8
-  if (first == manager + 88 || !Heap(first)) return 0;
-  const uint32_t character = Alive(base, Load(base, first + 8), Load(base, first + 12));
-  const uint32_t node = character ? Load(base, character + 12) : 0;
-  return Heap(node) ? node : 0;
-}
+uint32_t SellerNode(uint8_t* base) { return Alive(base, g_node, g_counts); }
 
-// The game has just given the parts of "lockdoorABT" to the node behind `reference`: it is the seller's.
-void GotParts(PPCContext& ctx, uint8_t* base, uint32_t reference) {
-  GuestCalls call(ctx, base);
-  const uint32_t weak = call.scratch();
-  call(sub_8214E508, weak, reference);
-  if (g_node_counts) call(sub_82131DC8, g_node_counts);
-  g_node = Load(base, weak);
-  g_node_counts = Load(base, weak + 4);
-  REXLOG_INFO("Seller: his node is {:08X}, his button {:08X}", g_node, g_node ? Part(base, g_node, kActionButton) : 0);
-}
-
-// How far he came, for a hub where he or his button is missing.
-void LogSteps(uint8_t* base) {
-  const uint32_t copy = Alive(base, g_copy, g_counts);
-  const uint32_t manager = copy ? Part(base, copy, kSpawnManager) : 0;
-  const uint32_t layer = g_layer.load(std::memory_order_acquire);
-  REXLOG_WARN("Seller: no button {} frames after he was placed: copy {:08X}, node {:08X}, layer {:08X} with names {:08X} {}",
-              g_age, copy, SellerNode(base), layer, Load(base, layer + 156), Load(base, layer + 160));
-  if (Heap(manager)) {
-    const uint32_t first = Load(base, manager + 88);
-    const bool any = first != manager + 88 && Heap(first);
-    REXLOG_WARN("Seller: his spawn manager {:08X}: on {}, made {}, parts of {:08X}, newest {:08X} {:08X}", manager,
-                base[manager + 104], Load(base, manager + 136), Load(base, manager + 344),
-                any ? Load(base, first + 8) : 0, any ? Load(base, first + 12) : 0);
-  }
-}
-
-// Once per frame while he is placed: his button's states for the log (1 off, 2 and 3 wait for somebody near, 4 the icon is up, 6
-// pressed), and a second try for a button that didn't come with him.
-void WatchButton(PPCContext& ctx, uint8_t* base, uint32_t node) {
-  ++g_age;
+// His button's states for the log (1 off, 2 and 3 wait for somebody near, 4 the icon is up, 6 pressed).
+void WatchButton(uint8_t* base, uint32_t node) {
   const uint32_t button = node ? Part(base, node, kActionButton) : 0;
-  if (Heap(button)) {
-    const uint32_t state = Load(base, button + 192);
-    if (state != g_state) {
-      REXLOG_INFO("Seller: his button {:08X} is in state {} (was {}), on {}, hidden by {} {} {} {}", button, state, g_state,
-                  base[button + 157], Load(base, kHidden1), int(int8_t(base[kHidden2])), Load(base, kHidden3),
-                  Load(base, kHidden4));
-      g_state = state;
-    }
-    return;
+  const uint32_t state = Heap(button) ? Load(base, button + 192) : 0;
+  if (state == g_state) return;
+  if (state) {
+    REXLOG_INFO("Seller: his button {:08X} is in state {} (was {}), on {}, hidden by {} {} {} {}", button, state, g_state,
+                base[button + 157], Load(base, kHidden1), int(int8_t(base[kHidden2])), Load(base, kHidden3),
+                Load(base, kHidden4));
+  } else {
+    REXLOG_WARN("Seller: his button is gone (was in state {}), his node is {:08X}", g_state, node);
   }
-  if (g_age != 180 && g_age != 360) return;  // the character comes within a few frames
-  LogSteps(base);
-  const uint32_t counts = g_node_counts, layer = g_layer.load(std::memory_order_acquire);
-  if (g_age != 180 || node != g_node || !node || !Heap(layer)) return;
-  GuestCalls call(ctx, base);
-  const uint32_t reference = call.scratch() + 128;
-  Store(base, reference, node);
-  Store(base, reference + 4, counts);
-  call(sub_82877D80, layer, reference, kButtonOnly);
+  g_state = state;
 }
 
 // The hub is gone, or he is made anew: nothing of the old one is kept.
 void Forget(PPCContext& ctx, uint8_t* base) {
-  if (g_counts || g_node_counts) {
+  if (g_counts) {
     GuestCalls call(ctx, base);
-    if (g_counts) call(sub_82131DC8, g_counts);
-    if (g_node_counts) call(sub_82131DC8, g_node_counts);
+    call(sub_82131DC8, g_counts);
   }
-  g_copy = g_counts = g_node = g_node_counts = g_age = g_state = 0;
+  g_node = g_counts = g_state = 0;
 }
 
 void PlaceSeller(PPCContext& ctx, uint8_t* base) {
@@ -230,7 +181,7 @@ void PlaceSeller(PPCContext& ctx, uint8_t* base) {
     return;
   }
   GuestCalls call(ctx, base);
-  const uint32_t out = call.scratch(), weak = out + 8, message = out + 16, matrix = out + 32;
+  const uint32_t out = call.scratch(), weak = out + 8, matrix = out + 32;
   for (size_t k = 0; k < kPlace.size(); ++k) {
     uint32_t bits;
     std::memcpy(&bits, &kPlace[k], sizeof(bits));
@@ -244,24 +195,34 @@ void PlaceSeller(PPCContext& ctx, uint8_t* base) {
     REXLOG_WARN("Seller: the game made no copy of the character");
     return;
   }
-  // Kept weakly, as the scripts keep theirs: the level owns the copy and deletes it when it ends.
-  call(sub_8214E508, weak, out);
+  // The level owns the copy and deletes it when it ends; the reference that came back is not needed any more.
   call(sub_821395F0, counts);
-  g_copy = copy;
-  g_counts = counts;
-  const uint32_t manager = Part(base, copy, kSpawnManager);
-  if (!Heap(manager) || Load(base, manager + 352) != layer) {
-    REXLOG_WARN("Seller: the copy has no spawn manager of the hub's layer, left as it is");
+  const uint32_t definition = Part(base, copy, kDefinition);
+  if (!Heap(definition)) {
+    REXLOG_WARN("Seller: the copy {:08X} has no character definition", copy);
     return;
   }
-  Store(base, manager + 344, kButtonOnly);
-  // {name 0, sender (none), its counts, type}: a message without a name is for the manager itself (sub_8281B310).
-  Store(base, message, 0);
-  Store(base, message + 4, 0);
-  Store(base, message + 8, 0);
-  Store(base, message + 12, kTriggerMessage);
-  call(sub_82205238, copy, message);
-  REXLOG_INFO("Seller: placed at {:.2f} {:.2f} {:.2f}", kPlace[9], kPlace[10], kPlace[11]);
+  if (base[definition + 56] == 0) call(sub_8281E810, definition);  // as the game does before the first message
+  call(sub_8281E7A0, definition);
+  const uint32_t newest = Load(base, definition + 188);  // its characters: a ring round +188, each a weak reference at +8
+  const uint32_t character =
+      newest != definition + 188 && Heap(newest) ? Alive(base, Load(base, newest + 8), Load(base, newest + 12)) : 0;
+  if (!character || !Heap(Load(base, character + 12))) {
+    REXLOG_WARN("Seller: the definition {:08X} made no character (model {:08X})", definition, Load(base, definition + 172));
+    return;
+  }
+  // His node is a counted reference at +12 of the character: the manager's call for the parts takes it from there too.
+  call(sub_82877D80, layer, character + 12, kButtonOnly);
+  call(sub_8214E508, weak, character + 12);
+  g_node = Load(base, weak);
+  g_counts = Load(base, weak + 4);
+  const uint32_t button = Part(base, g_node, kActionButton);
+  REXLOG_INFO("Seller: placed at {:.2f} {:.2f} {:.2f}, character {:08X}, node {:08X}, button {:08X}", kPlace[9], kPlace[10],
+              kPlace[11], character, g_node, button);
+  if (!button) {
+    REXLOG_WARN("Seller: he got no button: layer {:08X} with names {:08X} {}", layer, Load(base, layer + 156),
+                Load(base, layer + 160));
+  }
 }
 
 // The game's control user as a player, 0 to 3: the third player's is 3, the fourth's 2 (extra_players_hook.h).
@@ -311,8 +272,8 @@ void SellerFrame(PPCContext& ctx, uint8_t* base) {
   sight.in_hub = true;
   sight.calm = base[kInCinematic] == 0;
   sight.cutscene = !sight.calm;
-  const uint32_t node = g_counts ? SellerNode(base) : 0;
-  if (g_counts) WatchButton(ctx, base, node);
+  const uint32_t node = SellerNode(base);
+  if (g_counts) WatchButton(base, node);
   sight.there = node != 0;
   sight.may_open = sight.calm && !SessionScreenUp(base);
   sight.players = Standing(base);
@@ -327,13 +288,6 @@ void SellerFrame(PPCContext& ctx, uint8_t* base) {
 REX_HOOK_RAW(sub_8281B9F0) {
   if (Load(base, ctx.r3.u32 + 4) == kModel) g_layer.store(ctx.r3.u32, std::memory_order_release);
   __imp__sub_8281B9F0(ctx, base);
-}
-
-// A spawned character gets the parts of a second object (above). Only when a character is made.
-REX_HOOK_RAW(sub_82877D80) {
-  const uint32_t reference = ctx.r4.u32, name = ctx.r5.u32;
-  __imp__sub_82877D80(ctx, base);
-  if (name == kButtonOnly && g_counts) GotParts(ctx, base, reference);
 }
 
 // A button trigger goes to its next state; 6 is a press. Not every frame: only when a state changes.
