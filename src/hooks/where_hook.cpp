@@ -23,6 +23,7 @@
 #include <vector>
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include <rex/hook.h>
@@ -196,8 +197,10 @@ std::vector<std::string> AllGems() {
 }
 
 // Which gem of a level with two: "UPGRADE_Lv12" = 1 in the save's group for the whole game, the number the Skylander's
-// toy id (the names stand in the levels' files). In five players' finished saves the flags agree with the levels' counts
-// but for four gems, so the count stays what decides whether one was found.
+// toy id (the names stand in the levels' files). In five finished saves the flag was missing for four gems the levels'
+// counts have: Lv08 twice (Level_046), Lv16 (Level_023) and Lv29 (Level_002); it was never there for a gem that isn't
+// counted. So the count stays what decides whether one was found, and in Level_002, the only one of these levels with two
+// gems, the flag isn't asked (GemsInSave).
 bool GemFlag(std::span<const uint8_t> slot, int toy) {
   char name[16];
   std::snprintf(name, sizeof(name), "UPGRADE_Lv%02d", toy);
@@ -206,7 +209,8 @@ bool GemFlag(std::span<const uint8_t> slot, int toy) {
 }
 
 // The Soul Gems a slot holds, with no side effects (Core of Light's cache, CoL #214): per level its count of the
-// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B" when GemFlag can't say which.
+// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B" when GemFlag can't say which, and
+// always in Level_002, where a flag was missing once.
 std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&, std::span<const uint8_t> slot) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
@@ -223,7 +227,8 @@ std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&,
       out.push_back(b);
     } else {
       const bool has_a = GemFlag(slot, l.toys[0]), has_b = GemFlag(slot, l.toys[1]);
-      out.push_back(has_a == has_b ? a + "|" + b : has_a ? a : b);
+      const bool unsure = has_a == has_b || std::string_view(l.level) == "Level_002";
+      out.push_back(unsure ? a + "|" + b : has_a ? a : b);
     }
   }
   return out;
