@@ -14,8 +14,9 @@
 //    one of the two boxes is ever switched on in a run).
 //
 // sub_82792668 reads a trigger box from the level's data when the level makes its objects (r3 the box, r4 the data).
-// Right after it the list holds only names, which are looked up when the box sends for the first time (sub_8279AAE8),
-// so this is the place to correct them: no other code has seen the list yet, and the next load reads the disc again.
+// Right after it the list holds only names. They are looked up once, when all the objects are there and the box starts
+// (sub_82795A38, the vtable's fifth function, through sub_8279AAE8), so this is the place to correct them: no other code
+// has seen the list yet, and the next load reads the disc again. A list that was looked up already is left alone.
 // Both are changed only in this level, in the box of that name, and only when its list is exactly the one described.
 //
 // The fields, from the recompiled code:
@@ -25,6 +26,7 @@
 //     +0, +4     the entries and how many there are (sub_8222E768 appends); 28 bytes each, the receiver's name at +0
 //                (sub_827997C0)
 //     +36        a byte: send one entry at random (sub_82799FC0 reads randomSend, 5EB336D7; sub_8279AD58 sends)
+//     +38        a byte: the names were looked up (sub_8279AAE8 sets it; the box's constructor sub_82795B10 clears it)
 
 #include <cstdint>
 #include <string_view>
@@ -54,7 +56,7 @@ constexpr uint32_t kRequestedLevel = 0x82CA3700 + 16;
 constexpr uint32_t kFlipTheScript = Crc32("Challenge_Level_024");
 
 constexpr uint32_t kOwner = 12, kObjectName = 144, kOnEnter = 116;
-constexpr uint32_t kEntries = 0, kEntryCount = 4, kSendOneAtRandom = 36, kEntrySize = 28;
+constexpr uint32_t kEntries = 0, kEntryCount = 4, kSendOneAtRandom = 36, kLookedUp = 38, kEntrySize = 28;
 
 constexpr uint32_t kWestAfterNorth = Crc32("Challenge24_TriggerB2_01");
 constexpr uint32_t kSouthAfterNorth = Crc32("Challenge24_TriggerB3_01");
@@ -78,7 +80,7 @@ void Repair(uint8_t* base, uint32_t box) {
 
   const uint32_t list = box + kOnEnter;
   const uint32_t entries = Load(base, list + kEntries);
-  if (Load(base, list + kEntryCount) != 2 || !HeapPointer(entries)) return;
+  if (Load(base, list + kEntryCount) != 2 || !HeapPointer(entries) || base[list + kLookedUp] != 0) return;
   const uint32_t first = Load(base, entries), second = Load(base, entries + kEntrySize);
   if (second != kCounter) return;
   uint8_t& random = base[list + kSendOneAtRandom];
