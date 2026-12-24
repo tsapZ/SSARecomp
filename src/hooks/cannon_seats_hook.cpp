@@ -40,6 +40,13 @@
 //
 // Holding, hiding and letting go of a player: extra_seats.cpp, shared with the rides.
 //
+// The start: the waiting cannon (state 2) asks every frame sub_82770818(cannon), is player 1 or 2 within +1124, and then
+// sub_82776408(), does player 1 or 2 press Y; both yes sets the next state 8 once. Both ask by the numbers 0 and 1 only, so
+// players 3 and 4 could not start it (seen with four players 2026-12-24). When the game says no, the same two functions are
+// asked once more with player 3, then player 4, in player 1's place. He has to be near himself, with health left, for his Y
+// to count, and players 1 and 2's Y counts as before only while one of them is near. Who presses in the same frame makes no
+// difference: it is one answer to one question. Players 1 and 2 are then put in as if one of them had pressed.
+//
 // The crosshairs: the game starts both in the middle, player 2's drawn over player 1's, so with two players only one is to
 // be seen until somebody moves (kit run ssa_p4_cannon4, 2026-12-24, picture v3a_two). With four that was three crosshairs,
 // blue, yellow, yellow. So with an extra player in play:
@@ -74,6 +81,8 @@ void __imp__sub_82233438(PPCContext& __restrict ctx, uint8_t* base);  // the can
 void __imp__sub_8277A448(PPCContext& __restrict ctx, uint8_t* base);  // a shot(weapon, target, element)
 void __imp__sub_82774498(PPCContext& __restrict ctx, uint8_t* base);  // draw a reticle(picture, width, height, aim)
 void __imp__sub_8213AF30(PPCContext& __restrict ctx, uint8_t* base);  // a material(material, colour, picture, ..)
+void __imp__sub_82770818(PPCContext& __restrict ctx, uint8_t* base);  // is player 1 or 2 near(cannon)
+void __imp__sub_82776408(PPCContext& __restrict ctx, uint8_t* base);  // does player 1 or 2 press Y()
 
 void sub_82770AF0(PPCContext& __restrict ctx, uint8_t* base);  // hold player(cannon, 0 or 1)
 void sub_827700C0(PPCContext& __restrict ctx, uint8_t* base);  // aim(cannon, dt)
@@ -404,6 +413,65 @@ REX_HOOK_RAW(sub_8277AEC0) {
   __imp__sub_8277AEC0(ctx, base);
   g_coloured = 0;
   AfterUpdate(ctx, base, cannon, dt);
+}
+
+namespace {
+// The cannon that asks for its start now, and whether one of the game's own two players is near it. Set by the first
+// question, read by the second, both in sub_8277AEC0 on the game thread.
+uint32_t g_asking = 0;
+bool g_own_near = true;
+constexpr uint32_t kHealth = 688;        // a player's health (extra_players_hook.cpp, the HUD)
+constexpr uint32_t kControlFlags = 424;  // 0x80: his buttons don't count (sub_8281F378)
+
+// Player 3 (slot 0) or 4 stands near this cannon and can press.
+bool ExtraIsNear(PPCContext& ctx, uint8_t* base, uint32_t cannon, int slot) {
+  const uint32_t player = ssarecomp::ExtraPlayerInPlay(base, slot);
+  if (!player || !Heap(Load(base, player + 12)) || LoadF(base, player + kHealth) <= 0.0f ||
+      (Load(base, player + kControlFlags) & 0x80) != 0) {
+    return false;
+  }
+  ssarecomp::PlayerLookupScope him(ssarecomp::kExtraSlotUser[slot], ssarecomp::PlayerLookupScope::kNobody);
+  GuestCalls call(ctx, base);
+  return (call(__imp__sub_82770818, cannon) & 0xFF) != 0;
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_82770818) {
+  const uint32_t cannon = ctx.r3.u32;
+  __imp__sub_82770818(ctx, base);
+  if (!ssarecomp::ExtraPlayersOn()) return;
+  g_asking = cannon;
+  g_own_near = (ctx.r3.u32 & 0xFF) != 0;
+  for (int s = 0; s < 2 && (ctx.r3.u32 & 0xFF) == 0; ++s) {
+    if (ExtraIsNear(ctx, base, cannon, s)) ctx.r3.u64 = 1;  // also raises the barrels, as for players 1 and 2
+  }
+}
+
+REX_HOOK_RAW(sub_82776408) {
+  if (!ssarecomp::ExtraPlayersOn() || !g_asking) {
+    __imp__sub_82776408(ctx, base);
+    return;
+  }
+  const uint32_t cannon = g_asking;
+  g_asking = 0;
+  if (g_own_near) {
+    __imp__sub_82776408(ctx, base);
+    if ((ctx.r3.u32 & 0xFF) != 0) return;
+  }
+  ctx.r3.u64 = 0;
+  for (int s = 0; s < 2; ++s) {
+    if (!ExtraIsNear(ctx, base, cannon, s)) continue;
+    bool pressed;
+    {
+      ssarecomp::PlayerLookupScope him(ssarecomp::kExtraSlotUser[s], ssarecomp::PlayerLookupScope::kNobody);
+      GuestCalls call(ctx, base);
+      pressed = (call(__imp__sub_82776408, 0) & 0xFF) != 0;
+    }
+    if (!pressed) continue;
+    REXLOG_INFO("Cannon seats: player {} starts the cannon", PlayerNumber(s));
+    ctx.r3.u64 = 1;
+    return;
+  }
 }
 
 // One crosshair (called from sub_82774710 only, on the game thread): r6 is the aim it is for, so whose it is. The
