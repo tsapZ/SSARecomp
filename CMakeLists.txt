@@ -69,6 +69,7 @@ set(SSARECOMP_SOURCES
     src/hooks/extras.cpp
     src/hooks/extra_players_hook.cpp
     src/hooks/flip_the_script_hook.cpp
+    src/hooks/cannon_seats_hook.cpp
     src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/last_accolade_hook.cpp

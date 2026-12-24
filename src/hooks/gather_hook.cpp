@@ -64,6 +64,9 @@ constexpr uint32_t kSlot = 16;           // sizeof(TValue)
 constexpr uint32_t kMaxCode = 0x800;  // the wrapper chunk (31.) is about 1.6 KB with player 4's users
 // The game's "in a cutscene" byte (extra_players_hook.cpp: what the Lua native Game_InCinematic returns). Read only.
 constexpr uint32_t kInCinematic = 0x82BB49F6;
+// The HUD menu object's "players hidden" byte (extra_players_hook.cpp, kHudPlayersHidden): set while a cannon has the
+// players (sub_82777518, state 8 to 13). Nobody is moved then: the cannon holds players 1 and 2 on itself. Read only.
+constexpr uint32_t kPlayersHidden = 0x82C577B4 + 0x85;
 // 31. (GatherFrame): wraps every object script's getNearestPlayer and isThereAPlayer (entity.lua's, one copy per
 // script) so they see player 3 too (and player 4: every user in __p3_users, set before the chunk), and sets __p3_on,
 // the wrappers' switch; returns how many helpers it wrapped this
@@ -400,6 +403,10 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   if (!InLevel(base) || base[kInCinematic] != 0 || InArena(base)) {
     REXLOG_INFO("Gather: player {} pressed it outside play (a load, a cutscene, a menu or an arena); nobody moved",
                 PlayerNumber(user));
+    return;
+  }
+  if (base[kPlayersHidden] != 0) {
+    REXLOG_INFO("Gather: player {} pressed it in a cannon; nobody moved", PlayerNumber(user));
     return;
   }
   const std::string code = fmt::format(
