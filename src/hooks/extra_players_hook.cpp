@@ -3384,6 +3384,7 @@ REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
   const auto now = HandClock::now();
   const bool cut = base[kInCinematic] != 0;
+  if (Word(base, kGameState) != 2) ssarecomp::ForgetScenePlaces();
   for (int slot = 0; slot < kExtras; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
     const uint32_t number = kExtraPlayer[slot];
@@ -3395,6 +3396,13 @@ REX_HOOK_RAW(sub_827EF120) {
       continue;
     }
     if (!cut) extra.cut_first_since = {};  // 29d.
+    // A scene of the game's walks him along (scene_players_hook.cpp): nothing to bring over and no floor to miss.
+    if (ssarecomp::InScenePlace(base, slot)) {
+      extra.cut_apart_since = {};
+      extra.cut_over_since = {};
+      extra.apart_since = {};
+      continue;
+    }
     // 48., from his first frame in the level on: he sinks at once.
     SceneFloor(ctx, base, slot, PlayerOfUser(base, kExtraUser[slot]), cut, extra.start_spawn_ticks.load() != 0, now);
     if (!extra.present || now - extra.present_since < kThirdSettle) {
@@ -4526,7 +4534,10 @@ bool ExtraPlayersWagglePush(PPCRegister& r31, PPCRegister& f31) {
 // Runs at 0x827C5C78 (mr r4,r26, where both names' ways meet): while +832 holds an extra player who plays, "Player2" is
 // that player. The menu that opens again after the scene (sub_826B9B50) sets +832 back to -1; every other scene finds it
 // there. r26 goes on to the lookup, the stand-in and the scene's own note of the actor, so all three name the same player.
-void ExtraPlayersUpgradeActor(PPCRegister& r26) {
+// The same place tells scene_players_hook.cpp the actor (r24 its animation, r30 its name), as the loop had it.
+void SceneActorSeen(uint32_t index, uint32_t animation, uint32_t name);
+void ExtraPlayersUpgradeActor(PPCRegister& r26, PPCRegister& r24, PPCRegister& r30) {
+  SceneActorSeen(r26.u32, r24.u32, r30.u32);
   if (r26.u32 != 1 || !On() || !AnyExtraPlaying()) return;
   const uint32_t buyer = Word(Base(), kUpgradeBuyer);
   if (buyer != 2 && buyer != 3) return;
@@ -4547,6 +4558,17 @@ uint32_t ExtraPlayerInPlay(uint8_t* base, int slot) {
 }
 
 uint32_t PlayerWithUser(uint8_t* base, uint32_t user) { return PlayerOfUser(base, user); }
+
+bool SceneTakesExtra(int slot) {
+  if (!On() || !g_extras[slot].player || g_extras[slot].resting) return false;
+  uint8_t* const base = Base();
+  const uint32_t buyer = Word(base, kUpgradeBuyer);
+  if (buyer == 2 || buyer == 3) return false;  // 47.
+  const uint32_t object = PlayerOfUser(base, kExtraUser[slot]);
+  return !object || !HasSeat(object);
+}
+
+void EndSceneFloor(PPCContext& ctx, uint8_t* base, int slot) { ForgetFloor(ctx, base, slot); }
 
 PlayerLookupScope::PlayerLookupScope(uint32_t instead_of_0, uint32_t instead_of_1)
     : was_on_(g_line_remap), was_{g_line_index[0], g_line_index[1]} {
