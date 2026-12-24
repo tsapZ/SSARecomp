@@ -1,0 +1,164 @@
+// A menu listens to the player who opened it (Core of Light #183, seen with four controllers 2026-12-24: every controller
+// scrolled player 4's Skylander page).
+//
+// Read in the recompiled code 2026-12-24. The HUD's input (sub_826D8448) opens the pause menu or a Skylander's page for one
+// controller: sub_826B94C0(hud, 1, 1 << user) keeps that mask at the HUD's +828 (sub_826B9398) and writes it into every
+// menu page (+1324, sub_82678680); a page's input, sub_8267FEC0, skips the controllers that are not in it. "More info" and
+// the owner change set the mask of the page below to 0 while their box is up, and the box's own handler puts it back when B
+// closes it (MoreInfoMSG, sub_826A0B10, and MoreInfoMSGP, sub_82696528). Two things are wrong there, also with two players:
+//
+// - It puts back 15, every controller, not the mask from before. From then on everybody moved the page.
+//   MenuListenersHook gives it the menu's own mask (+828) instead.
+// - The B is only looked for on players 1 and 2, so players 3 and 4 could not close their own box and the others could.
+//   Now the one who opened it is asked: his number stands in for player 1's while the handler runs (PlayerLookupScope).
+//
+// So that nobody gets stuck: when the controller of the one who opened the menu is gone, or in a box also when his
+// Skylander is, everybody may steer. For player 3's and 4's pause menu, player 1's controller counted before
+// (#71, the same reason); this takes its place.
+//
+// Safe: a menu the game opens for everybody (mask 15, its message boxes and the menus of its scripts) stays as it is, a page
+// with the mask 0 stays shut, and the masks written are ones the game writes itself. The page's own mask is put back
+// after the one call that everybody may steer.
+
+#include <chrono>
+#include <cstdint>
+
+#include <rex/hook.h>
+#include <rex/logging.h>
+#include <rex/ppc/context.h>
+#include <rex/system/kernel_state.h>
+
+#include "hooks/extra_players_hook.h"
+#include "hooks/extra_seats.h"
+#include "portal_rex/portal_menu_input.h"
+
+extern "C" {
+void __imp__sub_8267FEC0(PPCContext& __restrict ctx, uint8_t* base);  // a menu page's input(page)
+void __imp__sub_826A0B10(PPCContext& __restrict ctx, uint8_t* base);  // the box "More info" on the stats, each frame
+void __imp__sub_82696528(PPCContext& __restrict ctx, uint8_t* base);  // the same on the powers
+}
+
+namespace {
+
+using namespace ssarecomp::guest;  // Load, Store
+using Clock = std::chrono::steady_clock;
+using ssarecomp::PlayerLookupScope;
+
+constexpr uint32_t kOpenedFor = 0x82C56AF8 + 828;  // the open menu's mask, in sub_82204058()'s object
+constexpr uint32_t kPageListeners = 1324;          // a page's
+constexpr uint32_t kEverybody = 15;
+constexpr uint32_t kPads = 0x82BC8DE8;             // the game's four controllers, by user
+constexpr uint32_t kPadSize = 252;
+constexpr uint32_t kPadFlags = 8;                  // bit 0: it is connected (sub_82854A20)
+constexpr uint32_t kPadPressed = 148;              // pressed this frame
+constexpr uint32_t kB = 0x2000;                    // as the two handlers ask
+constexpr uint32_t kControlFlags = 424;            // a player's; 0x80: his buttons don't count (sub_8281F378)
+constexpr uint32_t kUsers[4] = {0, 1, ssarecomp::kExtraSlotUser[0], ssarecomp::kExtraSlotUser[1]};  // players 1 to 4
+
+uint32_t Pad(uint32_t user) { return kPads + kPadSize * user; }
+
+// Which users had a controller while a menu was open and lost it. The game's own flag isn't enough: player 1's stays set
+// as long as there is a keyboard. Only the game thread's menu code comes here.
+struct {
+  bool had[4] = {};
+  bool lost[4] = {};
+  Clock::time_point asked{}, looked{};
+} g_watch;
+
+bool ControllerGone(uint8_t* base, uint32_t user) {
+  const auto now = Clock::now();
+  if (now - g_watch.asked > std::chrono::seconds(1)) g_watch = {};  // another menu
+  g_watch.asked = now;
+  if (now - g_watch.looked > std::chrono::milliseconds(250)) {
+    g_watch.looked = now;
+    for (uint32_t u = 0; u < 4; ++u) {
+      const bool there = !skylanders::menu_input::PadsOfUser(u).empty();
+      g_watch.lost[u] = !there && g_watch.had[u];
+      g_watch.had[u] = g_watch.had[u] || there;
+    }
+  }
+  return g_watch.lost[user] || (Load(base, Pad(user) + kPadFlags) & 1) == 0;
+}
+
+// None of those the mask names has a controller any more.
+bool AllGone(uint8_t* base, uint32_t mask) {
+  for (uint32_t user = 0; user < 4; ++user) {
+    if ((mask >> user & 1) != 0 && !ControllerGone(base, user)) return false;
+  }
+  return true;
+}
+
+// Who opened the menu. 15 when the game doesn't say.
+uint32_t MenuListeners(uint8_t* base) {
+  const uint32_t mask = Load(base, kOpenedFor) & kEverybody;
+  return mask ? mask : kEverybody;
+}
+
+// A box's handler, with the player it may take the B from in player 1's place and nobody in player 2's.
+void AskWhoOpened(PPCContext& ctx, uint8_t* base, PPCFunc* handler) {
+  uint32_t mask = MenuListeners(base);
+  if (mask != kEverybody && AllGone(base, mask)) mask = kEverybody;
+  uint32_t somebody = PlayerLookupScope::kNobody, presser = PlayerLookupScope::kNobody, without_player = 0;
+  const auto look = [&] {
+    for (const uint32_t user : kUsers) {
+      if ((mask >> user & 1) == 0) continue;
+      const bool pressed = (Load(base, Pad(user) + kPadPressed) & kB) != 0;
+      const uint32_t player = ssarecomp::PlayerWithUser(base, user);
+      if (!player) {
+        without_player |= pressed ? 1u : 0u;
+        continue;
+      }
+      if (somebody == PlayerLookupScope::kNobody) somebody = user;
+      if (presser == PlayerLookupScope::kNobody && pressed && (Load(base, player + kControlFlags) & 0x80) == 0) {
+        presser = user;
+      }
+    }
+  };
+  look();
+  if (somebody == PlayerLookupScope::kNobody && mask != kEverybody) {  // his Skylander is off the portal
+    mask = kEverybody;
+    look();
+  }
+  if (presser == PlayerLookupScope::kNobody && without_player && mask == kEverybody &&
+      somebody != PlayerLookupScope::kNobody) {
+    // Player 1's controller is gone and the B comes from one that has no Skylander: the handler sees it on the Skylander
+    // that is there.
+    const uint32_t at = Pad(somebody) + kPadPressed, was = Load(base, at);
+    Store(base, at, was | kB);
+    PlayerLookupScope scope(somebody, PlayerLookupScope::kNobody);
+    handler(ctx, base);
+    Store(base, at, was);
+    return;
+  }
+  PlayerLookupScope scope(presser, PlayerLookupScope::kNobody);
+  handler(ctx, base);
+}
+
+}  // namespace
+
+REX_HOOK_RAW(sub_826A0B10) { AskWhoOpened(ctx, base, __imp__sub_826A0B10); }
+REX_HOOK_RAW(sub_82696528) { AskWhoOpened(ctx, base, __imp__sub_82696528); }
+
+// After both handlers' li r29,15, the mask they give the page below when their box closes (config: 0x826A0D98, 0x826966C4).
+void MenuListenersHook(PPCRegister& mask) {
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  mask.u64 = MenuListeners(base);
+  REXLOG_INFO("Menu: the box is closed, the page listens to the controllers {:04b} again (user 3..0)", mask.u32);
+}
+
+REX_HOOK_RAW(sub_8267FEC0) {
+  const uint32_t listeners = ctx.r3.u32 + kPageListeners;
+  const uint32_t mask = Load(base, listeners);
+  if (mask == 0 || mask >= kEverybody || !AllGone(base, mask)) {
+    __imp__sub_8267FEC0(ctx, base);
+    return;
+  }
+  static uint32_t told = 0;
+  if (told != mask) {
+    told = mask;
+    REXLOG_INFO("Menu: the controller it was opened with is gone ({:04b}, user 3..0), everybody may steer it", mask);
+  }
+  Store(base, listeners, kEverybody);
+  __imp__sub_8267FEC0(ctx, base);
+  if (Load(base, listeners) == kEverybody) Store(base, listeners, mask);  // not when a button of this frame shut it
+}
