@@ -34,6 +34,7 @@
 #include "hooks/extras.h"
 #include "hooks/free_camera_hook.h"
 #include "hooks/gather_hook.h"
+#include "hooks/gem_mark_hook.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
 #include "portal_rex/portal_menu.h"
@@ -303,6 +304,8 @@ REX_HOOK_RAW(sub_8280A008) {
     // The Extras page's cheats, at the same safe point of the frame (extras.cpp).
     ssarecomp::ApplyExtras(base);
   }
+  // Random Soul Gems (run_gem_random): a question mark in this level's gems (gem_mark_hook.cpp).
+  ssarecomp::GemMarkFrame(ctx, base);
   // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp). Every frame, so a press outside play
   // (a level loading) is dropped there instead of running in the next level's first frame (code review 2026-12-06).
   ssarecomp::GatherFrame(ctx, base);

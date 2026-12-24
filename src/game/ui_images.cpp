@@ -231,11 +231,15 @@ const Paths* PathsOf(uint16_t id) {
 // The pictures of the hat bonus symbols (hats.cpp).
 constexpr const char* kBonusPictures[] = {"elementalstrength", "armor", "criticalhit", "speed"};
 
+constexpr char kQuestionMark[] = "questionmark";
+
 bool Wanted(std::string_view name) {
   if (name.starts_with("toy_") && name.ends_with("_hud")) return true;
   if (name.starts_with("ico_element_")) return true;
   // The Soul Gems' pictures, "upgrade<toy id>" (upgrades.cpp).
   if (name.size() == 10 && name.starts_with("upgrade")) return true;
+  // The pause menu's mark for something not found yet (QuestionMarkTexels).
+  if (name == kQuestionMark) return true;
   // The hats' pictures, "<hat>_lg" (hats.cpp).
   for (uint16_t hat = 1; const char* base = HatBaseName(hat); ++hat) {
     if (name == std::string(base) + "_lg") return true;
@@ -512,6 +516,17 @@ skylanders::ControllerPicture ControllerPictureLayout() {
     picture.spots.push_back(spot);
   }
   return picture;
+}
+
+std::vector<uint8_t> QuestionMarkTexels() {
+  if (!g_loaded.load()) return {};
+  std::lock_guard lock(g_mutex);
+  const auto it = g_entries.find(kQuestionMark);
+  if (it == g_entries.end() || it->second.width != 128 || it->second.height != 128 || !it->second.tiled ||
+      it->second.kind != alchemy::Dxt::kDxt5) {
+    return {};
+  }
+  return it->second.texels;
 }
 
 void InstallUiImages(const std::filesystem::path& archive) {
