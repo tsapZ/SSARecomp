@@ -1803,6 +1803,24 @@ name = "ExtraPlayersHealingItem"
 registers = ["r29"]
 jump_address_on_true = 0x8298D0D8
 
+# Extra players 42 (2026-12-24): the lock puzzle. lux::SpyroLockPuzzle's sub_827447F8 puts players 0 and 1 into their idle
+# state and holds them while the camera is on the lock, and lets them go at its end (the same loop, called with 1 and
+# 0); players 3 and 4 ran on. sub_8273C808 finds who turns the lock when nobody is noted as the one who started it: the
+# first of players 0 and 1. Both hooked on their compare as part 25. Found with two_player_loops.py and the class's vtable.
+# Safe: the counter is only the lookup's argument and never read after the loop, no second array is walked beside it,
+# and the hold always comes with its release; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x827448E8
+name = "ExtraPlayersLockHold"
+registers = ["r30"]
+jump_address_on_true = 0x82744814
+
+[[midasm_hook]]
+address = 0x8273C8A4
+name = "ExtraPlayersLockTurner"
+registers = ["r31"]
+jump_address_on_true = 0x8273C878
+
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
 # sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11

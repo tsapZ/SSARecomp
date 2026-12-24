@@ -3827,6 +3827,21 @@ bool ExtraPlayersHealingItem(PPCRegister& item) {
   return SecondPlayersPartAgain(t_again_user != 0 || Base()[item.u32 + 53] != 0);
 }
 
+// ---- 42. The lock puzzle holds players 3 and 4 too -----------------------------------------------------------------
+// lux::SpyroLockPuzzle (Level_009, 017, 032, 036, 037, 039 and the hub): when the puzzle opens, sub_82744B00 calls
+// sub_827447F8(1), and sub_827448F8 calls it with 0 at its end. It walks sub_82821220(r30) for r30 = 0 and 1: the player
+// goes to his idle state, +424 bit 0x100 is set or cleared, and sub_82825A10(player, on, 1) sets or clears +424 bit 8
+// and bit 0x80 of his transform's flags. Players 3 and 4 went on running, jumping and fighting out of the picture
+// while the camera was on the lock. Both calls come through the same loop, so what is set is cleared again; an extra player
+// whose Skylander leaves in between is a new object with clear flags. r30 is only the lookup's argument, and the
+// function returns after the loop.
+// Who turns the lock is the one who started it (the puzzle's handle at +144, his own controller); with no such player
+// sub_8273C808 takes the first of players 0 and 1 (r31, the same kind of loop, left at the first one found): with
+// neither there, the first extra player.
+bool ExtraPlayersLockHold(PPCRegister& r30) { return ToNextExtraUser(r30); }
+
+bool ExtraPlayersLockTurner(PPCRegister& r31) { return ToNextExtraUser(r31); }
+
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;
   std::lock_guard lock(g_spots_mutex);
