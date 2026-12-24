@@ -12,8 +12,10 @@
 // - lux::SpyroLavaWalker (vtable 0x820B0260), sub_8297B3E8, a jump to sub_8297AC78(this, dt). State +40, the next one +44,
 //   entered by sub_82979870: 1 waiting, 2 the start (takes players 1 and 2), 3 riding, 4 its health is gone, 5 back to the
 //   start of the path, 6 the end (lets them go).
-// - lux::SpyroTrainPassenger (0x820B1340), sub_8299CAA0. State +140: 0 off, 1 the first player jumps on, 2 to 8 the way to the
-//   end. Start and end are messages, both in sub_8299BDC0(this, message): "Trigger" sets 1, 0x9CAA723D (the ride's scene
+// - lux::SpyroTrainPassenger (0x820B1340), sub_8299CAA0. State +140: 0 off, 1 started, 2 to 8 the first player jumps on and the
+//   way to the end. A start that works goes from 1 to 2 in its first update; one that finds no rider stays at 1 and gets no
+//   update any more, so 1 after an update is no ride (players 3 and 4 would sit until the level ends).
+//   Start and end are messages, both in sub_8299BDC0(this, message): "Trigger" sets 1, 0x9CAA723D (the ride's scene
 //   is over) sets 0, lets everybody go and takes the object off the update list.
 // - lux::SpyroCatapultMaster (0x820AF0AC), sub_82946498. +156 is a byte, 1 while it runs: vtable slot 9 (sub_82946E98) starts it,
 //   slot 10 (sub_82946D20) ends it, also from slot 1.
@@ -75,12 +77,9 @@ bool AnyExtra(uint8_t* base) {
 }
 
 void End(PPCContext& ctx, uint8_t* base, const char* why) {
-  if (g_seats.any()) {
-    REXLOG_INFO("Ride: {:08X} {}", g_ride.load(std::memory_order_relaxed), why);
-    GuestCalls call(ctx, base);
-    ssarecomp::FreeSeats(call, base, g_seats);
-  }
-  for (ssarecomp::ExtraSeat& seat : g_seats.seat) seat = {};  // one who still waited for his seat
+  if (AnyExtra(base)) REXLOG_INFO("Ride: {:08X} {}", g_ride.load(std::memory_order_relaxed), why);
+  GuestCalls call(ctx, base);
+  ssarecomp::FreeSeats(call, base, g_seats);  // also one who still waited for his seat
   g_ride.store(0, std::memory_order_relaxed);
 }
 
@@ -148,7 +147,7 @@ REX_HOOK_RAW(sub_829795D0) {
 }
 
 REX_HOOK_RAW(sub_8299CAA0) {
-  Frame(ctx, base, __imp__sub_8299CAA0, "train", [&](uint32_t train) { return Load(base, train + 140) != 0; });
+  Frame(ctx, base, __imp__sub_8299CAA0, "train", [&](uint32_t train) { return Load(base, train + 140) > 1; });
 }
 
 // The train's messages (their hash at +12). The end: the object gets no update any more, so the seats end here.

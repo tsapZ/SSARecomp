@@ -11,6 +11,8 @@
 
 #include "hooks/extra_seats.h"
 
+#include <atomic>
+
 #include <rex/hook.h>
 #include <rex/logging.h>
 
@@ -42,6 +44,17 @@ constexpr uint32_t kNodeHeld = 2 | 0x80, kNodeNoControl = 0x80, kNodeCinema = 8,
 // In his arrival or a teleport (+424 and +428 bit 0), as extra_players_hook.cpp reads them: the seat would break it off.
 constexpr uint32_t kPlayerArriving = 0x40000000;
 constexpr float kArrivalSeconds = 1.5f;           // and this long after it (kThirdSettle there)
+// The longest wait for that, for one who is arriving when the ride starts and for one put on later (his way out of the
+// portal takes longer). Kit run ssa_p4_walker (2026-12-24): the scene before the Lava Walker had left players 3 and 4
+// behind, they were in a teleport when the ride took player 1 out of the world, and stayed in it for ten seconds, sinking
+// out of the level; then the co-op teleport (extra_players_hook.cpp 20.), which comes after 0.5 s, began the next one
+// before the 1.5 s were over. Nobody ever sat down. Breaking an arrival off is safe: the change of state in TakeSeat goes
+// through the state machine (sub_826EE6C8 -> sub_826EE790), which calls the old state's exit (its vtable +36) first, and
+// that clears the arrival's flags (sub_826DECF0, sub_826DEF88, sub_826DF6E8).
+constexpr float kLongestAtStart = 2.5f, kLongestLater = 6.0f;
+
+// The players who sit or wait for a seat, for HasSeat.
+std::atomic<uint32_t> g_has_seat[kExtraSlots];
 
 // The player drawn or not, he and the up to 32 parts attached to him (+824), as the cannon's two loops do it for players
 // 1 and 2: 0x82778494 hides (state 9), 0x82779264 shows (state 16).
@@ -75,6 +88,7 @@ void TakeSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s, uint32_
   ExtraSeat& seat = seats.seat[s];
   seat = ExtraSeat{};
   seat.object = object;
+  g_has_seat[s].store(object, std::memory_order_relaxed);
   for (int k = 0; k < 3; ++k) seat.at[k] = LoadF(base, node + 52 + 4 * k);
   const uint32_t player_flags = Load(base, object + 424), node_flags = Load(base, node + 96);
   // Already in a cinema of the game's: that one holds him, and ends it.
@@ -109,7 +123,27 @@ void LeaveSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s) {
               Heap(node) ? Load(base, node + 96) : 0);
 }
 
+// Why he has no seat yet, once per ride.
+void TellWhy(uint8_t* base, ExtraSeats& seats, int s, uint32_t object, const char* why) {
+  if (seats.told[s]) return;
+  seats.told[s] = true;
+  REXLOG_INFO("{}: player {} has no seat yet: {} (object {:08X}, flags {:08X} {:08X})", seats.log, PlayerNumber(s), why,
+              object, object ? Load(base, object + 424) : 0, object ? Load(base, object + 428) : 0);
+}
+
 }  // namespace
+
+bool HasSeat(uint32_t object) {
+  if (!object) return false;
+  for (const auto& seated : g_has_seat) {
+    if (seated.load(std::memory_order_relaxed) == object) return true;
+  }
+  return false;
+}
+
+bool AnySeat() {
+  return g_has_seat[0].load(std::memory_order_relaxed) != 0 || g_has_seat[1].load(std::memory_order_relaxed) != 0;
+}
 
 void ShowSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s) {
   ExtraSeat& seat = seats.seat[s];
@@ -134,6 +168,8 @@ void FreeSeats(GuestCalls& call, uint8_t* base, ExtraSeats& seats) {
       REXLOG_INFO("{}: player {}'s Skylander goes with the level or already left", seats.log, PlayerNumber(s));
     }
     seat = ExtraSeat{};
+    seats.told[s] = false;
+    g_has_seat[s].store(0, std::memory_order_relaxed);
   }
 }
 
@@ -145,16 +181,37 @@ bool UpdateSeats(GuestCalls& call, uint8_t* base, ExtraSeats& seats, bool at_sta
     if (seat.object && object != seat.object) {
       REXLOG_INFO("{}: player {}'s Skylander {:08X} left in the middle", seats.log, PlayerNumber(s), seat.object);
       seat = ExtraSeat{};
+      g_has_seat[s].store(0, std::memory_order_relaxed);
       left = true;
     }
-    if (!object || seat.object || (Load(base, object + 424) & kPlayerSetUp) == 0) continue;
+    if (seat.object) continue;
+    if (!object) {
+      g_has_seat[s].store(0, std::memory_order_relaxed);
+      TellWhy(base, seats, s, 0, "he isn't in play");
+      continue;
+    }
+    if ((Load(base, object + 424) & kPlayerSetUp) == 0) {
+      TellWhy(base, seats, s, object, "his Skylander isn't set up");
+      continue;
+    }
     // The state change in TakeSeat would force him out of his arrival.
     const bool arriving =
         (Load(base, object + 424) & kPlayerArriving) != 0 || (Load(base, object + 428) & 1) != 0;
     if (!at_start || arriving) {
-      if (seat.waiting_for != object || arriving) seat.waiting_for = object, seat.waited = 0.0f;
-      seat.waited += arriving ? 0.0f : float(dt);
-      if (seat.waited < kArrivalSeconds) continue;
+      if (seat.waiting_for != object) {
+        seat.waiting_for = object;
+        seat.waited_all = 0.0f;
+        seat.longest = at_start ? kLongestAtStart : kLongestLater;
+        seat.waited = 0.0f;
+        g_has_seat[s].store(object, std::memory_order_relaxed);
+        TellWhy(base, seats, s, object, arriving ? "he is arriving or in a teleport" : "he has just come");
+      }
+      seat.waited = arriving ? 0.0f : seat.waited + float(dt);
+      seat.waited_all += float(dt);
+      if (seat.waited < kArrivalSeconds && seat.waited_all < seat.longest) continue;
+      if (seat.waited < kArrivalSeconds) {
+        REXLOG_INFO("{}: player {}'s arrival doesn't end, he sits down all the same", seats.log, PlayerNumber(s));
+      }
     }
     TakeSeat(call, base, seats, s, object);
   }

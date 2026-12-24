@@ -77,18 +77,22 @@ struct ExtraSeat {
   float at[3] = {};          // where he stood when he sat down, for the log
   uint32_t waiting_for = 0;  // a player who came in the middle, and the seconds since his arrival
   float waited = 0.0f;
+  float waited_all = 0.0f;   // the seconds since he was first seen waiting, and how long that may take
+  float longest = 0.0f;
 };
 
 struct ExtraSeats {
   const char* log;  // what the log lines start with, "Cannon seats"
   ExtraSeat seat[kExtraSlots];
+  bool told[kExtraSlots] = {};  // the log said why he has no seat, once until FreeSeats
   bool any() const { return seat[0].object || seat[1].object; }
 };
 
 inline uint32_t PlayerNumber(int slot) { return uint32_t(slot) + 3; }
 
 // Who sits where this frame. With at_start (the game takes its own two players in this frame) the seats are taken at
-// once; a Skylander put on later, or one who is just arriving then, waits until his arrival has been over for a while.
+// once; a Skylander put on later, or one who is just arriving then, waits until his arrival has been over for a while,
+// but not longer than a few seconds: an arrival can wait for player 1, whom the ride has taken away.
 // True when a seated Skylander left the world in the middle.
 bool UpdateSeats(guest::GuestCalls& call, uint8_t* base, ExtraSeats& seats, bool at_start, double dt);
 
@@ -98,6 +102,11 @@ void KeepSeats(guest::GuestCalls& call, uint8_t* base, ExtraSeats& seats);
 
 // He is drawn again but still held (the game shows its players a moment before it lets them go).
 void ShowSeat(guest::GuestCalls& call, uint8_t* base, ExtraSeats& seats, int slot);
+
+// This player sits, or waits for his seat: nothing else may send him to player 1 now (extra_players_hook.cpp 20. and 29.).
+bool HasSeat(uint32_t object);
+// One of the two does.
+bool AnySeat();
 
 // Both seats empty. A player who is still there gets everything back and goes to player 1; else the level goes, or he
 // is gone already, and nothing of him is touched.

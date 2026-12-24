@@ -54,6 +54,7 @@
 #include "game/game_text.h"
 #include "game/portal_prompt_watch.h"
 #include "hooks/extra_players_hook.h"
+#include "hooks/extra_seats.h"
 #include "hooks/extras.h"
 #include "hooks/gather_hook.h"
 #include "portal_rex/extra_player_hud.h"
@@ -1033,8 +1034,11 @@ void UpdateExtraHud(uint8_t* base, uint32_t mgr, int slot, uint32_t third) {
   bool& shown = shown_by_slot[slot];
   skylanders::ExtraPlayerHud& last = last_by_slot[slot];
   const bool resting = !third && extra.resting;
+  // Nor on a ride: the game takes its own two panels away there without kHudPlayersHidden (kit run ssa_p4_walker,
+  // 2026-12-24: the panels of players 3 and 4 over the Lava Walker's health bar).
   if ((!third && !resting) || base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
-      ssarecomp::PortalPromptActive() || g_leaving_level.load(std::memory_order_relaxed)) {  // 33.
+      ssarecomp::AnySeat() || ssarecomp::PortalPromptActive() ||
+      g_leaving_level.load(std::memory_order_relaxed)) {  // 33.
     if (shown) skylanders::ClearExtraPlayerHud(number);
     shown = false;
     return;
@@ -1698,8 +1702,9 @@ void DrawExtraRingInScene(PPCContext& __restrict ctx, uint8_t* base, int slot, u
   // portal prompt (code review 2026-12-06). Not in a level change's fade (33.): this ring is part of the scene, so the
   // game's fade darkens it as it does players 1 and 2's rings (kit fade5/fade6 2026-12-11: no sample at 120 or more in
   // the dark frames with it drawn); hiding it would take only player 3's ring away there.
+  // And not around one who sits hidden in the cannon or on a ride (extra_seats.cpp).
   if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
-      ssarecomp::PortalPromptActive()) {
+      ssarecomp::HasSeat(third) || ssarecomp::PortalPromptActive()) {
     return;
   }
   const uint32_t entity = Word(base, third + 12);
@@ -3156,6 +3161,13 @@ REX_HOOK_RAW(sub_827EF120) {
     }
     const uint32_t third = PlayerOfUser(base, kExtraUser[slot]);
     const bool waiting = WaitingForFirst(base, extra, third, cut, now);  // 29b.
+    // In the cannon or on a ride (extra_seats.cpp): he is held where he is, however far the ride takes player 1, and is
+    // brought to him at its end. The teleport's state would take him out of the hold.
+    if (ssarecomp::HasSeat(third)) {
+      extra.cut_apart_since = {};
+      extra.apart_since = {};
+      continue;
+    }
     if (HeapPointer(third) && cut && !waiting) {
       CutsceneFollow(base, slot, third, now);  // 29.
     } else {
@@ -3620,8 +3632,8 @@ REX_HOOK_RAW(sub_826807F0) {
   if (!PageShown(0) && !PageShown(1) && !JoinSignDrawn(0) && !JoinSignDrawn(1)) return;
   // The pause menu, a cutscene, the cannon view and the portal prompt hide players 1 and 2's panels by the HUD's own
   // bytes (kHudShown, kHudPlayersHidden) and the game's cutscene byte, which the second HUD doesn't get: his panel goes
-  // with them (as the lib's did, 2026-12-05).
-  if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 ||
+  // with them (as the lib's did, 2026-12-05). On a ride too, see UpdateExtraHud.
+  if (base[kHudShown] == 0 || base[kInCinematic] != 0 || base[kHudPlayersHidden] != 0 || ssarecomp::AnySeat() ||
       ssarecomp::PortalPromptActive())
     return;
   g_hud2_drawing = true;
