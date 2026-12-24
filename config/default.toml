@@ -1218,6 +1218,15 @@ name = "ExtraPlayersHatOffHash"
 registers = ["r30", "r10", "r11"]
 after_instruction = true
 
+# 828F63F4 (sub_828F6260, a bought upgrade's look put on or taken off a Skylander's model in the character window): r28 is
+# the Skylander's control user, final here, and from here on the player the model and his record are found by. Player 4's
+# model is under his index 4, not his user 2 (ExtraPlayersWindowPlayer, extra_players_hook.cpp). Found by comparing it with
+# sub_828F7CC0, which makes the model. Safe: only the number for the search changes, and only with a fourth player allowed.
+[[midasm_hook]]
+address = 0x828F63F4
+name = "ExtraPlayersWindowPlayer"
+registers = ["r28"]
+
 # 827F3C18 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
 [[midasm_hook]]
 address = 0x827F3C18
