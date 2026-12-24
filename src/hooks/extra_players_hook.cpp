@@ -3455,6 +3455,110 @@ REX_HOOK_RAW(sub_827EF120) {
   }
 }
 
+// ---- 49. A place of his own after the co-op teleport -----------------------------------------------------------------
+// The co-op teleport (20.) ends in the state StateWaitJoin (vtable 0x820B41B4: enter sub_826DEE58, update sub_826DFBD8 at
+// +24, done sub_826DE3E8 at +40, which reads its byte +289). Its update looks for the place, one try a frame, around the
+// other player: the first of players 1 and 2 who isn't himself, so player 1 for players 2, 3 and 4. It waits while that one
+// jumps or is held, takes a respawn point when he stands near one (+276 on the ground, +280 in height; sub_827EC090), and
+// else goes round him: 5 units (0x820A5E40 + 300) from him at the angle +284, which starts at 0 and grows by 10 degrees
+// (+ 1364) a try. A place counts when nothing is in the way from him to it (the game's ray sub_82847AC8 with a radius of
+// 0.5) and there is floor under it, at most 3.8 lower (the ray straight down); in the first turn that floor also has to
+// pass sub_826E9490's check for his figure. sub_826EA740 puts him there and +289 becomes 1. Whether somebody stands there
+// already it doesn't ask: with two players nobody can. Players 3 and 4 were sent in the same frame and both got the first
+// angle, 4.7 from player 1 (kit run ssa_p4_cannon4, 2026-12-24, both at -112.9 131.7).
+// So with an extra player in the game: when the update has found a place and somebody stands within kRoom of it, the found
+// byte goes back to 0 and the angle one step on, and the game's own next try, with its own tests, comes in the next frame;
+// for those tries the respawn point is left out (its distance made negative during the call), as it is one place. A later
+// place also has to be as high as the first one (kSameHeight). If the turn ends without one, he goes back to the first
+// angle and stays there: then it is as before, about a second later at the most (35 frames).
+// Safe: he is hidden and held in this state, and every place is one the game itself found and put him on; no place is made
+// up here. The done byte is only read after the update (sub_826EE790 calls +24, then the ways out of the state). The state
+// that puts him on a place kept from before (+288) is left alone. Without players 3 and 4 the update runs as it is.
+// Found by reading sub_826DFBD8 (2026-12-24).
+extern "C" void __imp__sub_826DFBD8(PPCContext& __restrict ctx, uint8_t* base);
+namespace {
+constexpr float kRoom = 2.0f;        // the neighbours on the circle that far apart: 30 degrees, 2.6
+constexpr float kRoomHeight = 3.0f;  // somebody a floor higher or lower doesn't stand there
+constexpr float kSameHeight = 1.0f;
+constexpr auto kSpotForgotten = std::chrono::seconds(5);  // a search that never ended (a level change)
+
+struct JoinSpot {
+  HandClock::time_point seen{};
+  int tries = 0;        // places found and left again
+  bool take = false;    // the turn is over: whatever is found now stands
+  float angle = 0;      // the first place's
+  float height = 0;
+};
+JoinSpot g_join_spots[4];  // by user
+
+// Another player within kRoom of a place.
+bool PlaceTaken(uint8_t* base, uint32_t player, float x, float y, float z) {
+  for (const uint32_t user : {0u, 1u, 2u, 3u}) {
+    const uint32_t other = PlayerOfUser(base, user);
+    const uint32_t node = HeapPointer(other) && other != player ? Word(base, other + 12) : 0;
+    if (!HeapPointer(node)) continue;
+    if (std::hypot(WordFloat(base, node + 52) - x, WordFloat(base, node + 56) - y) < kRoom &&
+        std::fabs(WordFloat(base, node + 60) - z) < kRoomHeight) {
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
+REX_HOOK_RAW(sub_826DFBD8) {
+  using ssarecomp::guest::Store;
+  using ssarecomp::guest::StoreF;
+  const uint32_t state = ctx.r3.u32, machine = ctx.r5.u32;  // r5: the player's state machine (his +400)
+  uint32_t user = 4, player = 0;
+  if (On() && AnyExtraPlaying() && HeapPointer(state) && base[state + 288] == 0 && base[state + 289] == 0) {
+    for (uint32_t u = 0; u < 4 && user == 4; ++u) {
+      const uint32_t object = PlayerOfUser(base, u);
+      if (HeapPointer(object) && Word(base, object + 400) == machine) user = u, player = object;
+    }
+  }
+  const uint32_t data = player ? Word(base, player + 408) : 0;
+  const uint32_t node = HeapPointer(data) ? Word(base, data + 32) : 0;  // what sub_826EA740 writes his place to
+  if (!HeapPointer(node)) {
+    __imp__sub_826DFBD8(ctx, base);
+    return;
+  }
+  const float turn = WordFloat(base, kCoopConstants + 128), step = WordFloat(base, kCoopConstants + 1364);
+  const uint32_t number = user == 3 ? 3 : user == 2 ? 4 : user + 1;
+  JoinSpot& spot = g_join_spots[user];
+  const auto now = HandClock::now();
+  // The state's start sets the angle to 0; a search of ours is past it, unless it ended at the first place.
+  if (now - spot.seen > kSpotForgotten || (!spot.take && WordFloat(base, state + 284) == 0.0f)) spot = {};
+  spot.seen = now;
+  if (spot.tries && !spot.take && WordFloat(base, state + 284) > turn - step / 2) {
+    spot.take = true;
+    StoreF(base, state + 284, spot.angle);
+    REXLOG_INFO("Extra players: no free place for player {} around the other one; he goes where the game puts him", number);
+  }
+  const bool again = spot.tries && !spot.take;
+  const uint32_t near_point = Word(base, state + 276);
+  if (again) StoreF(base, state + 276, -1.0f);
+  __imp__sub_826DFBD8(ctx, base);
+  if (again) Store(base, state + 276, near_point);
+  if (base[state + 289] == 0) return;  // nothing found in this try
+  const float x = WordFloat(base, node + 52), y = WordFloat(base, node + 56), z = WordFloat(base, node + 60);
+  const float angle = WordFloat(base, state + 284);
+  const bool good = !PlaceTaken(base, player, x, y, z) && (!spot.tries || std::fabs(z - spot.height) <= kSameHeight);
+  // Past the first turn the game takes any floor, without that check: nothing to choose there.
+  if (good || spot.take || (!spot.tries && angle > turn - step / 2)) {
+    if (good && spot.tries) {
+      REXLOG_INFO("Extra players: somebody stood where player {} would arrive; the game's {}. place, {:.1f} {:.1f} {:.1f}, "
+                  "is free", number, spot.tries + 1, x, y, z);
+    }
+    spot = {};
+    return;
+  }
+  if (!spot.tries) spot.angle = angle, spot.height = z;
+  ++spot.tries;
+  base[state + 289] = 0;
+  StoreF(base, state + 284, angle + step);
+}
+
 // ---- 22. Player 3's panel from the game's own HUD ---------------------------------------------------------------
 // The owner's wish (2026-12-08: "obv from the game, would look much more natural"): player 3's panel is one of the
 // game's own HUD, above player 1's, in place of the lib's drawn one (which keeps only his ring badge). Found 2026-12-08
