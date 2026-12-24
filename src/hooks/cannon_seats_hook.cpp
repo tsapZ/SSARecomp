@@ -38,13 +38,7 @@
 // world's +0x2803C), and whether a job on another thread ever sends one can't be seen in the code (they go through
 // pointers), so RemoveQuery takes a query out of the array under that lock.
 //
-// Holding a player without the game's dummy (lux::CinemaCharacterDummy, for players 1 and 2): sub_82770AF0 alone takes
-// him out of the physics (flag 2 in his node's +96, flag 4 in his +424), so he neither falls nor collides, but his state
-// machine runs on and the fire button would make the invisible Skylander attack. The dummy's constructor sub_827C2C70
-// also sets flag 8 in the node's +96 and sends the node "cinema on" (sub_82225800(node, 1)): the player's handler
-// sub_82205578 -> sub_82821430(player, 1) stops him and sets flag 0x200 in +424, and with it his update sub_828266C8
-// leaves out his state machine and his movement (+400, +408). We do the same, and the reverse at the end, as the
-// dummy's end does.
+// Holding, hiding and letting go of a player: extra_seats.cpp, shared with the rides.
 
 #include <atomic>
 #include <chrono>
@@ -58,7 +52,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "hooks/extra_players_hook.h"
-#include "hooks/gather_hook.h"
+#include "hooks/extra_seats.h"
 
 extern "C" {
 void __imp__sub_8277AEC0(PPCContext& __restrict ctx, uint8_t* base);  // the cannon's update(cannon, dt)
@@ -79,11 +73,6 @@ void sub_8296ED68(PPCContext& __restrict ctx, uint8_t* base);  // a ray query's 
 void sub_82838BA8(PPCContext& __restrict ctx, uint8_t* base);  // a query out of the array of new ones(query)
 void sub_828A1548(PPCContext& __restrict ctx, uint8_t* base);  // take a spinlock(lock)
 void sub_82856AA8(PPCContext& __restrict ctx, uint8_t* base);  // the object manager()
-void sub_82205E20(PPCContext& __restrict ctx, uint8_t* base);  // player to state(player, state, now, force)
-void sub_82225800(PPCContext& __restrict ctx, uint8_t* base);  // cinema on / off(node, 1 or 0)
-void sub_82145DB0(PPCContext& __restrict ctx, uint8_t* base);  // a node's opacity(node, f1)
-void sub_8296BB80(PPCContext& __restrict ctx, uint8_t* base);  // an attached part(out handle, list, n)
-void sub_821395F0(PPCContext& __restrict ctx, uint8_t* base);  // release a handle's reference(count)
 }
 
 namespace {
@@ -92,83 +81,17 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kCannonSize = 1552;            // sub_82777428 allocates this much for one
 constexpr uint32_t kPhysicsWorld = 0x82BB4774;    // the pointer sub_8283D868 and sub_8296ED68 use
-constexpr uint32_t kGameState = 0x82AA602C;       // 2 while a level runs (extra_players_hook.cpp)
 constexpr uint32_t kElements = 0x82AA5A38;        // the element's hash by player +764, as sub_8277AB68 reads it
 constexpr uint32_t kQuery[2] = {196, 368};        // the ray queries, seat 0 and 1
 constexpr uint32_t kBarrel[2] = {580, 588};       // the weapons' handles: seat 0 fires +580, seat 1 +588
 constexpr uint32_t kTarget[2] = {172, 184};       // the ray's hit, the shot's target
 constexpr uint32_t kCooldown[2] = {860, 864};
 constexpr uint32_t kSeatTaken = 896;              // + seat, a byte
-constexpr uint32_t kStandingState = 0xB6CF4158;   // the state the cannon puts players 1 and 2 in at the start (0x8277AFF8)
-// Player +424 (4: out of the physics, 8: no control, 0x1000: in the cannon, 0x40: set up) and his node's +96 (2 and 0x80 the
-// same two on the node, 8: in a cinema, 0x20000: drawn), as sub_82770AF0 sets and state 13 (0x82779398) clears them.
-constexpr uint32_t kPlayerHeld = 4 | 8 | 0x1000, kPlayerSetUp = 0x40;
-constexpr uint32_t kNodeHeld = 2 | 0x80, kNodeCinema = 8, kNodeDrawn = 0x20000;
-// In his arrival or a teleport (+424 and +428 bit 0), as extra_players_hook.cpp reads them: the seat would break it off.
-constexpr uint32_t kPlayerArriving = 0x40000000;
-constexpr float kArrivalSeconds = 1.5f;           // and this long after it (kThirdSettle there)
 constexpr uint32_t kWorldLock = 0x2803C;          // the physics world's lock, 0x30000 - 32708 in sub_8283D868
 constexpr uint32_t kQueryIsNew = 122;             // the query's byte: it is in the array of new ones
 
-uint32_t Load(uint8_t* base, uint32_t at) { return rex::memory::load_and_swap<uint32_t>(base + at); }
-void Store(uint8_t* base, uint32_t at, uint32_t v) { rex::memory::store_and_swap<uint32_t>(base + at, v); }
-float LoadF(uint8_t* base, uint32_t at) {
-  const uint32_t bits = Load(base, at);
-  float f;
-  std::memcpy(&f, &bits, sizeof(f));
-  return f;
-}
-void StoreF(uint8_t* base, uint32_t at, float f) {
-  uint32_t bits;
-  std::memcpy(&bits, &f, sizeof(bits));
-  Store(base, at, bits);
-}
-// The game's own heap; our block is outside it.
-bool Heap(uint32_t v) { return v >= 0x40000000u && v < 0x80000000u; }
-
-// Calls into the game from a hook: a frame below the caller's with a scratch place in it, and every register (the
-// floating-point mode on the host too, as gather_hook.cpp) as it was afterwards.
-class GuestCalls {
- public:
-  GuestCalls(PPCContext& ctx, uint8_t* base) : ctx_(ctx), base_(base), saved_(ctx) {
-    ctx_.r1.u64 = saved_.r1.u64 - 512;
-  }
-  ~GuestCalls() {
-    ctx_ = saved_;
-    ctx_.fpscr.restoreGuestBits(saved_.fpscr.csr);
-  }
-  GuestCalls(const GuestCalls&) = delete;
-  GuestCalls& operator=(const GuestCalls&) = delete;
-
-  uint32_t scratch() const { return saved_.r1.u32 - 256; }
-  uint32_t operator()(PPCFunc* fn, uint32_t r3, uint32_t r4 = 0, uint32_t r5 = 0, uint32_t r6 = 0) {
-    ctx_.r3.u64 = r3;
-    ctx_.r4.u64 = r4;
-    ctx_.r5.u64 = r5;
-    ctx_.r6.u64 = r6;
-    fn(ctx_, base_);
-    return ctx_.r3.u32;
-  }
-  uint32_t WithFloat(PPCFunc* fn, uint32_t r3, double f1) {
-    ctx_.f1.f64 = f1;
-    return (*this)(fn, r3);
-  }
-
- private:
-  PPCContext& ctx_;
-  uint8_t* base_;
-  PPCContext saved_;
-};
-
-struct Seat {
-  uint32_t object = 0;     // the player who sits here, 0 nobody
-  bool our_cinema = false;  // we switched his cinema on (it wasn't already)
-  bool shown = false;       // state 16 was here: he is drawn again
-  float at[3] = {};         // where he stood when he sat down, for the log
-  uint32_t waiting_for = 0;  // a player who came in the middle, and the seconds since his arrival
-  float waited = 0.0f;
-  uint32_t shots = 0;
-};
+using namespace ssarecomp::guest;  // Load, Store, LoadF, StoreF, Heap, GuestCalls
+using ssarecomp::PlayerNumber;
 
 // The cannon whose shadow runs. The game thread's update sets it; the two hooks that take a cannon away only compare it
 // on other cannons, so it is atomic and the rest is touched by the one that finds its own cannon.
@@ -177,7 +100,8 @@ uint32_t g_shadow = 0;  // the block, kept for the whole run
 uint32_t g_world = 0;   // the physics world its queries went to
 uint32_t g_state = 0;   // the cannon's state at our last frame
 Clock::time_point g_last_frame{};
-Seat g_seats[2];
+ssarecomp::ExtraSeats g_seats{"Cannon seats"};
+uint32_t g_shots[2] = {};  // of the two who sit now, for the log
 uint32_t g_without_us = 0;  // a cannon that already shot while neither player 3 nor 4 was in play
 // The element last fired out of each barrel, by the game's players (0) and by ours (1); 0 nothing yet. And whose
 // sub_8277AB68 runs now. Set and read inside the cannon's update only.
@@ -186,93 +110,13 @@ bool g_ours_fire = false;
 // The last shot sub_8277A448 made out of a barrel (for the log): its element, the live shots after it, the limit.
 uint32_t g_shot_element = 0, g_shot_live = 0, g_shot_limit = 0;
 
-uint32_t PlayerNumber(int seat) { return uint32_t(seat) + 3; }
-bool AnySeat() { return g_seats[0].object || g_seats[1].object; }
-
-// The player drawn or not, he and the up to 32 parts attached to him (+824), as the game's two loops do it for players
-// 1 and 2: 0x82778494 hides (state 9), 0x82779264 shows (state 16).
-void Draw(GuestCalls& call, uint8_t* base, uint32_t object, bool drawn) {
-  const auto set = [&](uint32_t node) {
-    if (!Heap(node)) return;
-    const uint32_t flags = Load(base, node + 96);
-    Store(base, node + 96, drawn ? flags | kNodeDrawn : flags & ~kNodeDrawn);
-    call.WithFloat(sub_82145DB0, node, drawn ? 1.0 : 0.0);
-  };
-  set(Load(base, object + 12));
-  const uint32_t parts = Load(base, object + 824);
-  if (!Heap(parts)) return;
-  const uint32_t out = call.scratch();
-  for (uint32_t n = 0; n < 32; ++n) {
-    call(sub_8296BB80, out, parts, n);  // a counted reference, released below; none past the end
-    const uint32_t part = Load(base, out), count = Load(base, out + 4);
-    if (Heap(part)) set(Load(base, part + 12));
-    if (count) call(sub_821395F0, count);
-  }
-}
-
-void TakeSeat(GuestCalls& call, uint8_t* base, int s, uint32_t object) {
-  const uint32_t node = Load(base, object + 12);
-  if (!Heap(node)) return;
-  Seat& seat = g_seats[s];
-  seat = Seat{};
-  seat.object = object;
-  for (int k = 0; k < 3; ++k) seat.at[k] = LoadF(base, node + 52 + 4 * k);
-  const uint32_t player_flags = Load(base, object + 424), node_flags = Load(base, node + 96);
-  // Already in a cinema of the game's: that one holds him, and ends it.
-  seat.our_cinema = (node_flags & kNodeCinema) == 0;
-  if (seat.our_cinema) {
-    call(sub_82205E20, object, kStandingState, 1, 1);
-    Store(base, node + 96, Load(base, node + 96) | kNodeCinema);
-    call(sub_82225800, node, 1);  // draws him fully again, so before Draw
-  }
-  Draw(call, base, object, false);
-  REXLOG_INFO("Cannon seats: player {} sits down (object {:08X} at {:.1f} {:.1f} {:.1f}, flags {:08X} -> {:08X}, node "
-              "{:08X} -> {:08X}, element {:08X})",
-              PlayerNumber(s), object, seat.at[0], seat.at[1], seat.at[2], player_flags, Load(base, object + 424),
-              node_flags, Load(base, node + 96), Load(base, kElements + 4 * (Load(base, object + 764) & 15)));
-}
-
-void ShowSeat(GuestCalls& call, uint8_t* base, int s) {
-  Seat& seat = g_seats[s];
-  if (!seat.object || seat.shown) return;
-  seat.shown = true;
-  Draw(call, base, seat.object, true);
-  const uint32_t node = Load(base, seat.object + 12);
-  if (!Heap(node)) return;
-  const float dx = LoadF(base, node + 52) - seat.at[0], dy = LoadF(base, node + 56) - seat.at[1],
-              dz = LoadF(base, node + 60) - seat.at[2];
-  REXLOG_INFO("Cannon seats: player {} is drawn again, moved by {:.2f} {:.2f} {:.2f} while he was held",
-              PlayerNumber(s), dx, dy, dz);
-}
-
-// The flags state 13 clears for players 1 and 2, then the cinema off as the dummy's end (sub_827C1210) does it.
-void LeaveSeat(GuestCalls& call, uint8_t* base, int s) {
-  Seat& seat = g_seats[s];
-  if (!seat.object) return;
-  ShowSeat(call, base, s);
-  Store(base, seat.object + 424, Load(base, seat.object + 424) & ~kPlayerHeld);
-  const uint32_t node = Load(base, seat.object + 12);
-  if (Heap(node)) {
-    Store(base, node + 96, Load(base, node + 96) & ~(kNodeHeld | (seat.our_cinema ? kNodeCinema : 0)));
-    if (seat.our_cinema) call(sub_82225800, node, 0);
-  }
-  ssarecomp::RequestExtraToFirst(ssarecomp::kExtraSlotUser[s]);
-  REXLOG_INFO("Cannon seats: player {} is free again after {} shots (flags {:08X}, node {:08X}); on to player 1",
-              PlayerNumber(s), seat.shots, Load(base, seat.object + 424), Heap(node) ? Load(base, node + 96) : 0);
-}
-
-// Both seats empty. A player who is still there gets everything back; else the level goes, or he is gone already.
+// Both seats empty.
 void FreeSeats(GuestCalls& call, uint8_t* base) {
-  const bool playing = Load(base, kGameState) == 2;
   for (int s = 0; s < 2; ++s) {
-    if (playing && g_seats[s].object && ssarecomp::ExtraPlayerInPlay(base, s) == g_seats[s].object) {
-      LeaveSeat(call, base, s);
-    } else if (g_seats[s].object) {
-      REXLOG_INFO("Cannon seats: player {} had {} shots; his Skylander goes with the level or already left",
-                  PlayerNumber(s), g_seats[s].shots);
-    }
-    g_seats[s] = Seat{};
+    if (g_seats.seat[s].object) REXLOG_INFO("Cannon seats: player {} had {} shots", PlayerNumber(s), g_shots[s]);
+    g_shots[s] = 0;
   }
+  ssarecomp::FreeSeats(call, base, g_seats);
 }
 
 // A query out of the physics world. It is still in the array of new ones only when it was sent and no physics step came
@@ -340,7 +184,8 @@ bool Start(PPCContext& ctx, uint8_t* base, uint32_t cannon, uint32_t state) {
   call(sub_827752E0, g_shadow);
   g_cannon.store(cannon, std::memory_order_relaxed);
   g_state = state;
-  for (Seat& seat : g_seats) seat = Seat{};
+  for (ssarecomp::ExtraSeat& seat : g_seats.seat) seat = {};
+  g_shots[0] = g_shots[1] = 0;
   std::memset(g_fired, 0, sizeof(g_fired));
   REXLOG_INFO("Cannon seats: the shooting starts at cannon {:08X} (state {}, round {} of {}), shadow {:08X}, world "
               "{:08X}, barrels {:08X} {:08X}, cooldown {:.2f} s",
@@ -349,27 +194,13 @@ bool Start(PPCContext& ctx, uint8_t* base, uint32_t cannon, uint32_t state) {
   return true;
 }
 
-// Who sits where this frame. When the shooting starts the seats are taken at once; a Skylander put on later, or one who
-// is just arriving then, waits until his arrival has been over for a while (sub_82205E20 in TakeSeat would force him out
-// of it).
+// Who sits where this frame.
 void UpdateSeats(GuestCalls& call, uint8_t* base, bool at_start, double dt) {
+  const uint32_t before[2] = {g_seats.seat[0].object, g_seats.seat[1].object};
+  // With somebody gone the one who stays writes his element again with the next shot.
+  if (ssarecomp::UpdateSeats(call, base, g_seats, at_start, dt)) g_fired[1][0] = g_fired[1][1] = 0;
   for (int s = 0; s < 2; ++s) {
-    Seat& seat = g_seats[s];
-    const uint32_t object = ssarecomp::ExtraPlayerInPlay(base, s);
-    if (seat.object && object != seat.object) {
-      REXLOG_INFO("Cannon seats: player {}'s Skylander {:08X} left in the middle after {} shots", PlayerNumber(s),
-                  seat.object, seat.shots);
-      seat = Seat{};
-      g_fired[1][0] = g_fired[1][1] = 0;  // the one who stays writes his own again with the next shot
-    }
-    if (!object || seat.object || (Load(base, object + 424) & kPlayerSetUp) == 0) continue;
-    const bool arriving = (Load(base, object + 424) & kPlayerArriving) != 0 || (Load(base, object + 428) & 1) != 0;
-    if (!at_start || arriving) {
-      if (seat.waiting_for != object || arriving) seat.waiting_for = object, seat.waited = 0.0f;
-      seat.waited += arriving ? 0.0f : float(dt);
-      if (seat.waited < kArrivalSeconds) continue;
-    }
-    TakeSeat(call, base, s, object);
+    if (g_seats.seat[s].object != before[s]) g_shots[s] = 0;
   }
 }
 
@@ -377,20 +208,20 @@ void Fire(GuestCalls& call, uint8_t* base) {
   const int32_t who = int32_t(call(sub_82776150, g_shadow));
   if (who < 0) return;
   // With one seat empty, 0 or 1 fires both barrels, as for a player 1 who is alone; 2 is one barrel for each who is there.
-  const bool both = g_seats[0].object && g_seats[1].object;
+  const bool both = g_seats.seat[0].object && g_seats.seat[1].object;
   g_shot_element = g_shot_live = g_shot_limit = 0;
   g_ours_fire = true;
   call(sub_8277AB68, g_shadow, both ? uint32_t(who) : 2u);
   g_ours_fire = false;
   for (int s = 0; s < 2; ++s) {
-    Seat& seat = g_seats[s];
+    const ssarecomp::ExtraSeat& seat = g_seats.seat[s];
     if (!seat.object || (who != 2 && who != s)) continue;
-    ++seat.shots;
-    if (seat.shots > 5 && seat.shots % 25 != 0) continue;
+    ++g_shots[s];
+    if (g_shots[s] > 5 && g_shots[s] % 25 != 0) continue;
     const uint32_t at = g_shadow + kTarget[s];
     REXLOG_INFO("Cannon seats: player {}'s shot {} (element {:08X}) to {:.1f} {:.1f} {:.1f}, aim {:.2f} {:.2f}; last "
                 "shot made: element {:08X}, {} in the air of at most {}",
-                PlayerNumber(s), seat.shots, Load(base, kElements + 4 * (Load(base, seat.object + 764) & 15)),
+                PlayerNumber(s), g_shots[s], Load(base, kElements + 4 * (Load(base, seat.object + 764) & 15)),
                 LoadF(base, at), LoadF(base, at + 4), LoadF(base, at + 8), LoadF(base, g_shadow + 108 + 8 * s),
                 LoadF(base, g_shadow + 112 + 8 * s), g_shot_element, g_shot_live, g_shot_limit);
   }
@@ -460,19 +291,19 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
       Refresh(base, cannon);
       GuestCalls call(ctx, base);
       UpdateSeats(call, base, at_start, dt);
-      for (int s = 0; s < 2; ++s) base[g_shadow + kSeatTaken + s] = g_seats[s].object ? 1 : 0;
-      if (!AnySeat()) {
+      for (int s = 0; s < 2; ++s) base[g_shadow + kSeatTaken + s] = g_seats.seat[s].object ? 1 : 0;
+      if (!g_seats.any()) {
         // Somebody is still arriving: his rays go on (no player is looked up in there), so that his first shot has its target.
         call(sub_82774D18, g_shadow);
         call(sub_827750A8, g_shadow);
         return;
       }
       const auto user = [](int s) {
-        return g_seats[s].object ? ssarecomp::kExtraSlotUser[s] : ssarecomp::PlayerLookupScope::kNobody;
+        return g_seats.seat[s].object ? ssarecomp::kExtraSlotUser[s] : ssarecomp::PlayerLookupScope::kNobody;
       };
       ssarecomp::PlayerLookupScope lookups(user(0), user(1));
       for (int s = 0; s < 2; ++s) {
-        if (g_seats[s].object) call(sub_82770AF0, g_shadow, uint32_t(s));
+        if (g_seats.seat[s].object) call(sub_82770AF0, g_shadow, uint32_t(s));
       }
       call.WithFloat(sub_827700C0, g_shadow, dt);
       call(sub_82774710, g_shadow);
@@ -507,7 +338,9 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
     case 19: {
       GuestCalls call(ctx, base);
       for (int s = 0; s < 2; ++s) {
-        if (g_seats[s].object && ssarecomp::ExtraPlayerInPlay(base, s) == g_seats[s].object) ShowSeat(call, base, s);
+        if (g_seats.seat[s].object && ssarecomp::ExtraPlayerInPlay(base, s) == g_seats.seat[s].object) {
+          ssarecomp::ShowSeat(call, base, g_seats, s);
+        }
       }
       return;
     }
