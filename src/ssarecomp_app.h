@@ -43,6 +43,7 @@
 #include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
+#include "portal_rex/photo_mode.h"
 #include "portal_rex/player_menu.h"
 #include "portal_rex/settings_menu.h"
 #include "portal_rex/settings_schema.h"
@@ -113,6 +114,7 @@ class SsarecompApp : public rex::ReXApp {
     ssarecomp::StopPortalPromptWatch();
     // The menu's textures belong to the immediate drawer, which goes away right after this.
     skylanders::ShutdownAchievementsMenu();
+    skylanders::ShutdownPhotoMode();
     skylanders::ShutdownPortalMenu();
     skylanders::ShutdownPlayerMenu();
     skylanders::ShutdownSettingsMenu();
@@ -406,6 +408,8 @@ class SsarecompApp : public rex::ReXApp {
     // plays with guest user 2, that slot: then four player columns and no "Not playing".
     skylanders::SetPlayerMenuExtraPlayers(
         !REXCVAR_GET(extra_players) ? 0 : REXCVAR_GET(extra_players_four) ? 2 : 1);
+    // F1 or F4 > Camera: the game stands still and the camera flies (hooks/free_camera_hook.cpp).
+    skylanders::RegisterPhotoMode(drawer, &app_context(), window(), {"Spyro's Adventure", &ssarecomp::PhotoModeCanOpen});
     // Back + L3: the other players to the one who pressed it (Core of Light #183; with a third player only).
     ssarecomp::InstallGather();
     // The swap wheel over the player's Skylander (Core of Light #280; hooks/extra_players_hook.cpp).

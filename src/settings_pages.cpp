@@ -15,6 +15,7 @@
 #include "portal/picture_preset.h"
 #include "portal_rex/button_prompts.h"
 #include "portal_rex/discord_presence.h"
+#include "portal_rex/photo_mode.h"
 #include "portal_rex/player_menu.h"
 #include "portal_rex/settings_schema.h"
 #include "portal_rex/shared_progress_play.h"
@@ -613,6 +614,7 @@ SettingsPage CameraPage() {
     }
     return options;
   };
+  page.settings.push_back(skylanders::PhotoModeSetting());
   add("free_camera", "Free camera", "Freie Kamera",
       "Two more cameras besides the game's own: a third-person camera behind your Skylander and "
       "one you turn yourself. LT + R3 switches between the three; LT + right stick (or the right "

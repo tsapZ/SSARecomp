@@ -78,7 +78,11 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
+#include "game/portal_prompt_watch.h"
 #include "hooks/free_camera_hook.h"
+#include "hooks/where_hook.h"
+#include "portal/photo_camera.h"
+#include "portal_rex/photo_mode.h"
 
 REXCVAR_DEFINE_BOOL(free_camera, false, "Game",
                     "the right stick turns the camera around your Skylander (click it to put "
@@ -889,6 +893,45 @@ bool MakeTurn(uint8_t* base, V3 eye, V3 fwd, V3 right, Turn& turn, float extra_e
 
 Turn g_turn{};  // valid with g_turn_valid
 
+// ---- The photo mode's camera (skylanders-portal photo_mode.h) ----
+// The game's engine object 0x82C7CD20 (sub_82856AA8 returns it) has a word at +148 that stops its time: while it isn't 0
+// the frame's update sub_827F6850 runs with a step of 0, and so do the parts that ask for themselves (about 70 functions
+// read it). Nothing in the game writes it but the object's constructor, sub_82855AC8 (read from the recompiled code, and
+// a run on 2026-12-24: grass, leaves, water and the Skylander stood still for 17 s, the stick moved nobody, and all went
+// on afterwards as before). The scene is still built every frame (sub_827F62E8 doesn't ask it), and its camera comes the
+// same way as in play: the camera object's transform (+4 and +100) is multiplied into 12 floats on sub_827F62E8's stack
+// and handed to sub_828578E8, which makes the view, the culling planes and everything after them from it. So the photo
+// camera goes in where the turned one does, in FreeCameraSceneBuild, and with the culling right: nothing of the game's
+// camera is changed that has to be put back, but the field of view (the camera object's +148, RestoreIfOurs).
+constexpr uint32_t kTimeStopped = 0x82C7CD20 + 148;
+constexpr uint32_t kInCinematic = 0x82BB49F6;            // extra_players_hook.cpp: a cutscene runs
+constexpr uint32_t kHudShown = 0x82C577B4 + 0x1C;        // extra_players_hook.cpp: 0 in the pause menu
+constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;  // extra_players_hook.cpp: a cannon's view and the like
+constexpr float kPhotoWallMargin = 0.5f;  // kept between the photo camera and a wall
+std::atomic<bool> g_photo{false};  // this frame is the photo mode's: its camera, without the HUD
+bool g_time_stopped = false;       // by us (the rest under g_mutex too)
+uint32_t g_time_word = 0;          // what stood there
+int g_updates_without_scene = 0;   // FreeCameraFrameStart since the last scene build
+bool g_photo_started = false;
+skylanders::portal::PhotoPose g_photo_first;  // the camera on the screen when the mode opened
+struct Camera {
+  V3 eye, right, up, fwd;
+};
+Camera g_photo_game, g_photo_ours;  // this frame's: the game's own, and what it is drawn with
+bool g_photo_view_valid = false;
+float g_shown_fov = 0;              // the field of view the last frame was drawn with
+
+void StopTime(uint8_t* base, bool stop) {
+  if (stop == g_time_stopped) return;
+  if (stop) g_time_word = Load32(base, kTimeStopped);
+  Store32(base, kTimeStopped, stop ? 1 : g_time_word);
+  g_time_stopped = stop;
+  REXLOG_INFO("Photo mode: the game's time {}", stop ? "stands still" : "goes on");
+}
+
+skylanders::portal::PhotoVec ToPhoto(V3 v) { return {v.x, v.y, v.z}; }
+V3 FromPhoto(skylanders::portal::PhotoVec v) { return {v.x, v.y, v.z}; }
+
 void MarkApplied(float yaw) {
   g_applied_yaw.store(yaw);
   g_applied_at.store(NowTicks());
@@ -974,6 +1017,24 @@ bool TurnView(const Turn& turn, const float in[16], float out[16]) {
   return true;
 }
 
+// A view with the game's camera of this frame, made one with the photo camera (its axes as the view has them). False if
+// it is another camera's. Called with g_mutex held.
+bool PhotoView(const float in[16], float out[16]) {
+  V3 eye, right, up, fwd;
+  CameraOfView(in, eye, right, up, fwd);
+  const Camera& game = g_photo_game;
+  if (!(Length(eye - game.eye) < 0.01f + 1e-4f * Length(game.eye)) || !(Dot(fwd, game.fwd) > 0.99999f)) return false;
+  const V3 r2 = g_photo_ours.right * (Dot(right, game.right) < 0 ? -1.0f : 1.0f);
+  const V3 u2 = g_photo_ours.up * (Dot(up, game.up) < 0 ? -1.0f : 1.0f);
+  const V3 f2 = g_photo_ours.fwd, eye2 = g_photo_ours.eye;
+  const float m[16] = {r2.x, u2.x, f2.x, in[3],  r2.y, u2.y, f2.y, in[7],
+                       r2.z, u2.z, f2.z, in[11], -Dot(eye2, r2), -Dot(eye2, u2), -Dot(eye2, f2), in[15]};
+  for (float f : m)
+    if (!std::isfinite(f)) return false;
+  std::memcpy(out, m, sizeof(m));
+  return true;
+}
+
 // The first version: turns a view directly. False if nothing to turn.
 bool RotateView(uint8_t* base, const float in[16], float out[16]) {
   V3 eye, right, up, fwd;
@@ -1006,6 +1067,22 @@ namespace ssarecomp {
 void FreeCameraFrameStart(uint8_t* base) {
   std::lock_guard lock(g_mutex);
   RestoreIfOurs(base);
+  // The scene build lets the time go on when the photo mode closes; should the game build no scene any more, here.
+  if (g_time_stopped && ++g_updates_without_scene > 3 && !skylanders::PhotoModeOpen()) {
+    g_photo.store(false);
+    StopTime(base, false);
+  }
+}
+
+bool PhotoModeCanOpen() {
+  auto* kernel = rex::system::kernel_state();
+  if (!kernel || !kernel->memory()) return false;
+  uint8_t* base = kernel->memory()->virtual_membase();
+  V3 player;
+  uint32_t flags = 0, holder = 0;
+  return InLevel(base) && base[kInCinematic] == 0 && base[kHudShown] != 0 && base[kHudPlayersHidden] == 0 &&
+         !PortalPromptActive() && PlayerPosition(base, player) && !PlayerHeld(base, flags, holder) &&
+         Load32(base, kTimeStopped) == 0;
 }
 
 void InstallFreeCamera(rex::system::IInputSystem* input_system) {
@@ -1254,6 +1331,139 @@ void UpdateFollow(PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
+namespace {
+
+// Where the photo camera ends up on its way from `from` to `to`: in front of a wall it slides along it. The level's
+// surfaces are one-sided, so a camera that is behind one after all comes out again. Called with g_mutex held.
+V3 PhotoWall(PPCContext& ctx, uint8_t* base, V3 from, V3 to) {
+  const uint32_t mask = uint32_t(REXCVAR_GET(free_camera_collision_mask));
+  const uint32_t player = PlayerObject(base);
+  // The surface the way runs into, if any: its hit, looked for kPhotoWallMargin further.
+  auto ahead = [&](V3 goal, RayHit& hit) {
+    const V3 way = goal - from;
+    const float length = Length(way);
+    if (length < 1e-5f) return false;
+    hit = CollisionRay(ctx, base, from, goal + way * (kPhotoWallMargin / length), player, mask);
+    if (!hit.hit || !(std::fabs(Length(hit.normal) - 1) < 0.1f)) return false;
+    return Dot(hit.normal, way) < 0;
+  };
+  RayHit hit;
+  if (!ahead(to, hit)) return to;
+  const float in_front = Dot(to - hit.point, hit.normal);
+  if (in_front >= kPhotoWallMargin) return to;
+  const V3 slid = to + hit.normal * (kPhotoWallMargin - in_front);
+  RayHit second;
+  if (ahead(slid, second) && Dot(slid - second.point, second.normal) < kPhotoWallMargin * 0.9f) return from;  // a corner
+  return slid;
+}
+
+// The photo mode's frame: r4 = the game camera's transform, r5 + 148 its field of view, both already the game's own.
+// True when the frame is the photo mode's. Called with g_mutex held.
+bool PhotoSceneBuild(PPCContext& ctx, uint8_t* base) {
+  g_updates_without_scene = 0;
+  g_photo_view_valid = false;
+  if (!skylanders::PhotoModeOpen()) {
+    // Between two updates of the game, so the next one runs with its time as a whole.
+    StopTime(base, false);
+    g_photo.store(false);
+    g_photo_started = false;
+    return false;
+  }
+  const uint32_t address = ctx.r4.u32, fov_address = ctx.r5.u32 + 148;
+  if (!ssarecomp::InLevel(base) || !GuestPointer(address) || !GuestPointer(ctx.r5.u32)) {
+    skylanders::EndPhotoMode("the game shows no level");
+    return false;
+  }
+  uint32_t words[12];
+  float in[12];
+  for (int i = 0; i < 12; ++i) {
+    words[i] = Load32(base, address + 4 * i);
+    in[i] = AsFloat(words[i]);
+    if (!std::isfinite(in[i])) return false;
+  }
+  g_photo.store(true);
+  if (g_layout == Layout::kUnknown) {  // the free camera is off: FreeCameraHook learns it from this frame's view
+    std::memcpy(g_input_copy, in, sizeof(in));
+    g_have_input_copy = true;
+    return true;
+  }
+  const uint32_t fov_word = Load32(base, fov_address);
+  const float fov = AsFloat(fov_word);
+  if (g_layout != Layout::kKnown || !(fov > 1 && fov < 179)) {
+    skylanders::EndPhotoMode("the camera can't be read");
+    return true;
+  }
+  StopTime(base, true);
+  auto axis = [&](const float* m, int a) { return V3{m[g_axis[a][0]], m[g_axis[a][1]], m[g_axis[a][2]]}; };
+  const int up_axis = 3 - g_fwd_axis - g_right_axis;
+  Camera game;
+  game.eye = {in[g_pos[0]], in[g_pos[1]], in[g_pos[2]]};
+  game.fwd = Normalized(axis(in, g_fwd_axis) * g_fwd_sign);
+  game.right = Normalized(axis(in, g_right_axis) * g_right_sign);
+  game.up = Normalized(Cross(game.right, game.fwd));
+  if (game.up.z < 0) game.up = game.up * -1.0f;  // the game's camera never stands on its head
+  if (!g_photo_started) {
+    g_photo_started = true;
+    // From what was on the screen: with the free camera on that may be a turned one.
+    const bool turned = REXCVAR_GET(free_camera) && g_turn_valid;
+    g_photo_first.eye = ToPhoto(turned ? g_turn.ApplyPoint(game.eye) : game.eye);
+    g_photo_first.right = ToPhoto(turned ? Normalized(g_turn.Apply(game.right)) : game.right);
+    g_photo_first.up = ToPhoto(turned ? Normalized(g_turn.Apply(game.up)) : game.up);
+    g_photo_first.forward = ToPhoto(turned ? Normalized(g_turn.Apply(game.fwd)) : game.fwd);
+    g_photo_first.fov = REXCVAR_GET(free_camera) && g_shown_fov > 1 ? g_shown_fov : fov;
+  }
+  g_turn_valid = false;
+  V3 middle;
+  if (!PlayerPosition(base, middle)) middle = FromPhoto(g_photo_first.eye) + FromPhoto(g_photo_first.forward) * 15.0f;
+  const skylanders::portal::PhotoPose pose = skylanders::PhotoCameraFrame(
+      g_photo_first, ToPhoto(middle), [&](skylanders::portal::PhotoVec from, skylanders::portal::PhotoVec to) {
+        return ToPhoto(PhotoWall(ctx, base, FromPhoto(from), FromPhoto(to)));
+      });
+  Camera ours{FromPhoto(pose.eye), FromPhoto(pose.right), FromPhoto(pose.up), FromPhoto(pose.forward)};
+  // Into the transform, each axis as long and as signed as the game has it.
+  float out[12];
+  std::memcpy(out, in, sizeof(out));
+  auto put = [&](int a, V3 v) {
+    v = v * Length(axis(in, a));
+    out[g_axis[a][0]] = v.x, out[g_axis[a][1]] = v.y, out[g_axis[a][2]] = v.z;
+  };
+  put(g_fwd_axis, ours.fwd * g_fwd_sign);
+  put(g_right_axis, ours.right * g_right_sign);
+  put(up_axis, ours.up * (Dot(axis(in, up_axis), game.up) < 0 ? -1.0f : 1.0f));
+  out[g_pos[0]] = ours.eye.x, out[g_pos[1]] = ours.eye.y, out[g_pos[2]] = ours.eye.z;
+  for (float f : out)
+    if (!std::isfinite(f)) return true;
+  std::memcpy(g_restore_words, words, sizeof(words));
+  g_restore_address = address;
+  g_restore_pending = true;
+  for (int i = 0; i < 12; ++i) {
+    g_turned_words[i] = AsBits(out[i]);
+    Store32(base, address + 4 * i, g_turned_words[i]);
+  }
+  if (std::isfinite(pose.fov) && pose.fov != fov) {
+    g_fov_ours = AsBits(pose.fov);
+    g_fov_word = fov_word;
+    g_fov_address = fov_address;
+    g_fov_pending = ctx.r5.u32 < 0x70000000;  // not on the stack
+    Store32(base, fov_address, g_fov_ours);
+  }
+  g_photo_game = game;
+  g_photo_ours = ours;
+  g_photo_view_valid = true;
+  return true;
+}
+
+}  // namespace
+
+// The whole UI's draw (HUD, menus, prompts; the last step of the scene's build, sub_827F62E8): left out in the photo mode.
+// The function itself does nothing but return when its byte +265 is 0 (its first test), so a frame without it is one the
+// game knows; what it would have drawn stays as it is and is there again in the first frame after the mode.
+extern "C" void __imp__sub_826828C0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_826828C0) {
+  if (g_photo.load(std::memory_order_relaxed)) return;
+  __imp__sub_826828C0(ctx, base);
+}
+
 // The main scene's per-frame build: r4 = the game camera's transform. Turns it first.
 REX_HOOK_RAW(sub_828578E8) {
   FreeCameraSceneBuild(ctx, base);
@@ -1264,7 +1474,9 @@ void FreeCameraSceneBuild(PPCContext& ctx, uint8_t* base) {
   std::lock_guard lock(g_mutex);
   g_have_input_copy = false;
   RestoreIfOurs(base);  // not back yet (no update since the last scene build): never turn twice
+  if (PhotoSceneBuild(ctx, base)) return;
   g_turn_valid = false;
+  g_shown_fov = 0;
   // The right mouse button turns the camera then and must not attack (Y) as well.
   rex::input::mnk::SetRightClickTaken(REXCVAR_GET(free_camera) && REXCVAR_GET(free_camera_mouse));
   if (!REXCVAR_GET(free_camera)) return;
@@ -1321,6 +1533,7 @@ void FreeCameraSceneBuild(PPCContext& ctx, uint8_t* base) {
       const float vertical = float(2.0 * std::atan(tan_half) * 180.0 / kPi);
       {
         g_fov_ours = AsBits(vertical);
+        g_shown_fov = vertical;
         Store32(base, address, g_fov_ours);
         g_fov_pending = ctx.r5.u32 < 0x70000000;  // not on the stack
         g_fov_address = address, g_fov_word = old;
@@ -1451,7 +1664,8 @@ void FreeCameraSceneBuild(PPCContext& ctx, uint8_t* base) {
 
 // At the start of sub_826340A0 (derives a render state's matrices from its view); r3 = the state.
 void FreeCameraHook(PPCRegister& r3) {
-  if (!REXCVAR_GET(free_camera)) return;
+  const bool photo = g_photo.load(std::memory_order_relaxed);
+  if (!photo && !REXCVAR_GET(free_camera)) return;
   const uint32_t state = r3.u32;
   if (!HeapPointer(state)) return;
   uint8_t* base = Base();
@@ -1460,9 +1674,15 @@ void FreeCameraHook(PPCRegister& r3) {
   if (!main_scene || g_layout == Layout::kKnown) {
     // Another pass (or the main one, whose input is turned already): turn its view if its camera
     // is the frame's unturned one.
-    if (!g_turn_valid) return;
+    if (photo ? !g_photo_view_valid : !g_turn_valid) return;
     float view[16];
     for (int i = 0; i < 16; ++i) view[i] = AsFloat(Load32(base, state + kViewOffset + 4 * i));
+    if (photo) {
+      float ours[16];
+      if (!PhotoView(view, ours)) return;
+      for (int i = 0; i < 16; ++i) Store32(base, state + kViewOffset + 4 * i, AsBits(ours[i]));
+      return;
+    }
     V3 eye, right, up, fwd;
     CameraOfView(view, eye, right, up, fwd);
     const V3 orig_eye{g_orig_eye[0], g_orig_eye[1], g_orig_eye[2]};
@@ -1491,6 +1711,7 @@ void FreeCameraHook(PPCRegister& r3) {
     LearnLayout(g_input_copy, view);
     if (g_layout == Layout::kKnown) return;  // from the next frame on
   }
+  if (photo) return;
 
   // Until then: the first version's turning of the view itself.
   UpdateAngles();
