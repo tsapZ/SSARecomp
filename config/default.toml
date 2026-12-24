@@ -1866,6 +1866,55 @@ name = "ExtraPlayersCollectionCount"
 registers = ["r31"]
 jump_address_on_true = 0x8276E330
 
+# Extra players 45 (2026-12-24): cutscenes and finds. sub_828087B0 sends players 0 and 1 to their idle state (cutscenes,
+# close-ups, talks); lux::CinemaTrigger's sub_827C6EE0 takes their speed at the start; sub_827C4DE8 makes them
+# invulnerable (+424 bit 0x10) and sub_827C3338 / sub_827C4748 end that; the finds held up to the camera do the same in
+# sub_8273A920 and sub_827395F8. Players 3 and 4 ran, attacked and could be hurt meanwhile. All hooked on their compare
+# as part 25, the bit's setting and its clearing always both. Found with two_player_loops.py and the classes' vtables.
+# Safe: the counter is only the lookup's argument and not read after the loop, no second array is walked beside it;
+# with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82808948
+name = "ExtraPlayersSceneIdle"
+registers = ["r21"]
+jump_address_on_true = 0x828087FC
+
+[[midasm_hook]]
+address = 0x827C7380
+name = "ExtraPlayersSceneStop"
+registers = ["r28"]
+jump_address_on_true = 0x827C731C
+
+[[midasm_hook]]
+address = 0x827C6D2C
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C6CF4
+
+[[midasm_hook]]
+address = 0x827C3FB8
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C3F2C
+
+[[midasm_hook]]
+address = 0x827C4D1C
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C4CE4
+
+[[midasm_hook]]
+address = 0x8273ACB0
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x8273AC48
+
+[[midasm_hook]]
+address = 0x82739B78
+name = "ExtraPlayersSceneSafe"
+registers = ["r30"]
+jump_address_on_true = 0x82739B10
+
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
 # sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11

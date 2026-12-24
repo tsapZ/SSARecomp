@@ -3892,6 +3892,27 @@ bool ExtraPlayersMissionDone(PPCRegister& r29) { return ToNextExtraUser(r29); }
 
 bool ExtraPlayersCollectionCount(PPCRegister& r31) { return ToNextExtraUser(r31); }
 
+// ---- 45. Players 3 and 4 stand still and can't be hurt in a cutscene or while a find is shown ----------------------
+// What the game does to players 0 and 1 when it takes the picture away from them, all loops over
+// sub_82821220(counter):
+// - sub_828087B0 (r21; from lux::CinemaTrigger, SpyroCloseUpTrigger, CameraAttachTrigger, CharacterLock and UIDialog):
+//   the player leaves his attack or run and goes to the idle state that fits (on the ground, in the air ..).
+// - lux::CinemaTrigger: sub_827C6EE0 (r28) takes his speed away at the start, sub_827C4DE8 (r31) sets +424 bit 0x10, the
+//   bit of lux::PlayerInvincibleTrigger (37.), and sub_827C3338 / sub_827C4748 (r31) clear it at the scene's end and when
+//   its trigger goes.
+// - the finds (SpyroCollectionPickupItem, SpyroCollectionHat, SpyroLootPickup): sub_8273A920 (r31) sets the same bit
+//   when the find is held up to the camera, sub_827395F8 (r30) clears it afterwards.
+// Players 3 and 4 kept the attack or the run they were in, and enemies could hurt them in a scene.
+// Set and cleared are both hooked. An extra player who rests or leaves in between is a new object with clear flags; one
+// who comes in between only gets a bit cleared he doesn't have. The counters are only the lookup's argument and not read
+// after the loops. SpyroCloseUpTrigger's own bit is left alone: the game sets it on player 1 only (its code for player
+// 2 tests and writes player 1's register again).
+bool ExtraPlayersSceneIdle(PPCRegister& r21) { return ToNextExtraUser(r21); }
+
+bool ExtraPlayersSceneStop(PPCRegister& r28) { return ToNextExtraUser(r28); }
+
+bool ExtraPlayersSceneSafe(PPCRegister& counter) { return ToNextExtraUser(counter); }
+
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;
   std::lock_guard lock(g_spots_mutex);
