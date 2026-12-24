@@ -354,6 +354,15 @@ address = 0x8276DA98
 name = "LevelEndedHook"
 registers = ["r30"]
 
+# 0x8276C770 is addi r6,r1,144 in sub_8276C700, the handing out of a collectible (its award, message and preview): r25
+# points at the object's item name (+448) and kind (+452), both CRC-32. The hook notes which Soul Gem it is, for the levels
+# with two of them: the save only counts them. Found statically 2026-12-24 from the class SpyroCollectionChampionUpgradeMedal
+# (its factory sub_82768190); the item names UPGRADE_LvNN stand in the levels' texts. Safe: it only reads those two words.
+[[midasm_hook]]
+address = 0x8276C770
+name = "SoulGemTakenHook"
+registers = ["r25"]
+
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value

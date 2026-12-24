@@ -28,6 +28,7 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/ppc/context.h>
+#include <rex/system/kernel_state.h>
 
 #include "dev/where.h"
 #include "hooks/extras.h"
@@ -84,21 +85,26 @@ std::string SoulGemOf(std::string_view path) {
   return stem.empty() ? std::string() : skylanders::SkylanderNamed(stem);
 }
 
-// Which Soul Gems lie in which story level (toy ids; read from the levels' mission.str with the dev
-// kit's gem_ids.py, 2026-11-16): 28 gems in 25 levels, three levels with two.
+// Which Soul Gems lie in which story level (toy ids; read from the gems' models and texts in the levels' mission.str,
+// 2026-11-16, and again 2026-12-24): 32 gems in 26 levels, six levels with two. The first reading missed Zap, Bash,
+// Drobot and Boomer, whose models have an underscore in the name; the game itself counts 32 ("You collected all 32
+// Skylanders' Soul Gems").
 struct GemLevel {
   const char* level;
   int toys[2];
 };
 constexpr GemLevel kGemLevels[] = {
     {"Level_000", {11, 32}}, {"Level_001", {7, -1}},  {"Level_002", {19, 29}}, {"Level_003", {15, -1}},
-    {"Level_008", {5, -1}},  {"Level_009", {25, -1}}, {"Level_010", {18, -1}}, {"Level_014", {13, -1}},
-    {"Level_017", {26, -1}}, {"Level_018", {1, -1}},  {"Level_019", {3, -1}},  {"Level_021", {27, -1}},
-    {"Level_023", {16, -1}}, {"Level_024", {9, -1}},  {"Level_025", {17, -1}}, {"Level_026", {2, -1}},
-    {"Level_027", {30, -1}}, {"Level_032", {0, -1}},  {"Level_034", {21, -1}}, {"Level_036", {31, -1}},
-    {"Level_037", {6, 10}},  {"Level_038", {14, -1}}, {"Level_039", {23, -1}}, {"Level_040", {24, -1}},
-    {"Level_046", {8, -1}},
+    {"Level_006", {12, -1}}, {"Level_008", {5, -1}},  {"Level_009", {25, -1}}, {"Level_010", {18, -1}},
+    {"Level_014", {13, 22}}, {"Level_017", {26, -1}}, {"Level_018", {1, -1}},  {"Level_019", {3, 4}},
+    {"Level_021", {27, -1}}, {"Level_023", {16, -1}}, {"Level_024", {9, -1}},  {"Level_025", {17, -1}},
+    {"Level_026", {2, -1}},  {"Level_027", {30, -1}}, {"Level_032", {0, -1}},  {"Level_034", {21, 20}},
+    {"Level_036", {31, -1}}, {"Level_037", {6, 10}},  {"Level_038", {14, -1}}, {"Level_039", {23, -1}},
+    {"Level_040", {24, -1}}, {"Level_046", {8, -1}},
 };
+
+// The Soul Gem taken last in this session, by its toy id (SoulGemTakenHook, the game thread); -1: none yet.
+std::atomic<int> g_gem_taken{-1};
 
 std::filesystem::path g_user_data;  // set before the game runs
 
@@ -138,8 +144,8 @@ bool Finishable(const std::string& level) {
 }
 
 // The Skylanders whose Soul Gem the newer save has and the older hasn't (portal/save_medals.h): a level's
-// "champion upgrade medal" going up. A level with two gems and one new medal: the first of its two that
-// wasn't found yet in this session (the save doesn't say which; the run counts one unlock either way).
+// "champion upgrade medal" going up. A level with two gems and one new medal: the save doesn't say which, so the
+// one the game has just handed out (SoulGemTakenHook), else the first of the two not found yet in this session.
 std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<const uint8_t> after) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
@@ -160,11 +166,13 @@ std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<con
     const uint32_t was = GroupItem(before, key, kSsaSoulGemItem), now = GroupItem(after, key, kSsaSoulGemItem);
     if (now <= was) continue;
     uint32_t left = now - was;
+    const int taken = g_gem_taken.load();
+    const bool known = left < 2 && l.toys[1] >= 0 && (taken == l.toys[0] || taken == l.toys[1]);
     for (const int toy : l.toys) {
-      if (toy < 0 || left == 0) continue;
+      if (toy < 0 || left == 0 || (known && toy != taken)) continue;
       std::string name = skylanders::SkylanderWithId(static_cast<uint16_t>(toy));
       if (name.empty()) continue;
-      if (l.toys[1] >= 0 && now - was < 2 && std::find(seen.begin(), seen.end(), name) != seen.end()) continue;
+      if (!known && l.toys[1] >= 0 && now - was < 2 && std::find(seen.begin(), seen.end(), name) != seen.end()) continue;
       REXLOG_INFO("Soul Gem in the save: {} ({})", name, l.level);
       out.push_back(std::move(name));
       --left;
@@ -242,6 +250,20 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
 }
 
 }  // namespace ssarecomp
+
+// A collectible is handed out (0x8276C770, config/default.toml): r25 points at its item's name and kind, both CRC-32. A
+// Soul Gem is a "champion upgrade medal" named UPGRADE_Lv and the Skylander's toy id in two digits.
+void SoulGemTakenHook(PPCRegister& r25) {
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  if (Load32(base, r25.u32 + 4) != skylanders::portal::kSsaSoulGemItem) return;
+  const uint32_t item = Load32(base, r25.u32);
+  for (int toy = 0; toy < 33; ++toy) {
+    if (item != Crc32(fmt::format("UPGRADE_Lv{:02}", toy))) continue;
+    g_gem_taken = toy;
+    REXLOG_INFO("Soul Gem taken: {}", skylanders::SkylanderWithId(static_cast<uint16_t>(toy)));
+    return;
+  }
+}
 
 // A level was finished (0x8276DA98, config/default.toml): r30 its name's hash. The Lair of Kaos' chapter has two parts,
 // Level_010 and Level_010b: the first one's end is only the way into the second, and the second counts as Level_010, as
