@@ -2195,7 +2195,7 @@ struct JoinWish {
 };
 JoinWish g_join_wish[kExtras];  // main thread: JoinLines and the HUD's update
 namespace {
-bool GameHudWorks();  // part 22: the second HUD is there or can still be made
+bool GameHudWorks(int slot);  // part 22: the second HUD and its line are there or can still be made
 }  // namespace
 void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, bool settled, HandClock::time_point now) {
   static HandClock::time_point looked{};
@@ -2228,6 +2228,11 @@ void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, 
       !PlayerOfUser(base, 0) || !PlayerOfUser(base, 1)) {
     return;
   }
+  // The "this Skylander needs to rest" screen of player 1 or 2 (+52 = 4, not in PortalPromptActive's +56): the game hides
+  // its own line there too (sub_827EB1D8, with these three values), and the A belongs to that screen.
+  if (SessionScreenUp(base) || Word(base, kSession + 60) == 2 || Word(base, kSession + 60) == 3) {
+    return;
+  }
   for (int slot = 0; slot < playable; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
     if (!here[slot] || objects[slot] || extra.player || extra.resting || ExtraRecord(slot) != 0) continue;
@@ -2243,7 +2248,7 @@ void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, 
     // Joined without a figure: A opens the menu once more, the same words; with a real portal the figure goes on by hand.
     g_join_wish[slot] = {
         extra.joined && !skylanders::PortalMenuOpensByItself() ? JoinSign::kPlace : JoinSign::kPress, now};
-    if (!GameHudWorks()) {
+    if (!GameHudWorks(slot)) {
       skylanders::ShowExtraPlayerJoinLine(int(kExtraPlayer[slot]), extra.joined ? skylanders::ExtraJoinLine::kChoose
                                                                                 : skylanders::ExtraJoinLine::kPressA);
     }
@@ -3260,7 +3265,6 @@ uint32_t g_combo_items[2][2] = {};          // P1_Combo and P2_Combo of the HUD'
 
 uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
 bool GameHudForThird() { return g_hud2 != 0; }
-bool GameHudWorks() { return !g_hud2_failed; }
 
 constexpr uint32_t kJoinItems[kExtras] = {0xB8BC1D46u, 0x81312183u};  // crc32("P1_JoinMSG"), crc32("P2_JoinMSG")
 constexpr uint32_t kJoinShowAnim = 0xB561EFE6u;                       // crc32("Show_JoinMSG")
@@ -3277,10 +3281,17 @@ bool JoinWished(int slot) {
   return g_join_wish[slot].sign != JoinSign::kNone &&
          HandClock::now() - g_join_wish[slot].at < std::chrono::milliseconds(300);
 }
+// (Its last wish counts as well: the HUD's update, which takes the line away, can stop before it did.)
 bool JoinSignDrawn(int slot) {
   const JoinShown& s = g_join_shown[slot];
-  return s.item != 0 &&
-         (s.sign != JoinSign::kNone || HandClock::now() - s.hidden_at < std::chrono::milliseconds(1000));
+  const auto now = HandClock::now();
+  if (!s.item) return false;
+  if (s.sign != JoinSign::kNone) return now - g_join_wish[slot].at < std::chrono::milliseconds(1300);
+  return now - s.hidden_at < std::chrono::milliseconds(1000);
+}
+bool GameHudWorks(int slot) {
+  const JoinShown& s = g_join_shown[slot];
+  return !g_hud2_failed && !(g_hud2_record != 0 && s.record == g_hud2_record && !s.item);
 }
 }  // namespace
 
@@ -3402,6 +3413,29 @@ extern "C" void sub_8267B808(PPCContext& __restrict ctx, uint8_t* base);  // a t
 extern "C" void sub_82679C78(PPCContext& __restrict ctx, uint8_t* base);  // a text object's own string (text, string)
 
 namespace {
+// GameText's words for the game's own text drawing. The Russian import's table for our menus is real Cyrillic; the
+// game's font has those letters at U+00C0..U+00FF (docs/game/russian-language-import.md).
+std::string ForGameFont(const std::string& text) {
+  std::string out;
+  for (size_t i = 0; i < text.size(); ++i) {
+    const uint8_t a = uint8_t(text[i]);
+    const uint8_t b = i + 1 < text.size() ? uint8_t(text[i + 1]) : 0;
+    if ((a != 0xD0 && a != 0xD1) || (b & 0xC0) != 0x80) {
+      out += char(a);
+      continue;
+    }
+    const uint32_t letter = (uint32_t(a & 0x1F) << 6) | (b & 0x3F);
+    ++i;
+    const uint32_t shown = letter == 0x401                       ? 0xA8
+                           : letter == 0x451                     ? 0xB8
+                           : letter >= 0x410 && letter <= 0x44F ? letter - 0x410 + 0xC0
+                                                                : '?';
+    if (shown >= 0x80) out += char(0xC0 | (shown >> 6));
+    out += shown >= 0x80 ? char(0x80 | (shown & 0x3F)) : char(shown);
+  }
+  return out;
+}
+
 // The words of a player's join line, in the game's language and its markup.
 std::string JoinWords(int slot, JoinSign sign) {
   const std::string number = std::to_string(kExtraPlayer[slot]);
@@ -3417,7 +3451,7 @@ std::string JoinWords(int slot, JoinSign sign) {
   } else {
     what = ssarecomp::GameText("PreesJoinMSG").value_or("Press &ICON(0,ICON_ENTER) to join");
   }
-  return "&COLOR(255,255,0)" + who + ":&COLOR(255,255,255) " + what;
+  return ForGameFont("&COLOR(255,255,0)" + who + ":&COLOR(255,255,255) " + what);
 }
 
 // The second HUD's join lines as JoinLines (40.) wants them; once a frame after the HUD's own update.
