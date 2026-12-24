@@ -1524,15 +1524,19 @@ name = "ExtraPlayersLeashCentre"
 registers = ["r17", "f28", "f29", "f30", "f31"]
 
 # Extra players 23 (SSARecomp #62, kit matrix run 6 2026-12-09): elemental gates. The gate's update sub_82754D20 asks
-# players 0 and 1 only (unrolled sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element (+764
-# through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. Runs before 0x82754F70
-# (cmplwi cr6,r31,0 after clrlwi r31,r27,24): with player 3 in, his element joins r27/r31 and his distance f29, so a
-# gate opens for his element as it does for player 2's. Players 1 and 2 alone: unchanged. Found by reading the gate's
-# vtable (slot 2) and the functions that read +764 in the recompiled code.
+# players 0 and 1 only, one block of code each (sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element
+# (+764 through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. 0x82754F6C is where
+# player 2's block (from 0x82754E60) ends on every path; there the hook sends the game through that block again, once per
+# extra player who plays, with index 1 read as his control user (the remap of sub_82821220, part 14). Found by reading
+# the gate's vtable (slot 2) and the functions that read +764. Since 2026-12-24 at this place: the hook before it, at
+# 0x82754F70, took the gate's position from the stack, where only player 1's and 2's blocks put it, and with both of
+# their figures off the portal the gate stayed shut. Safe: the block sets every register it uses but the ones that carry
+# the gate and the result (r26, r27, r29, r30, f29); with no extra player nothing changes.
 [[midasm_hook]]
-address = 0x82754F70
-name = "ExtraPlayersGateElement"
-registers = ["r1", "r27", "r30", "r31", "f29"]
+address = 0x82754F6C
+name = "ExtraPlayersElementGate"
+registers = ["r27", "f29"]
+jump_address_on_true = 0x82754E60
 
 # Extra players 24 (CoL #183, kit 2026-12-09): a talk's buttons. The talk box's update sub_826C1930 takes the held
 # (+144) and pressed (+148) buttons of pads 0 and 1 only (r11 = 0x82BC8DE8, 252 bytes a pad) into r25 / r24, so player
@@ -1799,6 +1803,171 @@ address = 0x8298D1FC
 name = "ExtraPlayersHealingItem"
 registers = ["r29"]
 jump_address_on_true = 0x8298D0D8
+
+# Extra players 42 (2026-12-24): the lock puzzle. lux::SpyroLockPuzzle's sub_827447F8 puts players 0 and 1 into their idle
+# state and holds them while the camera is on the lock, and lets them go at its end (the same loop, called with 1 and
+# 0); players 3 and 4 ran on. sub_8273C808 finds who turns the lock when nobody is noted as the one who started it: the
+# first of players 0 and 1. Both hooked on their compare as part 25. Found with two_player_loops.py and the class's vtable.
+# Safe: the counter is only the lookup's argument and never read after the loop, no second array is walked beside it,
+# and the hold always comes with its release; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x827448E8
+name = "ExtraPlayersLockHold"
+registers = ["r30"]
+jump_address_on_true = 0x82744814
+
+[[midasm_hook]]
+address = 0x8273C8A4
+name = "ExtraPlayersLockTurner"
+registers = ["r31"]
+jump_address_on_true = 0x8273C878
+
+# Extra players 43 (2026-12-24): teleporters that take every player (byte +164 of lux::TeleportTrigger and
+# lux::SpyroTeleportTrigger) left players 3 and 4 behind. sub_829491E0 lists the players to be stopped and faded (r30,
+# compare 0x82949334), sub_8297BD90 puts them at the target (r28, compare 0x8297BF34, after the loop's addi). Both
+# loops go on with the extra players as part 25; the second hook also writes the place for the next pass to r1+88..96,
+# where the loop reads it (its own step would put them 3 and 4.5 to the side). Found with two_player_loops.py and the two
+# classes' vtables (slot 6). Safe: the counters are only the lookup's argument and not read after the loops, the list is
+# a linked one of any length, and the target's matrix at r1+208..255 is written once before the loop and only read
+# after; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82949334
+name = "ExtraPlayersTeleportList"
+registers = ["r30"]
+jump_address_on_true = 0x829492CC
+
+[[midasm_hook]]
+address = 0x8297BF34
+name = "ExtraPlayersTeleportPlace"
+registers = ["r1", "r28"]
+jump_address_on_true = 0x8297BE2C
+
+# Extra players 44 (2026-12-24): what the game gives to every player reached players 1 and 2 only. In order:
+# lux::SpyroCollectionPickupItem's sub_8276C700 (a find of the kind 0x1E9C73DC: gold for each player's figure),
+# lux::LevelTrigger's sub_8276D5A0 (the mission's bit in each figure's data at a level's end) and
+# lux::SpyroPlayerDataHandler's sub_8276DFD8 (the element's number of the other players' figures when a new one comes).
+# Hooked on their compare as part 25. Found with two_player_loops.py and the classes' vtables. Safe: the counter is only
+# the lookup's argument and set anew after the loop, no loop walks an array with places for two, and each pass writes
+# through that player's own figure handle (+300); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x8276C920
+name = "ExtraPlayersFindForAll"
+registers = ["r26"]
+jump_address_on_true = 0x8276C7B4
+
+[[midasm_hook]]
+address = 0x8276D7E4
+name = "ExtraPlayersMissionDone"
+registers = ["r29"]
+jump_address_on_true = 0x8276D60C
+
+[[midasm_hook]]
+address = 0x8276E390
+name = "ExtraPlayersCollectionCount"
+registers = ["r31"]
+jump_address_on_true = 0x8276E330
+
+# Extra players 45 (2026-12-24): cutscenes and finds. sub_828087B0 sends players 0 and 1 to their idle state (cutscenes,
+# close-ups, talks); lux::CinemaTrigger's sub_827C6EE0 takes their speed at the start; sub_827C4DE8 makes them
+# invulnerable (+424 bit 0x10) and sub_827C3338 / sub_827C4748 end that; the finds held up to the camera do the same in
+# sub_8273A920 and sub_827395F8. Players 3 and 4 ran, attacked and could be hurt meanwhile. All hooked on their compare
+# as part 25, the bit's setting and its clearing always both. Found with two_player_loops.py and the classes' vtables.
+# Safe: the counter is only the lookup's argument and not read after the loop, no second array is walked beside it;
+# with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82808948
+name = "ExtraPlayersSceneIdle"
+registers = ["r21"]
+jump_address_on_true = 0x828087FC
+
+[[midasm_hook]]
+address = 0x827C7380
+name = "ExtraPlayersSceneStop"
+registers = ["r28"]
+jump_address_on_true = 0x827C731C
+
+[[midasm_hook]]
+address = 0x827C6D2C
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C6CF4
+
+[[midasm_hook]]
+address = 0x827C3FB8
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C3F2C
+
+[[midasm_hook]]
+address = 0x827C4D1C
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x827C4CE4
+
+[[midasm_hook]]
+address = 0x8273ACB0
+name = "ExtraPlayersSceneSafe"
+registers = ["r31"]
+jump_address_on_true = 0x8273AC48
+
+[[midasm_hook]]
+address = 0x82739B78
+name = "ExtraPlayersSceneSafe"
+registers = ["r30"]
+jump_address_on_true = 0x82739B10
+
+# Extra players 46 (2026-12-24): things moved with the stick. lux::SpyroHatBox (sub_828D3800), lux::SpyroFlag
+# (sub_8299DBF0) and lux::SpyroWaggleActivator (sub_82986418, sub_82987180) add up the sticks of players 1 and 2 in f31,
+# one block of code each. Each address is the label where player 2's block ends on every path; the hook sends the game
+# through that block again per extra player, with index 1 read as his control user (as parts 23 and 39). Found by reading
+# the callers of sub_82821220 with a fixed index. Safe: the blocks add to f31 (the hat box also to f28..f30 and to +660, which
+# decides who gets the hat: put right after the last pass) and set every other register they use; the waggle's one memory of the last stick (+352 / +356) is kept
+# apart per extra player; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x828D3A50
+name = "ExtraPlayersHatBoxPush"
+registers = ["r31", "f28", "f29", "f30", "f31"]
+jump_address_on_true = 0x828D3998
+
+# Who opens the hat box (sub_828D4330, START_HATBOX_MODE): 0x828D4560 is where player 2's block (from 0x828D44D8) ends on every
+# path. With nobody noted at +652 the block runs again per extra player and notes the one who came; without that player 3
+# or 4 alone couldn't open it. Safe: the block keeps r28, r29 and r31 and sets what else it uses, and r11 is loaded anew
+# right after.
+[[midasm_hook]]
+address = 0x828D4560
+name = "ExtraPlayersHatBoxOpener"
+registers = ["r31"]
+jump_address_on_true = 0x828D44D8
+
+[[midasm_hook]]
+address = 0x8299DE1C
+name = "ExtraPlayersStickPush"
+registers = ["f31"]
+jump_address_on_true = 0x8299DD80
+
+[[midasm_hook]]
+address = 0x829865C8
+name = "ExtraPlayersWagglePush"
+registers = ["r31", "f31"]
+jump_address_on_true = 0x82986514
+
+[[midasm_hook]]
+address = 0x829874BC
+name = "ExtraPlayersWagglePush"
+registers = ["r31", "f31"]
+jump_address_on_true = 0x82987408
+
+# Extra players 47 (CoL #183, 2026-12-24): Persephone's upgrade scene moved and zapped player 2 when player 3 or 4 bought
+# the upgrade. The buy (sub_826D32B0) keeps the buyer's control user at 0x82C56E38 and starts the hub's scene with the
+# actor "Player2" for everybody but player 1. In lux::CinemaTrigger's sub_827C4DE8, 0x827C5C78 is where the player's
+# index for the actor lies in r26 (0 "Player", 1 "Player2"), before the lookup; for the length of such a buy index 1
+# becomes the buyer's. Found by reading who writes and compares the menu owner (+8800) and the actor names' hashes. Safe:
+# only r26 changes, to a control user the lookup knows, and only while the buyer is an extra player who plays (-1
+# otherwise); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x827C5C78
+name = "ExtraPlayersUpgradeActor"
+registers = ["r26"]
 
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
