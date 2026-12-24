@@ -459,13 +459,13 @@ SettingsPage PortalPage() {
       {"portal_menu_ask_version", "Ask which version", "Nach der Version fragen",
        "For a Skylander with several versions (Series 2, LightCore and so on).\n"
        "On: the portal menu asks which one goes on.\n"
-       "Off: the one on the card goes on at once. That is the version you picked last, or else the highest series you have a "
-       "figure file for. Y (P on the keyboard) opens the list.",
+       "Off: the card shows one version, and that one goes on at once. Y (P or a right click) changes it to the next one, and "
+       "the card keeps it. Before that it is the highest series you have a figure file for.",
        "F\xC3\xBCr einen Skylander mit mehreren Versionen (Serie 2, LightCore und so weiter).\n"
        "An: Das Portal-Men\xC3\xBC fragt, welche aufs Portal soll.\n"
-       "Aus: Die Version auf der Karte kommt sofort drauf. Das ist die zuletzt gew\xC3\xA4hlte, sonst die "
-       "h\xC3\xB6" "chste Serie, f\xC3\xBCr die du eine Figurendatei hast. Y (P auf der Tastatur) \xC3\xB6" "ffnet "
-       "die Liste."});
+       "Aus: Die Karte zeigt eine Version, und die kommt sofort drauf. Y (P oder Rechtsklick) wechselt "
+       "zur n\xC3\xA4" "chsten, und die Karte beh\xC3\xA4lt sie. Vorher ist es die h\xC3\xB6" "chste Serie, f\xC3\xBCr die du eine "
+       "Figurendatei hast."});
   page.settings.push_back(
       {"portal_menu_later_versions", "Figures from later games", "Figuren aus sp\xC3\xA4teren Spielen",
        "Also shows the tabs of later games, with figures of the Skylanders this game knows.\n"
