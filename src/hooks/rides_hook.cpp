@@ -23,8 +23,9 @@
 //
 // Each update does nothing while +148 of sub_82856AA8()'s object is set (the pause) or dt is below 0, and neither do we.
 // Slot 1 of every class is "leaves the level" (a deleted object, the level's end, a restart, a quit): there the seats end
-// too, in case the ride never came to its own end. Safe: with extra_players off or no extra player in play nothing of the
-// game is written or called, and what we do to players 3 and 4 is what the cannon's seats do.
+// too, in case the ride never came to its own end. Safe: with extra_players off only the game's own function runs. With it
+// on but no extra player in play nothing is written, and the one call is sub_82856AA8, which only gives the object manager's
+// address. What we do to players 3 and 4 is what the cannon's seats do.
 //
 // The train could also not start at all: see sub_8299BDC0 below.
 
@@ -156,8 +157,9 @@ REX_HOOK_RAW(sub_8299CAA0) {
 // notes which of them it was (+128, the other one +132), the first to jump on. When player 3 or 4 was first, +128 stays at
 // the -1 of the constructor (sub_8299C040): in its first frame the ride hides everybody, finds no player -1 for its
 // stand-in (sub_8299C160 returns at once) and switches itself off (sub_82209500, called at 0x8299CC10): everybody stays
-// invisible, no ride and no second try. So then it is player 1, or player 2 when there is no player 1, as if he had been first. Safe: the word is
-// only written while it is -1, which the game itself can't use, and only with an extra player in play.
+// invisible, no ride and no second try. So then it is player 1, or player 2 when there is no player 1, as if he had been
+// first. Safe: the word is only written while it is -1, which the game itself can't use, and only with an extra player in
+// play.
 REX_HOOK_RAW(sub_8299BDC0) {
   const uint32_t train = ctx.r3.u32;
   __imp__sub_8299BDC0(ctx, base);
