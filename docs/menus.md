@@ -47,7 +47,7 @@ takes them off. See [portal.md](portal.md#portal-check).
 `portal_rex/settings_menu.cpp` draws the menu; `src/settings_pages.cpp` describes its pages:
 
 - **Graphics:** preset (As on the console: 1x without sharpening, 30 FPS, #72; Performance: scale 1 + FSR, base resolution Original; Quality: scale 2 + Automatic sharpening + base resolution Full; Best: scale 3, the same),
-  resolution (`resolution_scale`), the base resolution (`scene_size`, Full), sharpening (`present_effect`, Automatic: CAS, FSR 1 when enlarging), distance sharpness (`anisotropic_override`), HD textures on or off (`hd_textures`, with a pack installed), extra smooth edges (`swap_post_effect`), fullscreen, the screen it opens on (`monitor`), window size.
+  resolution (`resolution_scale`), the base resolution (`scene_size`, Full), sharpening (`present_effect`, Automatic: CAS, FSR 1 when enlarging), distance sharpness (`anisotropic_override`), extra smooth edges (`swap_post_effect`), fullscreen, the screen it opens on (`monitor`), window size.
 - **Frame rate:** `frame_rate_limit` (0 = 30 FPS like the console; higher values let the game run
   as fast as the PC allows, its speed stays the same), VSync, graphics accuracy, graphics card, DirectX or Vulkan (`gpu_backend`).
 - **Game:** language (automatic, English, German, French, Spanish, Italian), skip logos,
