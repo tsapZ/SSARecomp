@@ -25,6 +25,8 @@
 // - lux::SpyroPlayerShip (0x820B0DE8), sub_828D02E8. It gets updates only between its two messages (sub_828CF328): 0x9A31239E,
 //   "start sailing" (sub_828CEC18 hides players 1 and 2, holds them and sets the byte +41, which stays 1; it comes again
 //   when the ship was sunk), and 0x574111EF, the end (sub_828CEA18 lets them go, then the object leaves the update list).
+//   They are the names START_SAILING_MODE and STOP_SAILING_MODE (crc32). The level's data sends only the first: there the
+//   ride goes on until the level ends (slot 1).
 //
 // Each update does nothing while +148 of sub_82856AA8()'s object is set (the pause) or dt is below 0, and neither do we.
 // Slot 1 of every class is "leaves the level" (a deleted object, the level's end, a restart, a quit): there the seats end
@@ -67,7 +69,7 @@ namespace {
 using namespace ssarecomp::guest;  // Load, Store, GuestCalls
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t kShipEnd = 0x574111EF;    // the message that ends the ship's ride
+constexpr uint32_t kShipEnd = 0x574111EF;    // STOP_SAILING_MODE, the message that ends the ship's ride
 constexpr uint32_t kNobodyYet = 0xFFFFFFFF;  // the train's +128 until a start message names its first rider
 
 // The ride that runs, 0 none. Set by the updates on the game thread; the hooks that take a ride away only compare it on
