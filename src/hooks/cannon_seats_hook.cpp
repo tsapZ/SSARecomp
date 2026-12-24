@@ -39,6 +39,19 @@
 // pointers), so RemoveQuery takes a query out of the array under that lock.
 //
 // Holding, hiding and letting go of a player: extra_seats.cpp, shared with the rides.
+//
+// The crosshairs: the game starts both in the middle, player 2's drawn over player 1's, so with two players only one is to
+// be seen until somebody moves (kit run ssa_p4_cannon4, 2026-12-24, picture v3a_two). With four that was three crosshairs,
+// blue, yellow, yellow. So with an extra player in play:
+// - Players 1 to 4 start side by side (kStartAim). 1 and 2 are put there once, just before the update that begins to shoot
+//   (+64, the next state, is 9): from then on the aim at +108..+120 is only moved by the sticks (sub_827700C0).
+// - Each has his player's colour, as the rings under the Skylanders: 1 red, 2 green, 3 blue, 4 yellow. The game's two pictures
+//   are a blue one (+124) and a yellow one (+128); 3 and 4 have them as they are, as they sit on the shadow's seats 0 and 1.
+//   Players 1 and 2 are both drawn from the yellow one, which has red and green in it, times a colour: sub_82774498(picture,
+//   width, height, aim) fills in a white one at r1+80 and hands it to sub_8213AF30(material, colour, picture, ..), as
+//   sub_8288AD50 does with one that isn't white. The pictures themselves are not touched.
+// Safe: with two players (or player 3 and 4 not in play) neither is done, every value written is one the game writes itself, and the
+// colour is four floats on the caller's stack.
 
 #include <atomic>
 #include <chrono>
@@ -59,6 +72,8 @@ void __imp__sub_8277AEC0(PPCContext& __restrict ctx, uint8_t* base);  // the can
 void __imp__sub_82779788(PPCContext& __restrict ctx, uint8_t* base);  // the cannon leaves the level(cannon)
 void __imp__sub_82233438(PPCContext& __restrict ctx, uint8_t* base);  // the cannon's destructor(cannon)
 void __imp__sub_8277A448(PPCContext& __restrict ctx, uint8_t* base);  // a shot(weapon, target, element)
+void __imp__sub_82774498(PPCContext& __restrict ctx, uint8_t* base);  // draw a reticle(picture, width, height, aim)
+void __imp__sub_8213AF30(PPCContext& __restrict ctx, uint8_t* base);  // a material(material, colour, picture, ..)
 
 void sub_82770AF0(PPCContext& __restrict ctx, uint8_t* base);  // hold player(cannon, 0 or 1)
 void sub_827700C0(PPCContext& __restrict ctx, uint8_t* base);  // aim(cannon, dt)
@@ -87,6 +102,11 @@ constexpr uint32_t kBarrel[2] = {580, 588};       // the weapons' handles: seat 
 constexpr uint32_t kTarget[2] = {172, 184};       // the ray's hit, the shot's target
 constexpr uint32_t kCooldown[2] = {860, 864};
 constexpr uint32_t kSeatTaken = 896;              // + seat, a byte
+constexpr uint32_t kAim[2] = {108, 116};          // x, y on the screen, -1..1
+constexpr uint32_t kYellowReticle = 128;          // player 2's picture
+constexpr float kStartAim[4] = {-0.45f, -0.15f, 0.15f, 0.45f};  // players 1 to 4; a crosshair is 0.075 wide
+// Players 1 and 2: the yellow picture (yellow, light yellow, white, a black edge) times this is red and green.
+constexpr float kReticleColour[2][3] = {{1.0f, 0.22f, 0.18f}, {0.25f, 0.95f, 0.25f}};
 constexpr uint32_t kWorldLock = 0x2803C;          // the physics world's lock, 0x30000 - 32708 in sub_8283D868
 constexpr uint32_t kQueryIsNew = 122;             // the query's byte: it is in the array of new ones
 
@@ -107,6 +127,10 @@ uint32_t g_without_us = 0;  // a cannon that already shot while neither player 3
 // sub_8277AB68 runs now. Set and read inside the cannon's update only.
 uint32_t g_fired[2][2] = {};
 bool g_ours_fire = false;
+// The cannon whose update runs now with an extra player in play, else 0: its crosshairs get their players' colours.
+uint32_t g_coloured = 0;
+// The colour for the next material made on this thread (sub_8213AF30 may run on others too), or null.
+thread_local const float* t_colour = nullptr;
 // The last shot sub_8277A448 made out of a barrel (for the log): its element, the live shots after it, the limit.
 uint32_t g_shot_element = 0, g_shot_live = 0, g_shot_limit = 0;
 
@@ -172,9 +196,7 @@ bool Start(PPCContext& ctx, uint8_t* base, uint32_t cannon, uint32_t state) {
   std::memset(base + g_shadow, 0, kCannonSize);
   Refresh(base, cannon);
   std::memcpy(base + g_shadow + 148, base + cannon + 148, 48);  // the points, until the first ray is back
-  // Both of the game's reticles start in the middle; these beside it, player 3's on the left.
-  StoreF(base, g_shadow + 108, -0.3f);
-  StoreF(base, g_shadow + 116, 0.3f);
+  for (int s = 0; s < 2; ++s) StoreF(base, g_shadow + kAim[s], kStartAim[2 + s]);
   Store(base, g_shadow + 140, 0xFFFFFFFFu);  // no firing animation
   Store(base, g_shadow + 144, 0xFFFFFFFFu);
   g_world = Load(base, kPhysicsWorld);
@@ -200,7 +222,27 @@ void UpdateSeats(GuestCalls& call, uint8_t* base, bool at_start, double dt) {
   // With somebody gone the one who stays writes his element again with the next shot.
   if (ssarecomp::UpdateSeats(call, base, g_seats, at_start, dt)) g_fired[1][0] = g_fired[1][1] = 0;
   for (int s = 0; s < 2; ++s) {
-    if (g_seats.seat[s].object != before[s]) g_shots[s] = 0;
+    if (g_seats.seat[s].object == before[s]) continue;
+    g_shots[s] = 0;
+    // Until now the other one's aim was copied into his (sub_827700C0 with one seat empty).
+    if (g_seats.seat[s].object) {
+      StoreF(base, g_shadow + kAim[s], kStartAim[2 + s]);
+      StoreF(base, g_shadow + kAim[s] + 4, 0.0f);
+    }
+  }
+}
+
+// Before the cannon's own update: players 1 and 2 start beside each other, and whether this frame's crosshairs are coloured.
+void BeforeUpdate(uint8_t* base, uint32_t cannon) {
+  g_coloured = 0;
+  const uint32_t state = Load(base, cannon + 60), next = Load(base, cannon + 64);
+  if (state != 9 && state != 11 && state != 14 && next != 9 && next != 11) return;  // no crosshairs
+  if (!ssarecomp::ExtraPlayerInPlay(base, 0) && !ssarecomp::ExtraPlayerInPlay(base, 1)) return;
+  g_coloured = cannon;
+  if (next != 9 || state == 9) return;
+  for (int s = 0; s < 2; ++s) {
+    StoreF(base, cannon + kAim[s], kStartAim[s]);
+    StoreF(base, cannon + kAim[s] + 4, 0.0f);
   }
 }
 
@@ -354,8 +396,37 @@ void AfterUpdate(PPCContext& ctx, uint8_t* base, uint32_t cannon, double dt) {
 REX_HOOK_RAW(sub_8277AEC0) {
   const uint32_t cannon = ctx.r3.u32;
   const double dt = ctx.f1.f64;
+  if (!ssarecomp::ExtraPlayersOn()) {
+    __imp__sub_8277AEC0(ctx, base);
+    return;
+  }
+  BeforeUpdate(base, cannon);
   __imp__sub_8277AEC0(ctx, base);
-  if (ssarecomp::ExtraPlayersOn()) AfterUpdate(ctx, base, cannon, dt);
+  g_coloured = 0;
+  AfterUpdate(ctx, base, cannon, dt);
+}
+
+// One crosshair (called from sub_82774710 only, on the game thread): r6 is the aim it is for, so whose it is. The
+// shadow's, players 3 and 4, stay as they are.
+REX_HOOK_RAW(sub_82774498) {
+  const uint32_t aim = ctx.r6.u32;
+  const uint32_t picture = g_coloured ? Load(base, g_coloured + kYellowReticle) : 0;
+  if (picture && (aim == g_coloured + kAim[0] || aim == g_coloured + kAim[1])) {
+    ctx.r3.u64 = picture;
+    t_colour = kReticleColour[aim == g_coloured + kAim[0] ? 0 : 1];
+  }
+  __imp__sub_82774498(ctx, base);
+  t_colour = nullptr;
+}
+
+// The material of the crosshair: its colour, on the stack of sub_82774498, before it is copied. A dozen calls in the game make
+// one here; without a colour set this is one comparison.
+REX_HOOK_RAW(sub_8213AF30) {
+  if (t_colour) {
+    for (uint32_t i = 0; i < 3; ++i) StoreF(base, ctx.r4.u32 + 4 * i, t_colour[i]);
+    t_colour = nullptr;
+  }
+  __imp__sub_8213AF30(ctx, base);
 }
 
 // The cannon leaves the level (vtable slot 1: the level's end, a chapter restart, a quit). The game takes the cannon's own
