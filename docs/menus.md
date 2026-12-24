@@ -52,7 +52,7 @@ takes them off. See [portal.md](portal.md#portal-check).
   as fast as the PC allows, its speed stays the same), VSync, graphics accuracy, graphics card, DirectX or Vulkan (`gpu_backend`).
 - **Game:** language (automatic, English, German, French, Spanish, Italian), skip logos,
   skip intro movie.
-- **Portal:** virtual / both / USB / none (`portal_mode`), open menu automatically, show show only my figures.
+- **Portal:** virtual / both / USB / none (`portal_mode`), open menu automatically, show only my figures, *Shared progress* (`portal_shared_progress`, off: all versions of a Skylander have the same level, gold and upgrades).
 - **Controls:** the menu buttons, each with a few choices, keyboard and mouse, which player the
   keyboard is.
 - **Keyboard, Controller:** the keyboard's key for each controller button; what each controller

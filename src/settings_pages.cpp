@@ -17,6 +17,7 @@
 #include "portal_rex/discord_presence.h"
 #include "portal_rex/player_menu.h"
 #include "portal_rex/settings_schema.h"
+#include "portal_rex/shared_progress_play.h"
 #include "portal_rex/mods.h"
 
 namespace ssarecomp {
@@ -453,6 +454,7 @@ SettingsPage PortalPage() {
        "Das Portal-Men\xC3\xBC zeigt nur die Figuren, f\xC3\xBCr die du eine Figurendatei hast, in "
        "Dokumente\\Skylanders\\Figures (zum Beispiel Kopien deiner eigenen Figuren).\n"
        "Aus: jeder Skylander des Spiels."});
+  page.settings.push_back(skylanders::SharedProgressSetting());
   page.settings.push_back(
       {"portal_menu_ask_version", "Ask which version", "Nach der Version fragen",
        "For a Skylander with several versions (Series 2, LightCore and so on).\n"
