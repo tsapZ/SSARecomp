@@ -470,13 +470,15 @@ SettingsPage PortalPage() {
       {"portal_menu_later_versions", "Figures from later games", "Figuren aus sp\xC3\xA4teren Spielen",
        "Also shows the tabs of later games, with figures of the Skylanders this game knows.\n"
        "\n"
-       "Those figures are among each Skylander's versions (Y) anyway; the game plays them as its "
-       "own.",
+       "The game plays them as its own.\n"
+       "Off: a Skylander's card has the versions up to this game, and a later one only if you "
+       "have a figure file for it.",
        "Zeigt auch die Reiter sp\xC3\xA4terer Spiele, mit Figuren der Skylander, die dieses Spiel "
        "kennt.\n"
        "\n"
-       "Diese Figuren stehen ohnehin bei den Versionen jedes Skylanders (Y); das Spiel spielt sie "
-       "wie seine eigenen."});
+       "Das Spiel spielt sie wie seine eigenen.\n"
+       "Aus: Auf der Karte eines Skylanders stehen die Versionen bis zu diesem Spiel, eine sp\xC3\xA4tere "
+       "nur, wenn du eine Figurendatei daf\xC3\xBCr hast."});
   return page;
 }
 
