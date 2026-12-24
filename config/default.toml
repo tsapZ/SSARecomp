@@ -1944,6 +1944,18 @@ name = "ExtraPlayersWagglePush"
 registers = ["r31"]
 jump_address_on_true = 0x82987408
 
+# Extra players 47 (CoL #183, 2026-12-24): Persephone's upgrade scene moved and zapped player 2 when player 3 or 4 bought
+# the upgrade. The buy (sub_826D32B0) keeps the buyer's control user at 0x82C56E38 and starts the hub's scene with the
+# actor "Player2" for everybody but player 1. In lux::CinemaTrigger's sub_827C4DE8, 0x827C5C78 is where the player's
+# index for the actor lies in r26 (0 "Player", 1 "Player2"), before the lookup; for the length of such a buy index 1
+# becomes the buyer's. Found by reading who writes and compares the menu owner (+8800) and the actor names' hashes. Safe:
+# only r26 changes, to a control user the lookup knows, and only while the buyer is an extra player who plays (-1
+# otherwise); with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x827C5C78
+name = "ExtraPlayersUpgradeActor"
+registers = ["r26"]
+
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
 # sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11

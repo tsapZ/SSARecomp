@@ -3945,6 +3945,24 @@ bool ExtraPlayersWagglePush(PPCRegister& r31) {
   return again;
 }
 
+// ---- 47. The upgrade scene shows the player who bought it ------------------------------------------------------------
+// CoL #183 (Toadbros2000): an upgrade bought by player 3 worked, but player 2 was moved to Persephone and zapped. The
+// buy sub_826D32B0 notes the buyer's control user (the HUD's menu owner, sub_82204058() +8800) at +832 and sends
+// Trig_Upgrade the event for player 1 when that is 0, else the one for player 2 (0x826D3674). The hub has a scene for
+// each; in lux::CinemaTrigger's sub_827C4DE8 an actor called "Player" (hash 0x9FB57F53) is player 0, "Player2"
+// (0xE8280B3C) player 1: the index in r26 finds him (sub_82821220), a stand-in with his figure takes his place in the
+// scene (sub_827C2C70, which reads his control user from him), he is hidden and put down where the scene ends.
+// Runs at 0x827C5C78 (mr r4,r26, where both names' ways meet): while +832 holds an extra player who plays, "Player2" is
+// that player. The menu that opens again after the scene (sub_826B9B50) sets +832 back to -1; every other scene finds it
+// there. r26 goes on to the lookup, the stand-in and the scene's own note of the actor, so all three name the same player.
+constexpr uint32_t kUpgradeBuyer = 0x82C56E38;  // sub_82204058()'s object 0x82C56AF8 + 832
+void ExtraPlayersUpgradeActor(PPCRegister& r26) {
+  if (r26.u32 != 1 || !On() || !AnyExtraPlaying()) return;
+  const uint32_t buyer = Word(Base(), kUpgradeBuyer);
+  if (buyer != 2 && buyer != 3) return;
+  if (NextExtraIndex(Base(), buyer, true) == int(buyer)) r26.u64 = buyer;
+}
+
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;
   std::lock_guard lock(g_spots_mutex);
