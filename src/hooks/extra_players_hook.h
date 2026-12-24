@@ -15,6 +15,9 @@ bool ExtraPlayersOn();
 // The slot's player object while he plays: given, in the world and not resting. Else 0.
 uint32_t ExtraPlayerInPlay(uint8_t* base, int slot);
 
+// The player object with a control user (player 1's 0, player 2's 1), as sub_82821220 finds him. 0 without one.
+uint32_t PlayerWithUser(uint8_t* base, uint32_t user);
+
 // While one lives, this thread's lookups of the game's players 0 and 1 (sub_82821220) find the players with these
 // control users instead; kNobody finds none. The end of the scope puts back what was there before.
 class PlayerLookupScope {

@@ -4040,6 +4040,7 @@ bool ExtraPlayersBird(PPCRegister& r28) { return ToNextExtraUser(r28); }
 // - lux::SpyroShark sub_82788F20: [[player+408]+4]+36 of every player, 0.0 while it has one in its mouth, 1.0 after.
 // - lux::SpyroTrainPassenger: sub_8299CAA0 hides the players when the ride starts (model flag 1, no collision),
 //   sub_8299BDC0 shows them again at its end. The ride's own count of riders stays at players 1 and 2: it checks for 2.
+//   Hidden they still ran, jumped and hit: rides_hook.cpp holds them.
 bool ExtraPlayersIdleTimer(PPCRegister& r29) { return ToNextExtraUser(r29); }
 
 bool ExtraPlayersSplineFollow(PPCRegister& r29) { return ToNextExtraUser(r29); }
@@ -4275,7 +4276,7 @@ void ExtraPlayersUpgradeActor(PPCRegister& r26) {
   r26.u64 = buyer;
   if (NewEvent(kUpgrade, buyer)) REXLOG_INFO("Extra players: the upgrade scene shows player {}", PlayerNumber(buyer));
 }
-// What cannon_seats_hook.cpp asks (extra_players_hook.h).
+// What cannon_seats_hook.cpp, extra_seats.cpp and rides_hook.cpp ask (extra_players_hook.h).
 namespace ssarecomp {
 
 static_assert(kExtraSlots == kExtras && kExtraSlotUser[0] == kExtraUser[0] && kExtraSlotUser[1] == kExtraUser[1]);
@@ -4286,6 +4287,8 @@ uint32_t ExtraPlayerInPlay(uint8_t* base, int slot) {
   if (!On() || !g_extras[slot].player || g_extras[slot].resting) return 0;
   return PlayerOfUser(base, kExtraUser[slot]);  // as sub_82821220 finds him, so not ExtraObject's third in the list
 }
+
+uint32_t PlayerWithUser(uint8_t* base, uint32_t user) { return PlayerOfUser(base, user); }
 
 PlayerLookupScope::PlayerLookupScope(uint32_t instead_of_0, uint32_t instead_of_1)
     : was_on_(g_line_remap), was_{g_line_index[0], g_line_index[1]} {
