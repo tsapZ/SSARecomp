@@ -12,4 +12,8 @@ namespace ssarecomp {
 // the question mark while run_gem_random is on in a Soul Gem run, and their Skylanders otherwise.
 void GemMarkFrame(PPCContext& ctx, uint8_t* base);
 
+// The game hands out the Soul Gem of this toy id and opens its message next: while the gems are random it names the one
+// who joins.
+void GemTaken(uint8_t* base, int toy);
+
 }  // namespace ssarecomp

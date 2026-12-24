@@ -261,6 +261,7 @@ void SoulGemTakenHook(PPCRegister& r25) {
   for (int toy = 0; toy < 33; ++toy) {
     if (item != Crc32(fmt::format("UPGRADE_Lv{:02}", toy))) continue;
     g_gem_taken = toy;
+    ssarecomp::GemTaken(base, toy);  // the message that opens next
     REXLOG_INFO("Soul Gem taken: {}", skylanders::SkylanderWithId(static_cast<uint16_t>(toy)));
     return;
   }

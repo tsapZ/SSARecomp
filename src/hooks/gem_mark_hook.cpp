@@ -19,15 +19,30 @@
 //
 // A guess until a run has shown it: that a changed content hash (material +0x1C) is enough for a draw recorded
 // before the swap to be recorded again, as it is for the rings.
+//
+// The message at the pickup. sub_8276C700 hands out a collectible and opens the dialog with text keys, CRC-32 of the text's
+// name: "SOULGEMin" ("You found a Soul Gem! \n New power is available:"), "UPGRADE_Lv<toy id>_Title" (the power's name)
+// and "UPGRADE_Lv<toy id>" ("for Camo"). Every text of the game is looked up with sub_82860740 (r3 one of the three text
+// tables at 0x82AA7018, r4 the key; returns the UTF-8 text or 0). From a random gem's pickup on, those three keys give the
+// first sentence alone, the name of who joins and an empty line. The heading's first sentence ends with its "!" in all ten
+// languages (rom/text/*/global.lxb, read 2026-12-24). The preview's question after it stays: its movie is that one's, and so
+// is the power the save gets. A gem taken with the switch off, or another level, gives the game's own texts back.
+// From the code and the disc's texts, not seen in a running game yet.
 
 #include "hooks/gem_mark_hook.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include <string>
 #include <vector>
 
+#include <fmt/format.h>
+
+#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
@@ -36,9 +51,12 @@
 
 #include "game/ui_images.h"
 #include "portal/save_medals.h"
+#include "portal_rex/portal_menu.h"
 #include "portal_rex/run_rules.h"
+#include "portal_rex/soul_gems.h"
 
 extern "C" void sub_8262C720(PPCContext& __restrict ctx, uint8_t* base);  // a material by its name's hash
+extern "C" void __imp__sub_82860740(PPCContext& __restrict ctx, uint8_t* base);  // a text by its key
 
 namespace {
 
@@ -240,9 +258,76 @@ void ClearMark(uint8_t* base, uint32_t material, Mark& mark) {
   mark = {};
 }
 
+// The message's three texts while they are ours: the keys, and the texts in the game's memory. A key of 0: not ours. Written
+// by the game thread before the dialog opens, read wherever the game looks up a text.
+enum { kHeading, kPower, kFor, kTexts };
+constexpr uint32_t kTextTables = 0x82AA7018;  // three of 16 bytes
+constexpr uint32_t kTextBytes = 128;
+std::array<std::atomic<uint32_t>, kTexts> g_text_key{};
+uint32_t g_texts = 0;  // the block, kTexts places of kTextBytes; set before the first key
+
+void GameTexts() {
+  for (std::atomic<uint32_t>& key : g_text_key) key.store(0, std::memory_order_release);
+}
+
+// The game's own text for a key, "" for none: sub_82860740's search, a sorted tree whose nodes are {smaller keys, larger
+// keys, .., the key at +12, the text at +16} and end at the table itself.
+std::string GameText(uint8_t* base, uint32_t key) {
+  const auto pointer = [](uint32_t v) { return v >= 0x40000000 && v < 0xE0000000; };  // physical memory too
+  for (const uint32_t table : {kTextTables + 32, kTextTables + 16, kTextTables}) {  // the game's order
+    uint32_t node = Word(base, table);
+    for (int depth = 0; depth < 64 && node != table && pointer(node); ++depth) {
+      const uint32_t here = Word(base, node + 12);
+      if (here != key) {
+        node = Word(base, here < key ? node + 4 : node);
+        continue;
+      }
+      const uint32_t at = Word(base, node + 16);
+      if (!pointer(at)) break;
+      const char* text = reinterpret_cast<const char*>(base + at);
+      return std::string(text, strnlen(text, 512));
+    }
+  }
+  return {};
+}
+
 }  // namespace
 
+// A text of the game by its key.
+REX_HOOK_RAW(sub_82860740) {
+  const uint32_t table = ctx.r3.u32 - kTextTables, key = ctx.r4.u32;
+  __imp__sub_82860740(ctx, base);
+  if (table > 32 || !key || !ctx.r3.u32) return;
+  for (uint32_t i = 0; i < kTexts; ++i) {
+    if (g_text_key[i].load(std::memory_order_acquire) == key) ctx.r3.u64 = g_texts + i * kTextBytes;
+  }
+}
+
 namespace ssarecomp {
+
+void GemTaken(uint8_t* base, int toy) {
+  GameTexts();
+  if (!skylanders::run::GemsAreRandom()) return;
+  const std::string joins = skylanders::GemJoiner(skylanders::SkylanderWithId(static_cast<uint16_t>(toy)));
+  if (joins.empty()) return;  // nobody left to join: the game's own message
+  const std::string item = fmt::format("UPGRADE_Lv{:02}", toy);
+  const std::array<uint32_t, kTexts> keys = {skylanders::portal::NameCrc32("SOULGEMin"),
+                                             skylanders::portal::NameCrc32(item + "_Title"),
+                                             skylanders::portal::NameCrc32(item)};
+  std::string heading = GameText(base, keys[kHeading]);
+  const size_t end = heading.find('!');
+  if (end != std::string::npos) heading.resize(end + 1);
+  const std::array<std::string, kTexts> texts = {heading, joins, " "};
+  if (!g_texts) g_texts = rex::system::kernel_state()->memory()->SystemHeapAlloc(kTexts * kTextBytes);
+  if (!g_texts) return;
+  for (uint32_t i = 0; i < kTexts; ++i) {
+    // Without the "!", or too long for its place: the game's own line.
+    if (texts[i].empty() || texts[i].size() >= kTextBytes || (i == kHeading && end == std::string::npos)) continue;
+    std::memcpy(base + g_texts + i * kTextBytes, texts[i].c_str(), texts[i].size() + 1);
+    g_text_key[i].store(keys[i], std::memory_order_release);
+  }
+  REXLOG_INFO("Soul Gem mark: the pickup's message names {}", joins);
+}
 
 void GemMarkFrame(PPCContext& ctx, uint8_t* base) {
   static uint32_t last_level = 0;
@@ -253,6 +338,8 @@ void GemMarkFrame(PPCContext& ctx, uint8_t* base) {
   const Clock::time_point now = Clock::now();
   // At a level's start and when the switch changes at once, else a look once a second.
   if (level == last_level && wanted == last_wanted && now < next) return;
+  if (level != last_level || !wanted) GameTexts();
+  if (wanted) skylanders::GemJoiner({});  // asked all the time, so the answer is there when a gem is taken
   last_level = level;
   last_wanted = wanted;
   next = now + std::chrono::seconds(1);
