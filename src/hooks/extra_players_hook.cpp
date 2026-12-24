@@ -2176,6 +2176,41 @@ bool ExtraTaken(uint8_t* base, int slot) {
   return extra.player || extra.joined || extra.resting || PlayerOfUser(base, kExtraUser[slot]) != 0;
 }
 
+// ---- 40. Players 3 and 4 join as player 2 does ---------------------------------------------------------------------
+// Until 2026-12-24 a third figure had to be on the portal first: the game showed "too many Skylanders" and player 3
+// pressed A there, which reads as an error (the owner). Now a line on his side says so while a controller of this PC
+// plays as his user, players 1 and 2 are in the world and play goes on: his A makes him joined (21.) before any figure is
+// there and opens the portal menu for him (not with a real portal, there he puts his toy on). A joined player's figure is
+// given without the wait for A. B without a figure leaves again (21.), and a figure put on without this A waits for it as
+// before. Player 4's line comes once player 3 is in, or when nobody plays as player 3. A co-op guest keeps his own way in.
+void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, bool settled, HandClock::time_point now) {
+  static HandClock::time_point looked{};
+  static bool here[kExtras] = {};  // a controller of this PC plays as him, looked up twice a second
+  if (now - looked > std::chrono::milliseconds(500)) {
+    looked = now;
+    for (int s = 0; s < kExtras; ++s) here[s] = skylanders::menu_input::LocalDeviceOfUser(kExtraUser[s]);
+  }
+  if (!settled || Word(base, kGameState) != 2 || InArena(base) || InFrontEnd(base) || base[kInCinematic] != 0 ||
+      base[kHudShown] == 0 || base[kHudPlayersHidden] != 0 || ssarecomp::PortalPromptActive() ||
+      !PlayerOfUser(base, 0) || !PlayerOfUser(base, 1)) {
+    return;
+  }
+  for (int slot = 0; slot < playable; ++slot) {
+    ExtraPlayer& extra = g_extras[slot];
+    if (!here[slot] || objects[slot] || extra.player || extra.resting || ExtraRecord(slot) != 0) continue;
+    if (slot > 0 && here[0] && !ExtraTaken(base, 0)) continue;
+    if ((extra.presses & rex::input::X_INPUT_GAMEPAD_A) != 0) {
+      if (!extra.joined) {
+        REXLOG_INFO("Extra players: player {} pressed A to join, no figure of his on the portal yet", kExtraPlayer[slot]);
+      }
+      extra.joined = true;
+      skylanders::AutoOpenPortalMenu(kExtraUser[slot]);
+    }
+    skylanders::ShowExtraPlayerJoinLine(
+        int(kExtraPlayer[slot]), extra.joined ? skylanders::ExtraJoinLine::kChoose : skylanders::ExtraJoinLine::kPressA);
+  }
+}
+
 // The guests the game sees now (SetGuestHomesLive's bits), kept through a level load; a new session starts with 0x3.
 constexpr uint32_t kTwoPlayersLive = 0x3u;  // users 0 and 1
 uint32_t g_guests_live = kTwoPlayersLive;
@@ -2468,6 +2503,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
                   guest_gone ? "is a co-op guest who is gone," : "pressed B");
     }
   }
+  JoinLines(base, objects, playable, settled, now);  // 40.
   const uint32_t p1_rec = Word(base, mgr + 5032), p2_rec = Word(base, mgr + 5036);
   // Gives only while both player slots hold toys on the portal (as tested): at a level load the slots and records are
   // looked at before the game fills them.

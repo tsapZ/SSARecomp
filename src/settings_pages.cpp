@@ -668,12 +668,12 @@ SettingsPage ExtrasPage() {
   // Extras, not in Game (the owner, 2026-12-13): experimental, like the extras below.
   {  // read once at the start (extra_players_hook.cpp On()): a restart applies it
     auto third = decltype(page.settings)::value_type{"extra_players", "Third player (experimental)", "Dritter Spieler (experimentell)",
-                           "A third Skylander on the portal plays as player 3, with the third controller: at the screen that "
-                           "says too many Skylanders, press A there. "
+                           "A third Skylander on the portal plays as player 3, with the third controller: press A on it once "
+                           "players 1 and 2 are in. "
                            "Experimental: the parts made for two players (cannons, minigames) aren't all checked "
                            "yet.\nOff: a third figure is 'too many', as in the original.",
-                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller: Wenn das "
-                           "Spiel zu viele Skylander meldet, dort A dr\xC3\xBC" "cken. "
+                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller: Dort A "
+                           "dr\xC3\xBC" "cken, sobald Spieler 1 und 2 dabei sind. "
                            "Experimentell: Die Stellen f\xC3\xBC" "r zwei Spieler (Kanonen, Minispiele) sind noch "
                            "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
     third.restart = true;
