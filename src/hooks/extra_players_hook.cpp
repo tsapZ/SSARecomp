@@ -300,6 +300,9 @@ struct ExtraPlayer {
   int fresh_retries = 0;  // retries of that give so far
   std::chrono::steady_clock::time_point join_idle_since{};  // since when no join of his is under way (ExtraJoinIdle)
   bool joined = false;  // 21.: he pressed A: a figure of his comes in without it until he leaves with B
+  std::chrono::steady_clock::time_point leaves_until{};  // 21.: he chose "Leave the game" in the portal menu
+  bool joined_here = false;  // 40.: joined with a controller of this PC
+  std::chrono::steady_clock::time_point pad_gone_since{};  // 40.: since when that controller is gone
   std::chrono::steady_clock::time_point join_hint_at{};  // the last "press A to join" hint
   uint16_t presses = 0;  // his controller's new presses this frame (taken once a frame)
   uint32_t ring_pixels = 0;   // physical address of his ring's pixels (made once)
@@ -1132,7 +1135,7 @@ void HoldHealthInCannonView(uint8_t* base, int slot, uint32_t object) {
     return;
   }
   if (!view.object) {
-    if (now <= 0.0f) return;  // already falling: his rest takes its way
+    if (now <= 0.0f || now > full) return;  // already falling: his rest takes its way; or not set up yet
     view = {object, now};
     REXLOG_INFO("Extra players: cannon view, player {} came with {:.0f} of {:.0f} health and can't lose it",
                 kExtraPlayer[slot], now, full);
@@ -2190,6 +2193,25 @@ void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, 
     looked = now;
     for (int s = 0; s < kExtras; ++s) here[s] = skylanders::menu_input::LocalDeviceOfUser(kExtraUser[s]);
   }
+  // Joined, but his controller is gone and nothing of his is there: after 5 s his place is free again. Nobody could
+  // press B for him, and the next figure would come in with nobody to steer it.
+  for (int slot = 0; slot < kExtras; ++slot) {
+    ExtraPlayer& extra = g_extras[slot];
+    extra.joined_here = extra.joined && (extra.joined_here || here[slot]);
+    if (!extra.joined_here || here[slot] || objects[slot] || extra.player || extra.resting || ExtraRecord(slot) != 0) {
+      extra.pad_gone_since = now;
+    } else if (now - extra.pad_gone_since > std::chrono::seconds(5)) {
+      extra.joined = extra.joined_here = false;
+      REXLOG_INFO("Extra players: player {}'s controller is gone and no figure of his is there; his place is free",
+                  kExtraPlayer[slot]);
+    }
+  }
+  // An A in a menu is the menu's; and a figure picked there takes a moment to come: A then opened the menu again.
+  static HandClock::time_point menu_at{};
+  if (skylanders::menu_input::MenuOpen()) {
+    menu_at = now;
+    return;
+  }
   if (!settled || Word(base, kGameState) != 2 || InArena(base) || InFrontEnd(base) || base[kInCinematic] != 0 ||
       base[kHudShown] == 0 || base[kHudPlayersHidden] != 0 || ssarecomp::PortalPromptActive() ||
       !PlayerOfUser(base, 0) || !PlayerOfUser(base, 1)) {
@@ -2199,6 +2221,7 @@ void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, 
     ExtraPlayer& extra = g_extras[slot];
     if (!here[slot] || objects[slot] || extra.player || extra.resting || ExtraRecord(slot) != 0) continue;
     if (slot > 0 && here[0] && !ExtraTaken(base, 0)) continue;
+    if (extra.joined && now - menu_at < std::chrono::seconds(3)) continue;
     if ((extra.presses & rex::input::X_INPUT_GAMEPAD_A) != 0) {
       if (!extra.joined) {
         REXLOG_INFO("Extra players: player {} pressed A to join, no figure of his on the portal yet", kExtraPlayer[slot]);
@@ -2469,7 +2492,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
     EndExtraRestScreen(ctx, base, mgr, slot);
     UpdateExtraHud(base, mgr, slot, object);
-    HoldHealthInCannonView(base, slot, object);
+    // Only while he is his: a figure just lifted leaves its deleted object in the list for a few frames (below).
+    HoldHealthInCannonView(base, slot, extra.player && !extra.resting ? object : 0);
     // "Seen" only while a figure is his: right after its figure left, the deleted player stays in the list for a few
     // frames, and a "seen" from then made the next give look like one after a level load (a second give and spawn,
     // 2026-12-04 port test: players 1 and 2 were gone after it).
@@ -2493,9 +2517,12 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // on his controller leaves; his next figure waits for A again. A co-op guest who is gone can't press it any more, and
     // still joined he got the next figure that came, another guest's (code review 2026-12-17).
     const bool guest_gone = extra.joined && skylanders::CoopGuestGone(kExtraUser[slot]);
+    // The menu's "Leave the game" is no press of his here, and his figure takes a moment to leave: it counts for 5 s.
+    if (skylanders::menu_input::TakeUserLeaves(kExtraUser[slot])) extra.leaves_until = now + std::chrono::seconds(5);
     if (extra.joined && ExtraRecord(slot) == 0 && !extra.player &&
-        (guest_gone || (extra.presses & rex::input::X_INPUT_GAMEPAD_B) != 0)) {
+        (guest_gone || now < extra.leaves_until || (extra.presses & rex::input::X_INPUT_GAMEPAD_B) != 0)) {
       extra.joined = false;
+      extra.leaves_until = HandClock::time_point{};
       const std::string en = fmt::format("Player {} left the game.", number);
       const std::string de = fmt::format("Spieler {} hat das Spiel verlassen.", number);
       skylanders::PostPortalToast(en.c_str(), de.c_str());
@@ -2721,10 +2748,10 @@ REX_HOOK_RAW(sub_827E8D08) {
   REXLOG_INFO("Extra players: player {}'s Skylander is out of health; he rests until his figure leaves the portal",
               kExtraPlayer[slot]);
   // He gets no screen of the game's, so a word of ours: without it his Skylander was simply gone.
-  const std::string en = fmt::format("Player {}: your Skylander needs a rest. Open the portal menu and pick another one.",
+  const std::string en = fmt::format("Player {}: your Skylander needs a rest. Put another one on the portal.",
                                      kExtraPlayer[slot]);
-  const std::string de = fmt::format("Spieler {}: Dein Skylander braucht eine Pause. W\xC3\xA4hle im Portal-Men\xC3\xBC "
-                                     "einen anderen.", kExtraPlayer[slot]);
+  const std::string de = fmt::format("Spieler {}: Dein Skylander braucht eine Pause. Stell einen anderen aufs "
+                                     "Portal.", kExtraPlayer[slot]);
   skylanders::PostPortalToast(en.c_str(), de.c_str(), 6.0f);
 }
 
