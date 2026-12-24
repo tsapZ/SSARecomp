@@ -42,6 +42,7 @@
 #include "hooks/seller_hook.h"
 #include "hooks/where_hook.h"
 #include "portal_rex/run_seller.h"
+#include "portal_rex/run_shop.h"
 
 REXCVAR_DECLARE(bool, run_seller);    // the library's (portal_rex/run_rules.cpp)
 bool FourPlayers();                   // extra_players_hook.cpp: a fourth figure can play (player 4, user 2)
@@ -209,13 +210,12 @@ uint32_t Standing(uint8_t* base) {
   return mask;
 }
 
-// A player pressed the button in front of the seller. The shop page will open here; until there is one, the shop is free
-// again at once.
+// A player pressed the button in front of the seller.
 void TalkedTo(uint32_t user) {
   if (user > 3) return;
   const uint32_t player = PlayerOfUser(user);
   const auto answer = skylanders::run::SellerTalkedTo(player);
-  if (answer.open) skylanders::run::SellerClosed(player, answer.visit);
+  if (answer.open) skylanders::run::OpenShopPage(player, answer.visit);
 }
 
 }  // namespace
@@ -236,6 +236,7 @@ void SellerFrame(PPCContext& ctx, uint8_t* base) {
   skylanders::run::SellerSight sight;
   sight.in_hub = true;
   sight.calm = base[kInCinematic] == 0;
+  sight.cutscene = !sight.calm;
   // Until his button is there too: the copy gets it a moment after the character itself.
   const uint32_t node = SellerNode(base);
   sight.there = node && Part(base, node, kActionButton) != 0;
