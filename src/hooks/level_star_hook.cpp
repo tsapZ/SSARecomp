@@ -98,8 +98,8 @@ uint32_t ControlKind(uint32_t object) {
   return code & 0xFFFF;
 }
 
-// Whether the game takes a fallen Skylander out of play. Where it doesn't, the Skylander plays on after its fall, and a
-// Nuzlocke run must not lose it.
+// Whether the game asks for a rest after a fall, so that the Skylander is out until it has rested. Where it doesn't, the
+// fall costs the Skylander nothing, and a Nuzlocke run must not lose it.
 bool AsksForRest() {
   return Load(kRulesMode) <= 1 && Base()[kRulesDuel] == 0 && Load(kPlaceKind) != kPlaceWithoutRest;
 }
@@ -149,12 +149,13 @@ void DeathCountHook(PPCRegister& r31) {
   if (other) ++g_other_deaths;
   REXLOG_INFO("Level goals: death {} of this run, {} (user {}, kind {}, object {:08X}, class {:08X})", before + 1,
               other ? "not a player's, it won't count" : "a player's", user, kind, r31.u32, Load(r31.u32));
-  // User 2 is the companion's unless a fourth player can play. In a battle arena everybody falls all the time, and in a
-  // Heroic Challenge (Challenge_Level_001 and on) the game lets the Skylander play on; so it does wherever else its own
-  // rules say so (AsksForRest).
+  // User 2 is the companion's unless a fourth player can play. In a battle arena everybody falls all the time. A Heroic
+  // Challenge (Challenge_Level_001 and on) is for one player (the hub's script turns two away), and his fall ends it: the
+  // level's MissionEndTriggeer opens the menu Challenge_End, with no rest asked. The game's own rules ask for none in
+  // other places too (AsksForRest).
   const std::string level = skylanders::dev::CurrentLevel();
   const bool rests = !skylanders::portal::run::IsVersusLevel(level) && !level.starts_with("Challenge_Level") && AsksForRest();
-  if (user >= 0 && !rests) REXLOG_INFO("Level goals: the game asks for no rest here, the Skylander plays on");
+  if (user >= 0 && !rests) REXLOG_INFO("Level goals: the game asks for no rest here, the Skylander isn't lost");
   // The menu puts the next Skylander on up to 800 ms after it took the last one off, and that one may still fall then.
   if (user >= 0 && (user != 2 || FourPlayers()) && rests) {
     skylanders::PlayerSkylanderTired(uint32_t(user), std::chrono::milliseconds(1500));
