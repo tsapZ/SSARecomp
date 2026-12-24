@@ -1018,3 +1018,7 @@ above and docs/roadmap.md.
 ## 2026-12-23: shared libraries
 
 - The Nuzlocke run; Dragon's Peak's third star; dots for a Skylander's versions
+
+## 2026-12-24: shared libraries
+
+- The game as a still picture behind the portal menu, a fixed order in it, the settings menu in rows
