@@ -1915,6 +1915,35 @@ name = "ExtraPlayersSceneSafe"
 registers = ["r30"]
 jump_address_on_true = 0x82739B10
 
+# Extra players 46 (2026-12-24): things moved with the stick. lux::SpyroHatBox (sub_828D3800), lux::SpyroFlag
+# (sub_8299DBF0) and lux::SpyroWaggleActivator (sub_82986418, sub_82987180) add up the sticks of players 1 and 2 in f31,
+# one block of code each. Each address is the label where player 2's block ends on every path; the hook sends the game
+# through that block again per extra player, with index 1 read as his control user (as parts 23 and 39). Found by reading
+# the callers of sub_82821220 with a fixed index. Safe: the blocks add to f31 (the hat box also to f28..f30, the picture of
+# the stick) and set every other register they use; the waggle's one memory of the last stick (+352 / +356) is kept
+# apart per extra player; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x828D3A50
+name = "ExtraPlayersStickPush"
+jump_address_on_true = 0x828D3998
+
+[[midasm_hook]]
+address = 0x8299DE1C
+name = "ExtraPlayersStickPush"
+jump_address_on_true = 0x8299DD80
+
+[[midasm_hook]]
+address = 0x829865C8
+name = "ExtraPlayersWagglePush"
+registers = ["r31"]
+jump_address_on_true = 0x82986514
+
+[[midasm_hook]]
+address = 0x829874BC
+name = "ExtraPlayersWagglePush"
+registers = ["r31"]
+jump_address_on_true = 0x82987408
+
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
 # sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11

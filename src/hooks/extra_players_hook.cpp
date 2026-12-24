@@ -3913,6 +3913,38 @@ bool ExtraPlayersSceneStop(PPCRegister& r28) { return ToNextExtraUser(r28); }
 
 bool ExtraPlayersSceneSafe(PPCRegister& counter) { return ToNextExtraUser(counter); }
 
+// ---- 46. Players 3 and 4 help at the things that are moved with the stick -------------------------------------------
+// Three objects add up the stick of player 1 and player 2, one block of code for each (sub_82821220 with 0 and 1, his
+// control +396, its stick through vfunc +60), and hand the sum in f31 to the same object that takes a player's push
+// (sub_8279B4C8): lux::SpyroHatBox (the box with a hat, sub_828D3800), lux::SpyroFlag (Level_040, sub_8299DBF0) and
+// lux::SpyroWaggleActivator (Level_026 and Level_036, sub_82986418 and sub_82987180). Players 3 and 4's sticks counted for
+// nothing. Player 2's block goes on for them (SecondPlayersPartAgain, 23.), each time from its first instruction to the
+// label where all its ways end.
+// The hat box also adds each player's push to his own count (+648 player 1, +660 player 2) to see who gets the hat's
+// hand-over; an extra player's push counts for player 2 there. With no player 2 the game's own code falls back to
+// player 1 (his handle +652 is empty then). The hat goes to the collection either way.
+// The waggle keeps the last stick it looked at in +352 / +356 (sub_82985CB0 doesn't count a jump of more than half the
+// way through the middle). An extra player whose stick rests would make every push of player 1 look like such a jump, so
+// each extra player has his own last stick here and the game's two words are put back after them.
+bool ExtraPlayersStickPush() { return SecondPlayersPartAgain(true); }
+
+bool ExtraPlayersWagglePush(PPCRegister& r31) {
+  thread_local uint32_t kept[2] = {};     // the game's own last stick, as players 1 and 2 left it
+  thread_local uint32_t last[4][2] = {};  // the extra players' last sticks, by control user
+  uint8_t* const base = Base();
+  const uint32_t at = r31.u32 + 352;
+  const uint32_t before = t_again_user;
+  const bool again = SecondPlayersPartAgain(true);
+  if (before == 0 && !again) return false;
+  uint32_t* const from = before == 0 ? kept : last[before & 3];
+  from[0] = Word(base, at);
+  from[1] = Word(base, at + 4);
+  const uint32_t* const to = again ? last[t_again_user & 3] : kept;
+  rex::memory::store_and_swap<uint32_t>(base + at, to[0]);
+  rex::memory::store_and_swap<uint32_t>(base + at + 4, to[1]);
+  return again;
+}
+
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;
   std::lock_guard lock(g_spots_mutex);
