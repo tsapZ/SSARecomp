@@ -3762,6 +3762,10 @@ bool ExtraPlayersRumbleAll(PPCRegister& r31) { return ToNextExtraUser(r31); }
 // 827734C0..827736FC); a player whose check sub_8276FEE8 (the same lookup, then a distance to the object) fails is
 // skipped. Found by the class list of two-player loops (2026-12-15). r30 is only the lookups' argument; after the loop the
 // function frees its list and returns.
+// Read again 2026-12-24: 0x6848DEB2 is "FireWeapon", 0xD5D636C1 "Trigger", and the handle sent along is the player to aim
+// at. So this makes the level's own weapons fire at players 3 and 4 too; it is no seat for a player. Level_018's class list
+// has no other turret for players than its cannons (lux::SpyroCannonBody; lux::FireTurret is in Level_003, 009, 014,
+// 034, 037 and 040), so the turrets of the report are most likely those.
 bool ExtraPlayersReadyAimFire(PPCRegister& r30) { return ToNextExtraUser(r30); }
 
 // ---- 36. Spore pods see players 3 and 4 too ------------------------------------------------------------------------
