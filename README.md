@@ -232,6 +232,9 @@ The banner and the button at the top are drawn by Core of Light's [`tools/make_b
 - **[skylanders-portal](https://github.com/TheBiemGamer/skylanders-portal)** by TheBiemGamer:
   the portal (software and USB), its overlay and the figure catalog, here in a fork with the
   shared portal and settings menus on top.
+- **[mitch030504](https://github.com/mitch030504)**: the native Vulkan renderer (*New Vulkan* in the settings),
+  added to the SDK in [this pull request](https://github.com/tsapZ/rexglue-sdk/pull/4), with our later changes on
+  top; also the Linux port.
 - **[morpheus284](https://github.com/morpheus284)**: the stone frame around the menus, cut from his Core of
   Light artwork, and the banner at the top, made from it (CC BY 4.0).
 - **[Laytonator2](https://github.com/Laytonator2)**: the PlayStation button prompts, drawn in the PS3's
