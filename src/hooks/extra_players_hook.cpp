@@ -3511,9 +3511,10 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
-// The line that asks a player in is wider than a panel and stands further inside: this much puts it into his free place
-// (measured in kit run ssa_p4_hudrow, where the panel's own move laid it over player 3's).
-constexpr float kRowJoinIn = 10.0f;
+// The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
+// two runs at 1600x900: 142 laid it over player 3's panel (left edge at 555), 10 over player 2's (1048); the free place is
+// between 790 and 1175, the line is 365 wide.
+constexpr float kRowJoinIn = 76.0f;
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
 constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
 constexpr uint32_t kExtraPage[kExtras] = {704, 708};  // a HUD's HUDpage_P1 / _P2: players 3 and 4's on the second one
