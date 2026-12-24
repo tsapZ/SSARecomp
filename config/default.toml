@@ -1607,11 +1607,12 @@ registers = ["r3", "r31"]
 # Island and Oilspill Island's starts, player 3 in the world with the level, no summon screen, no after-load give.
 # Safe: the spawn call is the game's own, on its own path; a number without a character is the game's own case (its
 # player 2 in a one-player game takes the same call). Where he isn't spawned so (the spread and player-1-alone paths),
-# the after-load give still brings him, as before.
+# the after-load give still brings him, as before. r1 is only read: the place's matrix of the pass before lies at r1+160
+# (part 48, so that he can be put back when the opening scene lets him sink).
 [[midasm_hook]]
 address = 0x8281F128
 name = "ExtraPlayersLevelStartOnePlace"
-registers = ["r31"]
+registers = ["r1", "r31"]
 jump_address_on_true = 0x8281F0F8
 
 # Extra players 32 (CoL #183, 2026-12-14): spinners (turned with the right stick) take players 3 and 4 too.

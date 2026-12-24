@@ -31,4 +31,8 @@ void RequestExtraToFirst(uint32_t user);
 // (extra_players_hook.cpp part 35: after a level's start he stood inside another player). From the game thread.
 void RequestExtraAside(uint32_t user);
 
+// An extra player (by his control user) to this place, at the next frame's GatherFrame, also in a cutscene
+// (extra_players_hook.cpp part 48: a scene let him sink). From the game thread.
+void RequestExtraToPlace(uint32_t user, float x, float y, float z);
+
 }  // namespace ssarecomp

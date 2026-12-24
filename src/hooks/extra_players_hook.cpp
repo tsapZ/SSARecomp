@@ -276,6 +276,19 @@ bool g_hold_next = false;   // 6.: the next player >= 3 character check reads 0 
 // The extra players' own state, one ExtraPlayer each: slot 0 is player 3 (control user 3), slot 1 player 4 (control
 // user 2, pad word and player index 4: kExtraUser / kExtraPlayer, research/ssa-4p-code-map.md). Each field was a player 3 global until 2026-12-09; the numbers
 // name the part that sets it.
+// 48.: what keeps him from sinking out of the level in a scene (SceneFloor).
+struct SceneFloorState {
+  uint32_t object = 0;       // the player this is about
+  float place[3] = {};       // where he belongs, and where he was a frame ago
+  float last[3] = {};
+  bool start = false;        // the place is the one the level's start gave him
+  int falls = 0;             // how often he sank from it
+  bool held = false;         // out of the physics until the scene is over, and which of the two flags are ours
+  bool our_flag = false, our_node_flag = false;
+  bool asked = false;        // the next big step is our own put-back
+  std::chrono::steady_clock::time_point asked_at{}, over_since{};
+};
+
 struct ExtraPlayer {
   // 8.: set right before his give, cleared when his figure leaves; atomic: the render-state hook (the ring's matrix)
   // reads it on another thread (code review 2026-12-05).
@@ -327,6 +340,9 @@ struct ExtraPlayer {
   // standing inside anyone (frame hook only).
   int64_t stack_seen_arm = 0;
   std::chrono::steady_clock::time_point stack_free_since{};
+  // 48.: where the level's start put him (written before start_spawn_ticks, on its thread), and his floor in scenes.
+  std::atomic<float> start_place[3] = {};
+  SceneFloorState floor;
 };
 constexpr int kExtras = 2;
 ExtraPlayer g_extras[kExtras];
@@ -3143,6 +3159,116 @@ void StartStackCheck(uint8_t* base, int slot, uint32_t third, bool cut, HandCloc
 }
 }  // namespace
 
+// ---- 48. Players 3 and 4 don't sink out of the level in a scene ------------------------------------------------------
+// A scene holds players 1 and 2 with a dummy each (lux::CinemaCharacterDummy), which takes them out of the physics;
+// nobody holds players 3 and 4. Mostly they simply stand where they are, but not where there is no floor under them. Kit
+// run ssa_p4_catapult (2026-12-24, Empire of Ice): the level's start put both on its start point at -22.4 26.1 6.19, where
+// everybody stands at 6.2 after the opening; through the whole opening they sank there at about 2.8 a second, to -180
+// (slowly, for the scene takes their speed away again and again). Kit run ssa_p4_dragon (Dragon's Peak): beside player 1's
+// place in a scene, from -107 to -147. Which of the two reasons it was in Empire of Ice, a start point a hair under the
+// floor (players 1 and 2 never stand on it there: the opening has them) or a floor that isn't there yet, the log says now:
+// - once somebody is lower than his place by kSunkAtStart (at a level's start) or kSunkInScene, he goes back to it, half
+//   a unit higher. A start point lies up to 1.1 over the floor in the levels measured. If that was all, he stands now.
+// - if he sinks again there is no floor: he is held there with sub_82822688, the call the game's own dummy and the cannon
+//   use (out of the physics; flag 4 in his +424, flag 2 in his node's +96), until the scene is over and player 1 is free;
+//   then he goes to player 1, as after a ride.
+// His place is where the level's start put him, or where he stood when the scene began; a step to the side or up, or
+// somebody moving him (more than kMovedAtOnce in one frame), makes the new spot his place.
+// Safe: only in a scene or in the wait after the level's start (29b.), only an extra player who has sunk already; players 1
+// and 2 are never touched, and the two flags are cleared only if they were set here. A seat (extra_seats.cpp) goes first.
+extern "C" void sub_82822688(PPCContext& __restrict ctx, uint8_t* base);  // a player out of the physics(player)
+namespace {
+constexpr float kSunkAtStart = 2.0f, kSunkInScene = 5.0f, kSunkWhileHeld = 0.5f, kMovedAtOnce = 3.0f;
+constexpr auto kPutBackGap = std::chrono::milliseconds(500);     // the move comes with the next frame
+constexpr auto kSceneOverFor = std::chrono::milliseconds(300);   // between two scenes he stays held
+constexpr auto kHeldAfterScene = std::chrono::seconds(10);       // and at most so long for player 1
+constexpr uint32_t kOutOfPhysics = 4, kNodeOutOfPhysics = 2, kNodeInCinema = 8;
+
+void SceneFloor(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t third, bool cut, bool waiting,
+                HandClock::time_point now) {
+  ExtraPlayer& extra = g_extras[slot];
+  SceneFloorState& floor = extra.floor;
+  const uint32_t node = HeapPointer(third) ? Word(base, third + 12) : 0;
+  if (!HeapPointer(node) || InArena(base) || InFrontEnd(base) || ssarecomp::HasSeat(third)) {
+    floor = {};
+    return;
+  }
+  const float at[3] = {WordFloat(base, node + 52), WordFloat(base, node + 56), WordFloat(base, node + 60)};
+  const auto here = [&] {
+    for (int k = 0; k < 3; ++k) floor.place[k] = at[k];
+  };
+  if (floor.object != third) {
+    floor = {};
+    floor.object = third;
+    here();
+    for (int k = 0; k < 3; ++k) floor.last[k] = at[k];
+    if (waiting) {  // he has perhaps sunk already: the place the level's start gave him
+      const float x = extra.start_place[0].load(), y = extra.start_place[1].load(), z = extra.start_place[2].load();
+      if (std::hypot(at[0] - x, at[1] - y) < 1.0f && z > at[2]) {
+        floor.place[2] = z;
+        floor.start = true;
+      }
+    }
+  }
+  const float step = std::hypot(at[0] - floor.last[0], at[1] - floor.last[1], at[2] - floor.last[2]);
+  for (int k = 0; k < 3; ++k) floor.last[k] = at[k];
+  const uint32_t first = PlayerOfUser(base, 0);
+  const uint32_t first_node = HeapPointer(first) && first != third ? Word(base, first + 12) : 0;
+  const bool first_free =
+      HeapPointer(first_node) && !HeldBack(base, first) && (Word(base, first_node + 96) & kNodeInCinema) == 0;
+  if (!cut && !waiting) {
+    if (!floor.held) {
+      here();
+      floor.start = false;
+      floor.falls = 0;
+      return;
+    }
+    if (floor.over_since == HandClock::time_point{}) floor.over_since = now;
+    const auto over = now - floor.over_since;
+    if (over >= kSceneOverFor && (first_free || over >= kHeldAfterScene)) {
+      if (floor.our_flag) ssarecomp::guest::Store(base, third + 424, Word(base, third + 424) & ~kOutOfPhysics);
+      if (floor.our_node_flag) ssarecomp::guest::Store(base, node + 96, Word(base, node + 96) & ~kNodeOutOfPhysics);
+      REXLOG_INFO("Extra players: the scene is over, player {} is free again and goes to player 1", kExtraPlayer[slot]);
+      ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
+      floor = {};
+      return;
+    }
+  } else {
+    floor.over_since = {};
+  }
+  if (step > kMovedAtOnce) {
+    if (!floor.asked) {  // not by us
+      here();
+      floor.start = false;
+      floor.falls = 0;
+    }
+    floor.asked = false;
+  } else if (at[2] > floor.place[2] || std::hypot(at[0] - floor.place[0], at[1] - floor.place[1]) > 1.0f) {
+    here();
+  }
+  const float sunk = floor.place[2] - at[2];
+  const float allowed = floor.held ? kSunkWhileHeld : floor.start && !(first_free && !cut) ? kSunkAtStart : kSunkInScene;
+  if (sunk > allowed && now - floor.asked_at >= kPutBackGap) {
+    floor.asked_at = now;
+    if (!floor.held && ++floor.falls >= 2) {
+      floor.held = true;
+      floor.our_flag = (Word(base, third + 424) & kOutOfPhysics) == 0;
+      floor.our_node_flag = (Word(base, node + 96) & kNodeOutOfPhysics) == 0;
+    }
+    floor.asked = sunk > kMovedAtOnce;  // the way back counts as a move then
+    ssarecomp::RequestExtraToPlace(kExtraUser[slot], floor.place[0], floor.place[1],
+                                   floor.place[2] + (floor.held ? 0.0f : 0.5f));
+    REXLOG_INFO("Extra players: player {} sank {:.1f} under his place {:.1f} {:.1f} {:.1f} {}; {}", kExtraPlayer[slot], sunk,
+                floor.place[0], floor.place[1], floor.place[2], floor.start ? "at the level's start" : "in a scene",
+                floor.held ? "no floor there, held until the scene is over" : "back to it");
+  }
+  if (floor.held) {
+    ssarecomp::guest::GuestCalls call(ctx, base);
+    call(sub_82822688, third);
+  }
+}
+}  // namespace
+
 REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
   const auto now = HandClock::now();
@@ -3153,8 +3279,11 @@ REX_HOOK_RAW(sub_827EF120) {
     extra.coop_pending = false;
     if (!On() || !extra.player || extra.resting) {
       extra.cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
+      extra.floor = {};            // 48.
       continue;
     }
+    // 48., from his first frame in the level on: he sinks at once.
+    SceneFloor(ctx, base, slot, PlayerOfUser(base, kExtraUser[slot]), cut, extra.start_spawn_ticks.load() != 0, now);
     if (!extra.present || now - extra.present_since < kThirdSettle) {
       extra.cut_apart_since = {};
       continue;
@@ -3953,7 +4082,9 @@ REX_HOOK_RAW(sub_826BBBE0) {
 // review 2026-12-10): its body turns r31 into a sideways offset (float(r31) * f31 - f30), so numbers 3 and 4 would
 // stand well past player 2; there player 3 still comes through the after-load give. The hook can run off the main
 // thread, so it reads only atomics and the guest's memory and leaves the frame hook a time (start_spawn_ticks).
-bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
+// 48. also takes the place itself from the pass before: its matrix is at r1+160 (position +36), made by sub_8213F118 and
+// handed to the spawn as r5.
+bool ExtraPlayersLevelStartOnePlace(PPCRegister& r1, PPCRegister& r31) {
   if (r31.u32 < 2 || !On() || !AnyExtraPlaying()) return false;
   uint8_t* const base = Base();
   if (InFrontEnd(base) || InArena(base)) return false;
@@ -3966,6 +4097,7 @@ bool ExtraPlayersLevelStartOnePlace(PPCRegister& r31) {
     if (next == 0 || number < next) next = number, next_slot = slot;
   }
   if (next == 0) return false;
+  for (int k = 0; k < 3; ++k) g_extras[next_slot].start_place[k].store(WordFloat(base, r1.u32 + 196 + 4 * k));  // 48.
   g_extras[next_slot].start_spawn_ticks.store(HandClock::now().time_since_epoch().count());  // 29b.
   g_extras[next_slot].stack_check_ticks.store(HandClock::now().time_since_epoch().count());  // 35.
   REXLOG_INFO("Extra players: player {} comes with the level's start (its own spawn, no summon)", next);

@@ -120,6 +120,8 @@ std::atomic<uint32_t> g_main_state{0};
 std::atomic<uint32_t> g_pending{0};  // the presser's guest user + 1; 0: nothing to do
 std::atomic<uint32_t> g_follow{0};   // RequestExtraToFirst: bit u: user u's player to player 1 at the next frame
 std::atomic<uint32_t> g_aside{0};    // RequestExtraAside: bit u: user u's player one step aside at the next frame
+std::atomic<uint32_t> g_to_place{0};  // RequestExtraToPlace: bit u: user u's player to g_place[u] at the next frame
+float g_place[4][3];
 
 uint32_t Load32(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
 void Store32(uint8_t* base, uint32_t address, uint32_t value) {
@@ -224,6 +226,12 @@ void InstallGather() {
 
 void RequestExtraToFirst(uint32_t user) {
   if (user < 32) g_follow.fetch_or(1u << user, std::memory_order_relaxed);
+}
+
+void RequestExtraToPlace(uint32_t user, float x, float y, float z) {
+  if (user >= 4) return;
+  g_place[user][0] = x, g_place[user][1] = y, g_place[user][2] = z;
+  g_to_place.fetch_or(1u << user, std::memory_order_relaxed);
 }
 
 void RequestExtraAside(uint32_t user) {
@@ -362,6 +370,21 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
         "return string.format('to %.2f %.2f %.2f', x, y, z)";
     REXLOG_INFO("Extra players: player {} to player 1 after a cutscene left him: {}", PlayerNumber(user),
                 RunChunk(ctx, base, follow));
+  }
+  // 48. (extra_players_hook.cpp): an extra player who sank out of the level in a scene back to his place. The follow's
+  // checks; a request that fails them is dropped (it comes again after half a second while he still sinks).
+  const uint32_t place_users = g_to_place.load(std::memory_order_relaxed) ? g_to_place.exchange(0) : 0;
+  for (uint32_t user = 2; user < 4 && place_users; ++user) {
+    if (!(place_users & (1u << user))) continue;
+    if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) continue;
+    const std::string back = fmt::format(
+        "local got, p = pcall(player_obj, {}) "
+        "if not got or not p then return 'no such player' end "
+        "p.position({:.3f}, {:.3f}, {:.3f}) "
+        "return 'done'",
+        user, g_place[user][0], g_place[user][1], g_place[user][2]);
+    const std::string answer = RunChunk(ctx, base, back);
+    if (answer != "done") REXLOG_INFO("Extra players: player {} back to his place: {}", PlayerNumber(user), answer);
   }
   // 35. (extra_players_hook.cpp): an extra player who stands inside another player after the level's start steps
   // aside: of eight spots 1.5 round his own place the one farthest from the others, 0.5 up, so he drops onto the
