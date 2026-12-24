@@ -52,6 +52,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "game/portal_prompt_watch.h"
+#include "hooks/extras.h"
 #include "hooks/gather_hook.h"
 #include "portal_rex/extra_player_hud.h"
 #include "portal_rex/network_pad.h"
@@ -1100,6 +1101,32 @@ uint32_t ExtraObject(uint8_t* base, int slot) {
   if (!third || PlayerOfUser(base, 0) == third || PlayerOfUser(base, 1) == third) return 0;
   if (PlayableExtras() > 1 && PlayerOfUser(base, kExtraUser[1]) == third) return 0;
   return third;
+}
+
+// ---- 39. The cannon view: players 3 and 4 have no seat -------------------------------------------------------------
+// The cannon parts have two seats (lux::SpyroCannonBody keeps a control handle for player 1 and one for player 2,
+// sub_82777518 827776E0), so players 3 and 4 stood outside the picture and lost one Skylander after another (Discord
+// auraoflucario991, 2026-12-20). While the game shows the cannon view (kHudPlayersHidden) their health doesn't go down;
+// it can still go up (food, a swapped figure). Nothing else changes for them, and players 1 and 2 are left alone.
+float g_cannon_health[kExtras] = {};  // what he has at least while the view is on; 0: the view is off or he is not in
+
+void HoldHealthInCannonView(uint8_t* base, int slot, uint32_t object) {
+  float& held = g_cannon_health[slot];
+  const uint32_t at = object && Word(base, kGameState) == 2 && base[kHudPlayersHidden] != 0
+                          ? ssarecomp::SkylanderHealthAddress(base, object)
+                          : 0;
+  if (!at) {
+    held = 0.0f;
+    return;
+  }
+  const float now = rex::memory::load_and_swap<float>(base + at);
+  if (!(now >= 0.0f && now < 100000.0f)) return;
+  if (held == 0.0f) REXLOG_INFO("Extra players: cannon view, player {} keeps {:.0f} health", kExtraPlayer[slot], now);
+  if (now < held) {
+    rex::memory::store_and_swap<float>(base + at, held);
+  } else {
+    held = now;
+  }
 }
 
 // An extra player's object deleted as the world bounds check deletes an object (sub_82842F08: sub_82856AA8() for the
@@ -2396,6 +2423,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
     }
     EndExtraRestScreen(ctx, base, mgr, slot);
     UpdateExtraHud(base, mgr, slot, object);
+    HoldHealthInCannonView(base, slot, object);
     // "Seen" only while a figure is his: right after its figure left, the deleted player stays in the list for a few
     // frames, and a "seen" from then made the next give look like one after a level load (a second give and spawn,
     // 2026-12-04 port test: players 1 and 2 were gone after it).

@@ -94,6 +94,11 @@ void KeepHealthFull(uint8_t* base) {
 
 namespace ssarecomp {
 
+uint32_t SkylanderHealthAddress(uint8_t* base, uint32_t player_object) {
+  const uint32_t health = HeapPointer(player_object) ? HealthComponent(base, player_object) : 0;
+  return health ? health + kHealth : 0;
+}
+
 void ApplyExtras(uint8_t* base) {
   if (REXCVAR_GET(cheat_no_health_loss)) KeepHealthFull(base);
 }
