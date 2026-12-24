@@ -327,6 +327,8 @@ struct ExtraPlayer {
   bool rest_screen_ended = false;  // 18.: the "needs a rest" screen was ended for him once
   std::chrono::steady_clock::time_point apart_since{}, coop_teleport_sent{};  // 20.: the co-op teleport
   std::chrono::steady_clock::time_point cut_apart_since{}, cut_follow_sent{};  // the follow after a cutscene
+  bool cut_followed = false;  // 29c.: moved in this scene, and the time since it is over
+  std::chrono::steady_clock::time_point cut_over_since{};
   // 31./29b.: when the level's start spawned him (steady_clock ticks, 0 none; set there, maybe off the main thread),
   // and since when play has run on after it (no cutscene, player 1 not held).
   std::atomic<int64_t> start_spawn_ticks{0};
@@ -3058,9 +3060,47 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
   if (extra.cut_apart_since == HandClock::time_point{}) extra.cut_apart_since = now;
   if (now - extra.cut_apart_since < kApartFor || now - extra.cut_follow_sent < kCoopTeleportGap) return;
   extra.cut_follow_sent = now;
+  extra.cut_followed = true;  // 29c.
   REXLOG_INFO("Extra players: a cutscene left player {} behind; asking to move him to player 1", kExtraPlayer[slot]);
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
+// 29c. The follow puts him where player 1 stands in the middle of the scene, and the scene may move player 1 on once more
+// before it ends, less far than the leash. Kit run ssa_p4_openings_b (2026-12-24): after the opening of Level_032 player 3
+// stood 25.7 away and 8 higher than player 1, player 4 beside him; nothing brought him over. So once, when a scene in
+// which part 29 moved him has been over for kLeftOverAfter and players 1 and 2 are free: when he is more than
+// kLeftOverGround or kLeftOverHeight from both, he goes to player 1 again. That is before anybody has walked off far.
+constexpr auto kLeftOverAfter = std::chrono::milliseconds(500);
+constexpr float kLeftOverGround = 10.0f, kLeftOverHeight = 4.0f;
+
+bool FurtherThan(uint8_t* base, uint32_t a, uint32_t b, float ground, float height) {
+  const uint32_t ta = Word(base, a + 12), tb = Word(base, b + 12);
+  if (!HeapPointer(ta) || !HeapPointer(tb)) return false;
+  return std::hypot(WordFloat(base, tb + 52) - WordFloat(base, ta + 52), WordFloat(base, tb + 56) - WordFloat(base, ta + 56)) >
+             ground ||
+         std::fabs(WordFloat(base, tb + 60) - WordFloat(base, ta + 60)) > height;
+}
+
+void AfterScene(uint8_t* base, int slot, uint32_t third, bool cut, HandClock::time_point now) {
+  ExtraPlayer& extra = g_extras[slot];
+  const uint32_t first = PlayerOfUser(base, 0), second = PlayerOfUser(base, 1);
+  const auto here = [&](uint32_t player) { return HeapPointer(player) && player != third; };
+  // In a scene, or somebody still held: later.
+  if (cut || !here(first) || HeldBack(base, first) || HeldBack(base, third) || (here(second) && HeldBack(base, second)) ||
+      !ssarecomp::ExtraMovesTaken(base)) {
+    extra.cut_over_since = {};
+    return;
+  }
+  if (extra.cut_over_since == HandClock::time_point{}) extra.cut_over_since = now;
+  if (now - extra.cut_over_since < kLeftOverAfter) return;
+  extra.cut_followed = false;
+  extra.cut_over_since = {};
+  if (!FurtherThan(base, third, first, kLeftOverGround, kLeftOverHeight)) return;
+  if (here(second) && !FurtherThan(base, third, second, kLeftOverGround, kLeftOverHeight)) return;
+  REXLOG_INFO("Extra players: the scene is over and player {} is not beside player 1; asking to move him there",
+              kExtraPlayer[slot]);
+  ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
+}
+
 // 29b. But not when the level's start spawned him (31.): he then stands at the level's real start, while a level's
 // opening parks players 1/2 somewhere else and moves them to the start when it ends (or is skipped). Kit run lsreg
 // (2026-12-10, Shattered Island): 1.8 s after the load player 3 stood at 90.0 -43.3 10.6, players 1/2 parked at 9.3
@@ -3295,6 +3335,7 @@ REX_HOOK_RAW(sub_827EF120) {
     extra.coop_pending = false;
     if (!On() || !extra.player || extra.resting) {
       extra.cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
+      extra.cut_followed = false;  // 29c.
       ForgetFloor(ctx, base, slot);  // 48.
       continue;
     }
@@ -3318,6 +3359,7 @@ REX_HOOK_RAW(sub_827EF120) {
     } else {
       extra.cut_apart_since = {};
     }
+    if (extra.cut_followed && !extra.floor.held && HeapPointer(third)) AfterScene(base, slot, third, cut, now);  // 29c.
     StartStackCheck(base, slot, third, cut, now);  // 35.
     if (!HeapPointer(third) || cut || base[kHudPlayersHidden] != 0 || InArena(base) ||
         InFrontEnd(base) || HeldBack(base, third) || extra.floor.held) {
