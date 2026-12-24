@@ -31,6 +31,8 @@
 #include <rex/logging.h>
 #include <rex/memory/utils.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
+#include <rex/thread/mutex.h>
 
 #include "game/ui_images.h"
 #include "portal/save_medals.h"
@@ -151,6 +153,10 @@ bool MakeTextures() {
     std::memcpy(normal + i, kFlat, sizeof(kFlat));
   }
   std::memset(normal + kMap[kNormal].bytes, 0, kMap[kSpecular].bytes);
+  // The renderer may still have an older texture's bytes of this place (memory the game freed) and doesn't see a write
+  // through TranslatePhysical: told as xfile.cpp does after reading a file.
+  memory->TriggerPhysicalMemoryCallbacks(rex::thread::global_critical_region::AcquireDirect(), block, total, true,
+                                         true);
   g_physical[kNormal] = physical + kMap[kColour].bytes;
   g_physical[kSpecular] = g_physical[kNormal] + kMap[kNormal].bytes;
   g_physical[kColour] = physical;
