@@ -3280,6 +3280,7 @@ bool GameHudForThird() { return g_hud2 != 0; }
 
 constexpr uint32_t kJoinItems[kExtras] = {0xB8BC1D46u, 0x81312183u};  // crc32("P1_JoinMSG"), crc32("P2_JoinMSG")
 constexpr uint32_t kJoinPlates[kExtras] = {0xE747AA35u, 0x90409AA3u};  // crc32("HintsMessageBox03"), crc32("..02")
+constexpr float kJoinPlateWider = 1.2f, kJoinPlateHigher = 1.3f;      // two lines on a plate made for one
 constexpr uint32_t kJoinShowAnim = 0xB561EFE6u;                       // crc32("Show_JoinMSG")
 constexpr uint32_t kJoinHideAnim = 0x73B3E8D4u;                       // crc32("Hide_JoinMSG")
 constexpr uint32_t kItemText = 432;                                   // an item's text object
@@ -3676,6 +3677,19 @@ REX_HOOK_RAW(sub_82255C78) {
   if (g_hud2_drawing && HeapPointer(ctx.r3.u32) &&
       rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 820) < kScreenBottom)
     return;
+  if (g_hud2_drawing && ctx.r3.u32 && (ctx.r3.u32 == g_join_shown[0].plate || ctx.r3.u32 == g_join_shown[1].plate)) {
+    // Its matrix (+768, rows; the last one is its place) for this draw: the x and y rows longer, put back after.
+    uint8_t* const rows = base + ctx.r3.u32 + 768;
+    uint8_t was[32];
+    std::memcpy(was, rows, sizeof(was));
+    for (uint32_t i = 0; i < 8; ++i) {
+      const float by = i < 4 ? kJoinPlateWider : kJoinPlateHigher;
+      rex::memory::store_and_swap<float>(rows + 4 * i, rex::memory::load_and_swap<float>(rows + 4 * i) * by);
+    }
+    __imp__sub_82255C78(ctx, base);
+    std::memcpy(rows, was, sizeof(was));
+    return;
+  }
   const uint32_t page = ctx.r4.u32;
   const int hud = g_hud2_drawing ? 1 : 0;
   const int panel = !ctx.r3.u32                          ? -1
