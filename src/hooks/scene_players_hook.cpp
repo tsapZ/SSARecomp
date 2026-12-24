@@ -136,12 +136,17 @@ struct ActorLoop {
 };
 thread_local ActorLoop t_loop;
 
-bool TakeTurn(int slot, int actor, float gap, PPCRegister& r26, PPCRegister& r24, PPCRegister& r30) {
+// The loop reads its constants through r25, which it loads anew at 0x827C5C14 for each actor (from r1+240, written once at
+// the start of the function). The way back lands behind that, and an actor who is no player leaves his own object in r25.
+constexpr uint32_t kLoopConstants = 0x820A5E40;
+
+bool TakeTurn(int slot, int actor, float gap, PPCRegister& r26, PPCRegister& r25, PPCRegister& r24, PPCRegister& r30) {
   t_loop.done[slot] = true;
   if (!ssarecomp::SceneTakesExtra(slot)) return false;
   t_loop.slot = slot;
   t_loop.gap = gap;
   r26.u64 = ssarecomp::kExtraSlotUser[slot];
+  r25.u64 = kLoopConstants;
   r24.u64 = t_loop.animation[actor];
   r30.u64 = t_loop.name[actor];
   return true;
@@ -167,23 +172,23 @@ void SceneActorSeen(uint32_t index, uint32_t animation, uint32_t name) {
 }
 
 // At 0x827C6CA8, where every actor of the loop ends: true sends it back to 0x827C5C78 for the extra player.
-bool SceneActorDone(PPCRegister& r26, PPCRegister& r24, PPCRegister& r30) {
+bool SceneActorDone(PPCRegister& r26, PPCRegister& r25, PPCRegister& r24, PPCRegister& r30) {
   const int actor = t_loop.actor;
   t_loop.actor = -1;
   t_loop.slot = -1;
   if (actor < 0 || t_loop.done[actor]) return false;
-  return TakeTurn(actor, actor, kGap, r26, r24, r30);
+  return TakeTurn(actor, actor, kGap, r26, r25, r24, r30);
 }
 
 // At 0x827C6CC8, after the last actor: an extra player whose partner has no actor in this scene walks behind the other
 // pair's. Afterwards the loop comes here again through 0x827C6CA8 (its counter is past the end).
-bool SceneActorsDone(PPCRegister& r26, PPCRegister& r24, PPCRegister& r30) {
+bool SceneActorsDone(PPCRegister& r26, PPCRegister& r25, PPCRegister& r24, PPCRegister& r30) {
   t_loop.slot = -1;
   for (int slot = 0; slot < ssarecomp::kExtraSlots; ++slot) {
     if (t_loop.done[slot]) continue;
     const int actor = t_loop.animation[0] ? 0 : 1;
     if (!t_loop.animation[actor]) return false;  // no players in this scene
-    if (TakeTurn(slot, actor, 2 * kGap, r26, r24, r30)) return true;
+    if (TakeTurn(slot, actor, 2 * kGap, r26, r25, r24, r30)) return true;
   }
   return false;
 }
