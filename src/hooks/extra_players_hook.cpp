@@ -3491,9 +3491,18 @@ struct JoinSpot {
 };
 JoinSpot g_join_spots[4];  // by user
 
-// Another player within kRoom of a place.
+// Another player within kRoom of a place. One who is still looking himself doesn't count: the game puts him on every place
+// it tries, so he only seems to stand there. With player 2 beside the first place, players 3 and 4 both looked on in the
+// same frames, 10 degrees (0.9) apart, and each found every place taken by the other, all the way round; then both went back to
+// the first one, inside each other (kit run ssa_p4_teleport, 2026-12-24, beside the cannon in Level_021). The first to find
+// a place stands on it from then on and the other goes on from there.
+constexpr auto kStillLooking = std::chrono::milliseconds(250);  // a try comes every frame
+
 bool PlaceTaken(uint8_t* base, uint32_t player, float x, float y, float z) {
+  const auto now = HandClock::now();
   for (const uint32_t user : {0u, 1u, 2u, 3u}) {
+    const JoinSpot& his = g_join_spots[user];
+    if (his.tries && !his.take && now - his.seen < kStillLooking) continue;
     const uint32_t other = PlayerOfUser(base, user);
     const uint32_t node = HeapPointer(other) && other != player ? Word(base, other + 12) : 0;
     if (!HeapPointer(node)) continue;
