@@ -561,7 +561,7 @@ begin
 
   ResolutionScaleLabel := TNewStaticText.Create(SettingsPage);
   ResolutionScaleLabel.Parent := SettingsPage.Surface;
-  ResolutionScaleLabel.Caption := 'Internal resolution, 1-8 (2 recommended, 1 = as on the console):';
+  ResolutionScaleLabel.Caption := 'Resolution, 1-8 (2 recommended, 1 = as on the console):';
   ResolutionScaleLabel.Top := ResolutionCombo.Top + ResolutionCombo.Height + 16;
 
   ResolutionScaleEdit := TNewEdit.Create(SettingsPage);
