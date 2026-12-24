@@ -3842,6 +3842,37 @@ bool ExtraPlayersLockHold(PPCRegister& r30) { return ToNextExtraUser(r30); }
 
 bool ExtraPlayersLockTurner(PPCRegister& r31) { return ToNextExtraUser(r31); }
 
+// ---- 43. Teleporters take players 3 and 4 along --------------------------------------------------------------------
+// lux::TeleportTrigger and lux::SpyroTeleportTrigger (nearly every level) with their byte +164 set move every player, not
+// only the one who touched them. Two loops over sub_82821220(counter) for 0 and 1:
+// - sub_829491E0 (SpyroTeleportTrigger's trigger event, r30, top 0x829492CC) puts each player into the trigger's list
+//   (+188); its state machine sub_82949728 stops, fades out, fades in and frees whoever is in that list, any number of
+//   them.
+// - sub_8297BD90 (the placing itself, both classes, r28, top 0x8297BE2C) puts each player at the target with
+//   sub_82825540, player 2 a step of 1.5 beside player 1 along the target's side axis.
+// Players 3 and 4 stayed where they were. The co-op teleport (20.) only fetches somebody who is more than about 25 away
+// on the ground or 15 up or down, so after a short jump they stood behind the wall or the gap for good.
+// The game would put each further player one more step to the same side (3 and 4.5), maybe over the edge of the place: here
+// player 4 stands a step in front of player 1 and player 3 a step to his other side. The loop reads the place from
+// r1+88..96 and the target's matrix lies untouched at r1+208..255 (side axis +0, facing +12, position +36; both axes are
+// brought to length 1 as the game does). Both counters are only the lookup's argument and not read after the loop.
+bool ExtraPlayersTeleportList(PPCRegister& r30) { return ToNextExtraUser(r30); }
+
+bool ExtraPlayersTeleportPlace(PPCRegister& r1, PPCRegister& r28) {
+  if (!ToNextExtraUser(r28)) return false;
+  uint8_t* const base = Base();
+  const uint32_t matrix = r1.u32 + 208;
+  const bool third = r28.u32 == kExtraUser[0];
+  const uint32_t axis = matrix + (third ? 0 : 12);
+  const float x = WordFloat(base, axis), y = WordFloat(base, axis + 4), z = WordFloat(base, axis + 8);
+  const float length = std::sqrt(x * x + y * y + z * z);
+  const float step = length > 1e-4f ? (third ? -1.5f : 1.5f) / length : 0.0f;
+  rex::memory::store_and_swap<float>(base + r1.u32 + 88, WordFloat(base, matrix + 36) + x * step);
+  rex::memory::store_and_swap<float>(base + r1.u32 + 92, WordFloat(base, matrix + 40) + y * step);
+  rex::memory::store_and_swap<float>(base + r1.u32 + 96, WordFloat(base, matrix + 44) + z * step);
+  return true;
+}
+
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;
   std::lock_guard lock(g_spots_mutex);

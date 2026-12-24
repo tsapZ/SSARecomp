@@ -1821,6 +1821,26 @@ name = "ExtraPlayersLockTurner"
 registers = ["r31"]
 jump_address_on_true = 0x8273C878
 
+# Extra players 43 (2026-12-24): teleporters that take every player (byte +164 of lux::TeleportTrigger and
+# lux::SpyroTeleportTrigger) left players 3 and 4 behind. sub_829491E0 lists the players to be stopped and faded (r30,
+# compare 0x82949334), sub_8297BD90 puts them at the target (r28, compare 0x8297BF34, after the loop's addi). Both
+# loops go on with the extra players as part 25; the second hook also writes the place for the next pass to r1+88..96,
+# where the loop reads it (its own step would put them 3 and 4.5 to the side). Found with two_player_loops.py and the two
+# classes' vtables (slot 6). Safe: the counters are only the lookup's argument and not read after the loops, the list is
+# a linked one of any length, and the target's matrix at r1+208..255 is written once before the loop and only read
+# after; with no extra player nothing changes.
+[[midasm_hook]]
+address = 0x82949334
+name = "ExtraPlayersTeleportList"
+registers = ["r30"]
+jump_address_on_true = 0x829492CC
+
+[[midasm_hook]]
+address = 0x8297BF34
+name = "ExtraPlayersTeleportPlace"
+registers = ["r1", "r28"]
+jump_address_on_true = 0x8297BE2C
+
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
 # sub_82821220 lookups); for anybody else it starts none. 0x828BCEC8 is the compare right after that byte's load into r11
