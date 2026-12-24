@@ -52,6 +52,7 @@
 #include <rex/system/kernel_state.h>
 
 #include "game/portal_prompt_watch.h"
+#include "hooks/extra_players_hook.h"
 #include "hooks/extras.h"
 #include "hooks/gather_hook.h"
 #include "portal_rex/extra_player_hud.h"
@@ -1106,9 +1107,10 @@ uint32_t ExtraObject(uint8_t* base, int slot) {
   return third;
 }
 
-// ---- 39. The cannon view: players 3 and 4 have no seat -------------------------------------------------------------
-// The cannon parts have two seats (lux::SpyroCannonBody keeps a control handle for player 1 and one for player 2,
-// sub_82777518 827776E0), so players 3 and 4 stood outside the picture and lost one Skylander after another (Discord
+// ---- 39. The cannon view: players 3 and 4 can't be hurt ------------------------------------------------------------
+// The cannon parts have two seats (lux::SpyroCannonBody makes a dummy for player 1 and one for player 2, sub_82777518
+// 827776E0). Players 3 and 4 shoot too by cannon_seats_hook.cpp, but their Skylanders stay where they stood: outside
+// the picture, where they lost one Skylander after another (Discord
 // auraoflucario991, 2026-12-20). While the game shows the cannon view (kHudPlayersHidden) their health is full at every
 // frame's start: the hurt function (sub_828279A0) kills inside the hit, so keeping only what he came with would still
 // let a weak one fall. When the view ends he gets back what he came with, so the cannon heals nobody. Players 1 and 2 are
@@ -3839,6 +3841,33 @@ bool ExtraPlayersHealingItem(PPCRegister& item) {
   g_line_remap = true;
   return true;
 }
+
+// What cannon_seats_hook.cpp asks (extra_players_hook.h).
+namespace ssarecomp {
+
+static_assert(kExtraSlots == kExtras && kExtraSlotUser[0] == kExtraUser[0] && kExtraSlotUser[1] == kExtraUser[1]);
+
+bool ExtraPlayersOn() { return On(); }
+
+uint32_t ExtraPlayerInPlay(uint8_t* base, int slot) {
+  if (!On() || !g_extras[slot].player || g_extras[slot].resting) return 0;
+  return PlayerOfUser(base, kExtraUser[slot]);  // as sub_82821220 finds him, so not ExtraObject's third in the list
+}
+
+PlayerLookupScope::PlayerLookupScope(uint32_t instead_of_0, uint32_t instead_of_1)
+    : was_on_(g_line_remap), was_{g_line_index[0], g_line_index[1]} {
+  g_line_index[0] = instead_of_0;
+  g_line_index[1] = instead_of_1;
+  g_line_remap = true;
+}
+
+PlayerLookupScope::~PlayerLookupScope() {
+  g_line_remap = was_on_;
+  g_line_index[0] = was_[0];
+  g_line_index[1] = was_[1];
+}
+
+}  // namespace ssarecomp
 
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
   if (user >= 4) return std::nullopt;

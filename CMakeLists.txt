@@ -68,6 +68,7 @@ set(SSARECOMP_SOURCES
     src/hooks/attribute_cheats_hook.cpp
     src/hooks/extras.cpp
     src/hooks/extra_players_hook.cpp
+    src/hooks/cannon_seats_hook.cpp
     src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/last_accolade_hook.cpp

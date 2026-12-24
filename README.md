@@ -93,7 +93,7 @@ The setup isn't signed, so Windows may say "Windows protected your PC": click **
   a fourth one plays as player 4. Player 3 plays with the third controller and player 4 with the fourth, or pick
   them in the Players menu (L3 + R3, F9). They have their own panels and rings, sit out arena battles, and a Skylander of
   theirs that needs a rest waits until it is swapped. To join, press A on your controller once players 1 and 2 are in, then
-  pick a Skylander. The cannon parts have two seats: players 3 and 4 watch there and can't lose health.
+  pick a Skylander. In the cannon parts players 3 and 4 shoot along and can't lose health.
 - **Skip any movie:** Start ends the movie that is playing (F4 > Game: off, or A instead).
 - **A settings menu** in the game ([every setting explained](docs/settings.md)): graphics, frame rate, language, portal, controls, and *Extras*
   (no health loss, full gold, always crit, elemental power everywhere, gold and XP multipliers; off by
