@@ -94,7 +94,7 @@ The setup isn't signed, so Windows may say "Windows protected your PC": click **
   them in the Players menu (L3 + R3, F9). They have their own panels and rings, sit out arena battles, and a Skylander of
   theirs that needs a rest waits until it is swapped. To join, press A on your controller once players 1 and 2 are in, then
   pick a Skylander. In the cannon parts players 3 and 4 shoot along and can't lose health; on the rides
-  (the Lava Walker, the trains, the catapult, the dragons) they sit out and are back beside player 1 afterwards.
+  (the Lava Walker, the trains, the catapult, the dragons, the ship) they sit out and are back beside player 1 afterwards.
 - **Skip any movie:** Start ends the movie that is playing (F4 > Game: off, or A instead).
 - **A settings menu** in the game ([every setting explained](docs/settings.md)): graphics, frame rate, language, portal, controls, and *Extras*
   (no health loss, full gold, always crit, elemental power everywhere, gold and XP multipliers; off by

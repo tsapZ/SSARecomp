@@ -42,6 +42,9 @@ bool InArena(uint8_t* base);           // extra_players_hook.cpp: one of Battle 
 bool ThirdPlayerIn();                  // extra_players_hook.cpp: an extra player given and not left
 bool FourPlayers();                    // extra_players_hook.cpp: a fourth figure can play (player 4, user 2)
 bool SessionScreenUp(uint8_t* base);   // extra_players_hook.cpp: a join or a needs-rest screen up
+namespace ssarecomp {
+bool AnySeat();                        // extra_seats.cpp: player 3 or 4 is held in the cannon or on a ride
+}
 
 REXCVAR_DEFINE_STRING(gather_buttons, "back+ls", "Portal",
                       "Controller buttons that bring every other player to the one who pressed them (with a third "
@@ -434,6 +437,12 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   }
   if (base[kPlayersHidden] != 0) {
     REXLOG_INFO("Gather: player {} pressed it in a cannon; nobody moved", PlayerNumber(user));
+    return;
+  }
+  // A ride doesn't set kPlayersHidden, but it holds players 1 and 2, and players 3 and 4 have their seats (rides_hook.cpp):
+  // a move would take the hidden Skylanders out of their places.
+  if (AnySeat()) {
+    REXLOG_INFO("Gather: player {} pressed it on a ride; nobody moved", PlayerNumber(user));
     return;
   }
   const std::string code = fmt::format(
