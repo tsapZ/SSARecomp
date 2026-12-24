@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -194,8 +195,18 @@ std::vector<std::string> AllGems() {
   return out;
 }
 
+// Which gem of a level with two: "UPGRADE_Lv12" = 1 in the save's group for the whole game, the number the Skylander's
+// toy id (the names stand in the levels' files). In five players' finished saves the flags agree with the levels' counts
+// but for four gems, so the count stays what decides whether one was found.
+bool GemFlag(std::span<const uint8_t> slot, int toy) {
+  char name[16];
+  std::snprintf(name, sizeof(name), "UPGRADE_Lv%02d", toy);
+  return skylanders::portal::GroupItem(slot, skylanders::portal::NameCrc32("SpyroGlobalLevelGameDataSet"),
+                                       skylanders::portal::NameCrc32(name)) != 0;
+}
+
 // The Soul Gems a slot holds, with no side effects (Core of Light's cache, CoL #214): per level its count of the
-// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B", the save doesn't say which.
+// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B" when GemFlag can't say which.
 std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&, std::span<const uint8_t> slot) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
@@ -211,7 +222,8 @@ std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&,
       out.push_back(a);
       out.push_back(b);
     } else {
-      out.push_back(a + "|" + b);
+      const bool has_a = GemFlag(slot, l.toys[0]), has_b = GemFlag(slot, l.toys[1]);
+      out.push_back(has_a == has_b ? a + "|" + b : has_a ? a : b);
     }
   }
   return out;
