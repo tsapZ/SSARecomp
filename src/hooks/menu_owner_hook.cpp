@@ -10,7 +10,8 @@
 // - It puts back 15, every controller, not the mask from before. From then on everybody moved the page.
 //   MenuListenersHook gives it the menu's own mask (+828) instead.
 // - The B is only looked for on players 1 and 2, so players 3 and 4 could not close their own box and the others could.
-//   Now the one who opened it is asked: his number stands in for player 1's while the handler runs (PlayerLookupScope).
+//   Now the one who opened it is asked: he stands in for both while the handler runs (PlayerLookupScope). For both, as
+//   closing the box can bring up the page below at once, which looks its player up by the opener's number, 1 for player 2.
 //
 // So that nobody gets stuck: when the controller of the one who opened the menu is gone, or in a box also when his
 // Skylander is, everybody may steer. For player 3's and 4's pause menu, player 1's controller counted before
@@ -19,6 +20,13 @@
 // Safe: a menu the game opens for everybody (mask 15, its message boxes and the menus of its scripts) stays as it is, a page
 // with the mask 0 stays shut, and the masks written are ones the game writes itself. The page's own mask is put back
 // after the one call that everybody may steer.
+//
+// Two more boxes with a button, which nobody opened, so everybody may close them. With an extra player in play:
+// - The box that explains the Back button (lux::SpyroInstructionTrigger, sub_82783C60) goes away when player 1 presses it;
+//   player 2 is only asked when there is no player 1.
+// - The story scroll (pStoryNovels, sub_826991D8) is closed by the B of player 1 or 2.
+// Whoever of the four presses this frame stands in for them during the call. Nobody pressing, or players 1 and 2 alone:
+// the game's own question. Safe: only that lookup changes, no value of the game is written.
 
 #include <chrono>
 #include <cstdint>
@@ -36,6 +44,8 @@ extern "C" {
 void __imp__sub_8267FEC0(PPCContext& __restrict ctx, uint8_t* base);  // a menu page's input(page)
 void __imp__sub_826A0B10(PPCContext& __restrict ctx, uint8_t* base);  // the box "More info" on the stats, each frame
 void __imp__sub_82696528(PPCContext& __restrict ctx, uint8_t* base);  // the same on the powers
+void __imp__sub_82783C60(PPCContext& __restrict ctx, uint8_t* base);  // the instruction box's update(trigger, dt)
+void __imp__sub_826991D8(PPCContext& __restrict ctx, uint8_t* base);  // the story scroll's, each frame
 }
 
 namespace {
@@ -51,7 +61,8 @@ constexpr uint32_t kPads = 0x82BC8DE8;             // the game's four controller
 constexpr uint32_t kPadSize = 252;
 constexpr uint32_t kPadFlags = 8;                  // bit 0: it is connected (sub_82854A20)
 constexpr uint32_t kPadPressed = 148;              // pressed this frame
-constexpr uint32_t kB = 0x2000;                    // as the two handlers ask
+constexpr uint32_t kB = 0x2000;                    // as the handlers ask
+constexpr uint32_t kBack = 0x20;
 constexpr uint32_t kControlFlags = 424;            // a player's; 0x80: his buttons don't count (sub_8281F378)
 constexpr uint32_t kUsers[4] = {0, 1, ssarecomp::kExtraSlotUser[0], ssarecomp::kExtraSlotUser[1]};  // players 1 to 4
 
@@ -94,7 +105,12 @@ uint32_t MenuListeners(uint8_t* base) {
   return mask ? mask : kEverybody;
 }
 
-// A box's handler, with the player it may take the B from in player 1's place and nobody in player 2's.
+// This player's button went down this frame, and it counts.
+bool Pressed(uint8_t* base, uint32_t user, uint32_t player, uint32_t button) {
+  return (Load(base, Pad(user) + kPadPressed) & button) != 0 && (Load(base, player + kControlFlags) & 0x80) == 0;
+}
+
+// A box's handler, with the player it may take the B from in the places of players 1 and 2.
 void AskWhoOpened(PPCContext& ctx, uint8_t* base, PPCFunc* handler) {
   uint32_t mask = MenuListeners(base);
   if (mask != kEverybody && AllGone(base, mask)) mask = kEverybody;
@@ -102,16 +118,13 @@ void AskWhoOpened(PPCContext& ctx, uint8_t* base, PPCFunc* handler) {
   const auto look = [&] {
     for (const uint32_t user : kUsers) {
       if ((mask >> user & 1) == 0) continue;
-      const bool pressed = (Load(base, Pad(user) + kPadPressed) & kB) != 0;
       const uint32_t player = ssarecomp::PlayerWithUser(base, user);
       if (!player) {
-        without_player |= pressed ? 1u : 0u;
+        without_player |= Load(base, Pad(user) + kPadPressed) & kB;
         continue;
       }
       if (somebody == PlayerLookupScope::kNobody) somebody = user;
-      if (presser == PlayerLookupScope::kNobody && pressed && (Load(base, player + kControlFlags) & 0x80) == 0) {
-        presser = user;
-      }
+      if (presser == PlayerLookupScope::kNobody && Pressed(base, user, player, kB)) presser = user;
     }
   };
   look();
@@ -125,16 +138,34 @@ void AskWhoOpened(PPCContext& ctx, uint8_t* base, PPCFunc* handler) {
     // that is there.
     const uint32_t at = Pad(somebody) + kPadPressed, was = Load(base, at);
     Store(base, at, was | kB);
-    PlayerLookupScope scope(somebody, PlayerLookupScope::kNobody);
+    PlayerLookupScope scope(somebody, somebody);
     handler(ctx, base);
     Store(base, at, was);
     return;
   }
-  PlayerLookupScope scope(presser, PlayerLookupScope::kNobody);
+  const uint32_t him = presser != PlayerLookupScope::kNobody ? presser : somebody;  // somebody: no B from him now
+  PlayerLookupScope scope(him, him);
+  handler(ctx, base);
+}
+
+// A box everybody may close, with the one who presses its button now in the places of players 1 and 2.
+void AskEverybody(PPCContext& ctx, uint8_t* base, PPCFunc* handler, uint32_t button) {
+  if (ssarecomp::ExtraPlayerInPlay(base, 0) || ssarecomp::ExtraPlayerInPlay(base, 1)) {
+    for (const uint32_t user : kUsers) {
+      const uint32_t player = ssarecomp::PlayerWithUser(base, user);
+      if (!player || !Pressed(base, user, player, button)) continue;
+      PlayerLookupScope scope(user, user);
+      handler(ctx, base);
+      return;
+    }
+  }
   handler(ctx, base);
 }
 
 }  // namespace
+
+REX_HOOK_RAW(sub_82783C60) { AskEverybody(ctx, base, __imp__sub_82783C60, kBack); }
+REX_HOOK_RAW(sub_826991D8) { AskEverybody(ctx, base, __imp__sub_826991D8, kB); }
 
 REX_HOOK_RAW(sub_826A0B10) { AskWhoOpened(ctx, base, __imp__sub_826A0B10); }
 REX_HOOK_RAW(sub_82696528) { AskWhoOpened(ctx, base, __imp__sub_82696528); }
