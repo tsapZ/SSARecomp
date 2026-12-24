@@ -1524,15 +1524,18 @@ name = "ExtraPlayersLeashCentre"
 registers = ["r17", "f28", "f29", "f30", "f31"]
 
 # Extra players 23 (SSARecomp #62, kit matrix run 6 2026-12-09): elemental gates. The gate's update sub_82754D20 asks
-# players 0 and 1 only (unrolled sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element (+764
-# through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. Runs before 0x82754F70
-# (cmplwi cr6,r31,0 after clrlwi r31,r27,24): with player 3 in, his element joins r27/r31 and his distance f29, so a
-# gate opens for his element as it does for player 2's. Players 1 and 2 alone: unchanged. Found by reading the gate's
-# vtable (slot 2) and the functions that read +764 in the recompiled code.
+# players 0 and 1 only, one block of code each (sub_82821220 li r4,0 / li r4,1): r27 = one of them has the gate's element
+# (+764 through the table 0x82AA5A38 against the gate's +40), f29 = the nearer one's ground distance. 0x82754F6C is where
+# player 2's block (from 0x82754E60) ends on every path; there the hook sends the game through that block again, once per
+# extra player who plays, with index 1 read as his control user (the remap of sub_82821220, part 14). Found by reading
+# the gate's vtable (slot 2) and the functions that read +764. Since 2026-12-24 at this place: the hook before it, at
+# 0x82754F70, took the gate's position from the stack, where only player 1's and 2's blocks put it, and with both of
+# their figures off the portal the gate stayed shut. Safe: the block sets every register it uses but the ones that carry
+# the gate and the result (r26, r27, r29, r30, f29); with no extra player nothing changes.
 [[midasm_hook]]
-address = 0x82754F70
-name = "ExtraPlayersGateElement"
-registers = ["r1", "r27", "r30", "r31", "f29"]
+address = 0x82754F6C
+name = "ExtraPlayersElementGate"
+jump_address_on_true = 0x82754E60
 
 # Extra players 24 (CoL #183, kit 2026-12-09): a talk's buttons. The talk box's update sub_826C1930 takes the held
 # (+144) and pressed (+148) buttons of pads 0 and 1 only (r11 = 0x82BC8DE8, 252 bytes a pad) into r25 / r24, so player

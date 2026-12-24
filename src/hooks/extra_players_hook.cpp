@@ -3526,40 +3526,47 @@ REX_HOOK_RAW(sub_82255C78) {
 // sub_8214D680 wrote to r1+80). After both, from 0x82754F6C: r31 = r27 & 0xFF, the latch +48 = r27, and the state +44
 // = 0 (f29 < +56), 1 (f29 < +52) or 2 (no element there, or too far). The nearer player's handle at r1+96 is only
 // written and let go, never read.
-// Runs before 0x82754F70 (cmplwi cr6,r31,0, right after the clrlwi; not a branch target): with player 3 in and not
-// resting, his element counts in r27 / r31 as theirs does and his distance in f29 when he is nearer. r1+80 holds the
-// gate's position only when the game's lookup found player 1 or 2 this frame (their blocks wrote it); f29 then left its
-// start value 99999.0 (lfs f29,1932(r26) = 0x820A65CC; player 1's block sets f29 to his distance, player 2's takes the
-// smaller), so f29 below that says the slot is fresh. Not "player 1 or 2 is in the list": the lookup skips an expired
-// handle or an inactive object, and the slot is then stale (code review 2026-12-09). Without them the distance stays as
-// the game left it (too far: state 2). Players 1 and 2 alone: nothing changes. Only the three registers are changed.
-constexpr uint32_t kElementTable = 0x82AA5A38;
-constexpr double kGateNobodyNear = 99999.0;  // f29's start value in sub_82754D20 (the float at 0x820A65CC)
-void ExtraPlayersGateElement(PPCRegister& r1, PPCRegister& r27, PPCRegister& r30, PPCRegister& r31,
-                             PPCRegister& f29) {
-  if (!On() || !AnyExtraPlaying()) return;
-  uint8_t* base = Base();
-  const uint32_t gate = r30.u32;
-  if (!HeapPointer(gate)) return;
-  const bool fresh = f29.f64 < kGateNobodyNear;  // a block of player 1 or 2 ran: r1+80 holds the gate's position
-  for (int slot = 0; slot < kExtras; ++slot) {
-    if (!g_extras[slot].player || g_extras[slot].resting) continue;
-    const uint32_t third = ExtraObject(base, slot);
-    if (!HeapPointer(third)) continue;
-    const uint32_t element = Word(base, third + 764);
-    if (element < 16 && Word(base, kElementTable + 4 * element) == Word(base, gate + 40)) {
-      r27.u64 = 1;
-      r31.u64 = 1;
-    }
-    if (!fresh) continue;  // no block of player 1 or 2 ran: r1+80 is stale
-    const uint32_t transform = Word(base, third + 12);
-    if (!HeapPointer(transform)) continue;
-    const float dx = WordFloat(base, r1.u32 + 80) - WordFloat(base, transform + 52);
-    const float dy = WordFloat(base, r1.u32 + 84) - WordFloat(base, transform + 56);
-    const float d = std::sqrt(dx * dx + dy * dy);
-    if (d < f29.f64) f29.f64 = double(d);
+// Until 2026-12-24 the hook added the extra players' element and distance itself, at 0x82754F70, and took the gate's
+// position from r1+80. That slot is only written by player 1's and 2's own blocks, so with both of their figures off
+// the portal the distance stayed at its start value 99999.0 and the gate was shut for players 3 and 4 (state 2).
+// Now player 2's block does it: it runs from 0x82754E60 (li r4,1) to 0x82754F6C, where player 1's block and every early
+// way out of his own one end too, and is sent through once more per extra player with index 1 read as his control user
+// (14.). It looks him up, compares his element, asks the gate for its position and keeps the smaller distance in f29.
+// Safe: it sets every register it uses but r26, r27, r29, r30 and f29, which carry the tables, the gate and the result on
+// to the next pass; the nearer player's handle at r1+96 is taken and let go by the game's own sub_8222C388.
+// Players 1 and 2 alone: nothing changes.
+
+// A stretch of code the game has once for player 1 and once more for player 2, sent through again for the extra
+// players: called where player 2's stretch ends (a midasm hook), true means "jump back to its start", with index 1 read
+// as the next extra player's control user until the hook is here again. `wanted` counts on the first call only. Every
+// way out of the stretch must lead to the hook, or the reading of index 1 would stay changed.
+namespace {
+thread_local uint32_t t_again_user = 0;  // the extra player whose pass just ended, 0: the game's own two
+bool SecondPlayersPartAgain(bool wanted) {
+  thread_local bool was_remap = false;
+  thread_local uint32_t was_index = 1;
+  if (t_again_user == 0) {
+    if (!wanted || !On() || !AnyExtraPlaying()) return false;
+    was_remap = g_line_remap;
+    was_index = g_line_index[1];
   }
+  const int next = NextExtraIndex(Base(), t_again_user == 0 ? 2 : t_again_user + 1, true);
+  if (next < 0) {
+    if (t_again_user != 0) {
+      g_line_remap = was_remap;
+      g_line_index[1] = was_index;
+      t_again_user = 0;
+    }
+    return false;
+  }
+  t_again_user = uint32_t(next);
+  g_line_index[1] = t_again_user;
+  g_line_remap = true;
+  return true;
 }
+}  // namespace
+
+bool ExtraPlayersElementGate() { return SecondPlayersPartAgain(true); }
 
 // ---- 24. Player 3's buttons in a talk -----------------------------------------------------------------------------
 // CoL #183: holding A speeds a talk's text up for players 1 and 2, not for player 3. The talk box's update sub_826C1930 (from the HUD's per-frame sub_826D8448 through sub_826CEE30(HUD + 296)
@@ -3817,27 +3824,7 @@ bool ExtraPlayersTrainHide(PPCRegister& r29) { return ToNextExtraUser(r29); }
 // player's control user until the hook is here again. The other items' effects are for everyone (the potion and the shield
 // set a flag the game reads for any player) or show something on players 1 and 2 only.
 bool ExtraPlayersHealingItem(PPCRegister& item) {
-  thread_local uint32_t user = 0;  // the extra player whose pass just ended, 0: the game's own two
-  thread_local bool was_remap = false;
-  thread_local uint32_t was_index = 1;
-  if (user == 0) {
-    if (!On() || !AnyExtraPlaying() || Base()[item.u32 + 53] == 0) return false;
-    was_remap = g_line_remap;
-    was_index = g_line_index[1];
-  }
-  const int next = NextExtraIndex(Base(), user == 0 ? 2 : user + 1, true);
-  if (next < 0) {
-    if (user != 0) {
-      g_line_remap = was_remap;
-      g_line_index[1] = was_index;
-      user = 0;
-    }
-    return false;
-  }
-  user = uint32_t(next);
-  g_line_index[1] = user;
-  g_line_remap = true;
-  return true;
+  return SecondPlayersPartAgain(t_again_user != 0 || Base()[item.u32 + 53] != 0);
 }
 
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
