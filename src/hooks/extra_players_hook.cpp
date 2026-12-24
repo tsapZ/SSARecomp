@@ -3221,9 +3221,10 @@ REX_HOOK_RAW(sub_827EF120) {
 //   matrix has 2.0 as the position row's w (item +828; measured, the others' moves fit a 1.0), so a page's move counts
 //   twice for it: each move is divided by it, also for players 3 and 4's own text above their panels.
 // - The join line (40.) is the HUD's own too. Each player page holds an item with the text "Press A to join"
-//   (P1_JoinMSG / P2_JoinMSG, text key PreesJoinMSG), parked below the screen; sub_82690F58(HUD, one, two) starts the
+//   (P1_JoinMSG / P2_JoinMSG, text key PreesJoinMSG) and the plate behind it (HintsMessageBox03 / 02), parked below the
+//   screen; sub_82690F58(HUD, one, two) starts the
 //   page animations Show_JoinMSG and Hide_JoinMSG on the pages +704 / +708, that is how player 2's line comes. The same
-//   animations run here on the second HUD's pages; while the player isn't in, only that item of his page is drawn. Its
+//   animations run here on the second HUD's pages; while the player isn't in, only those two of his page are drawn. Its
 //   text object is at item +432 (a name hash, its buffer of 2048 bytes at +4): sub_8267B808(text, 0) takes the key
 //   away and sub_82679C78(text, string) copies a string in, as sub_826D2070 does for the players' names. The string is
 //   the game's "Player 3" / "Player 4" (GAMESAVE_PLAYER_3_TITLE, ..4..) in the yellow of its other player lines and the
@@ -3267,16 +3268,17 @@ uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 36
 bool GameHudForThird() { return g_hud2 != 0; }
 
 constexpr uint32_t kJoinItems[kExtras] = {0xB8BC1D46u, 0x81312183u};  // crc32("P1_JoinMSG"), crc32("P2_JoinMSG")
+constexpr uint32_t kJoinPlates[kExtras] = {0xE747AA35u, 0x90409AA3u};  // crc32("HintsMessageBox03"), crc32("..02")
 constexpr uint32_t kJoinShowAnim = 0xB561EFE6u;                       // crc32("Show_JoinMSG")
 constexpr uint32_t kJoinHideAnim = 0x73B3E8D4u;                       // crc32("Hide_JoinMSG")
 constexpr uint32_t kItemText = 432;                                   // an item's text object
 struct JoinShown {
-  uint32_t record = 0, item = 0;  // the second HUD's record the item was found in
+  uint32_t record = 0, item = 0, plate = 0;  // the second HUD's record the two items were found in
   JoinSign sign = JoinSign::kNone;
   HandClock::time_point hidden_at{};  // its way out is still drawn for a second
 };
 JoinShown g_join_shown[kExtras];
-thread_local uint32_t g_hud2_only = 0;  // record 8's page is drawn with this item only
+thread_local const JoinShown* g_hud2_only = nullptr;  // record 8's page is drawn with this line's items only
 bool JoinWished(int slot) {
   return g_join_wish[slot].sign != JoinSign::kNone &&
          HandClock::now() - g_join_wish[slot].at < std::chrono::milliseconds(300);
@@ -3451,7 +3453,8 @@ std::string JoinWords(int slot, JoinSign sign) {
   } else {
     what = ssarecomp::GameText("PreesJoinMSG").value_or("Press &ICON(0,ICON_ENTER) to join");
   }
-  return ForGameFont("&COLOR(255,255,0)" + who + ":&COLOR(255,255,255) " + what);
+  if (sign == JoinSign::kPlace) return ForGameFont(what);  // two lines already, as many as the plate holds
+  return ForGameFont("&COLOR(255,255,0)" + who + ":&COLOR(255,255,255)\n" + what);
 }
 
 // The second HUD's join lines as JoinLines (40.) wants them; once a frame after the HUD's own update.
@@ -3465,7 +3468,12 @@ void UpdateJoinSigns(PPCContext& ctx, uint8_t* base) {
       sub_82678120(ctx, base);
       shown.record = g_hud2_record;
       shown.item = HeapPointer(ctx.r3.u32) ? ctx.r3.u32 : 0;
-      REXLOG_INFO("Extra players: player {}'s join line is the HUD's item {:08X}", kExtraPlayer[slot], shown.item);
+      ctx.r3.u64 = g_hud2_record;
+      ctx.r4.u64 = kJoinPlates[slot];
+      sub_82678120(ctx, base);
+      shown.plate = HeapPointer(ctx.r3.u32) ? ctx.r3.u32 : 0;
+      REXLOG_INFO("Extra players: player {}'s join line is the HUD's item {:08X} on {:08X}", kExtraPlayer[slot],
+                  shown.item, shown.plate);
     }
     const JoinSign want = JoinWished(slot) ? g_join_wish[slot].sign : JoinSign::kNone;
     if (!shown.item || want == shown.sign) continue;
@@ -3630,20 +3638,20 @@ REX_HOOK_RAW(sub_82680460) {
   const uint32_t name = Word(base, page + 0x20);
   const int slot = name == kPageP1 ? 0 : name == kPageP2 ? 1 : -1;
   if (slot < 0 || (!PageShown(slot) && !JoinSignDrawn(slot))) return;
-  g_hud2_only = PageShown(slot) ? 0 : g_join_shown[slot].item;  // not in: his page without his panel
+  g_hud2_only = PageShown(slot) ? nullptr : &g_join_shown[slot];  // not in: his page without his panel
   uint8_t saved[65];
   saved[0] = base[page + 43];
   std::memcpy(saved + 1, base + page + 48, 64);
   MovePage(base, page, 0.0f, kSecondHudRise);
   __imp__sub_82680460(ctx, base);
-  g_hud2_only = 0;
+  g_hud2_only = nullptr;
   base[page + 43] = saved[0];
   std::memcpy(base + page + 48, saved + 1, 64);
 }
 
 extern "C" void __imp__sub_82255C78(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82255C78) {
-  if (g_hud2_drawing && g_hud2_only && ctx.r3.u32 != g_hud2_only) return;
+  if (g_hud2_drawing && g_hud2_only && ctx.r3.u32 != g_hud2_only->item && ctx.r3.u32 != g_hud2_only->plate) return;
   if (g_hud2_drawing && HeapPointer(ctx.r3.u32) &&
       rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 820) < kScreenBottom)
     return;
