@@ -283,8 +283,7 @@ struct SceneFloorState {
   float last[3] = {};
   bool start = false;        // the place is the one the level's start gave him
   int falls = 0;             // how often he sank from it
-  bool held = false;         // out of the physics until the scene is over, and which of the two flags are ours
-  bool our_flag = false, our_node_flag = false;
+  bool held = false;         // held still until the scene is over (HoldStill, extra_seats.cpp)
   bool asked = false;        // the next big step is our own put-back
   std::chrono::steady_clock::time_point asked_at{}, over_since{};
 };
@@ -3169,28 +3168,51 @@ void StartStackCheck(uint8_t* base, int slot, uint32_t third, bool cut, HandCloc
 // floor (players 1 and 2 never stand on it there: the opening has them) or a floor that isn't there yet, the log says now:
 // - once somebody is lower than his place by kSunkAtStart (at a level's start) or kSunkInScene, he goes back to it, half
 //   a unit higher. A start point lies up to 1.1 over the floor in the levels measured. If that was all, he stands now.
-// - if he sinks again there is no floor: he is held there with sub_82822688, the call the game's own dummy and the cannon
-//   use (out of the physics; flag 4 in his +424, flag 2 in his node's +96), until the scene is over and player 1 is free;
-//   then he goes to player 1, as after a ride.
+// - if he sinks again there is no floor: he is held there the way a ride holds him, but drawn (HoldStill, extra_seats.cpp),
+//   until the scene is over and player 1 is free; then he goes to player 1, as after a ride. Out of the physics alone
+//   (sub_82822688) was not enough: kit runs ssa_p4_openings_a and _b (2026-12-24, 26 levels) had three levels without a
+//   floor there (003, 037 and 010b, there twice), and he fell on, faster every second although he was put back
+//   twice a second (8.6, 17.6, 25.3 ... 83 under his place), out of the world: his own movement (+400, +408) still ran, and
+//   with it his speed. The cinema flag (0x200 in +424) leaves it out and takes the speed away.
+// - 010b also showed a scene that ended under a screen which takes no moves: he was let go and fell. So he is held on until
+//   the move to player 1 will be made (ExtraMovesTaken).
 // His place is where the level's start put him, or where he stood when the scene began; a step to the side or up, or
 // somebody moving him (more than kMovedAtOnce in one frame), makes the new spot his place.
 // Safe: only in a scene or in the wait after the level's start (29b.), only an extra player who has sunk already; players 1
-// and 2 are never touched, and the two flags are cleared only if they were set here. A seat (extra_seats.cpp) goes first.
-extern "C" void sub_82822688(PPCContext& __restrict ctx, uint8_t* base);  // a player out of the physics(player)
+// and 2 are never touched. A seat goes first and takes the hold over.
 namespace {
 constexpr float kSunkAtStart = 2.0f, kSunkInScene = 5.0f, kSunkWhileHeld = 0.5f, kMovedAtOnce = 3.0f;
 constexpr auto kPutBackGap = std::chrono::milliseconds(500);     // the move comes with the next frame
 constexpr auto kSceneOverFor = std::chrono::milliseconds(300);   // between two scenes he stays held
 constexpr auto kHeldAfterScene = std::chrono::seconds(10);       // and at most so long for player 1
-constexpr uint32_t kOutOfPhysics = 4, kNodeOutOfPhysics = 2, kNodeInCinema = 8;
+constexpr uint32_t kNodeInCinema = 8;
+
+// This state begins anew; a player it held is let go where he is.
+void ForgetFloor(PPCContext& __restrict ctx, uint8_t* base, int slot) {
+  SceneFloorState& floor = g_extras[slot].floor;
+  if (floor.held) {
+    ssarecomp::guest::GuestCalls call(ctx, base);
+    ssarecomp::EndHold(call, base, slot);
+  }
+  floor = {};
+}
 
 void SceneFloor(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t third, bool cut, bool waiting,
                 HandClock::time_point now) {
   ExtraPlayer& extra = g_extras[slot];
   SceneFloorState& floor = extra.floor;
   const uint32_t node = HeapPointer(third) ? Word(base, third + 12) : 0;
-  if (!HeapPointer(node) || InArena(base) || InFrontEnd(base) || ssarecomp::HasSeat(third)) {
-    floor = {};
+  if (!HeapPointer(node) || InArena(base) || InFrontEnd(base)) {
+    ForgetFloor(ctx, base, slot);
+    return;
+  }
+  if (ssarecomp::HasSeat(third)) {
+    ssarecomp::guest::GuestCalls call(ctx, base);
+    if (floor.object == third && ssarecomp::StillHeld(slot, third)) {
+      ssarecomp::HoldStill(call, base, slot, third);
+    } else {
+      floor = {};
+    }
     return;
   }
   const float at[3] = {WordFloat(base, node + 52), WordFloat(base, node + 56), WordFloat(base, node + 60)};
@@ -3198,7 +3220,7 @@ void SceneFloor(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t th
     for (int k = 0; k < 3; ++k) floor.place[k] = at[k];
   };
   if (floor.object != third) {
-    floor = {};
+    ForgetFloor(ctx, base, slot);
     floor.object = third;
     here();
     for (int k = 0; k < 3; ++k) floor.last[k] = at[k];
@@ -3225,12 +3247,10 @@ void SceneFloor(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t th
     }
     if (floor.over_since == HandClock::time_point{}) floor.over_since = now;
     const auto over = now - floor.over_since;
-    if (over >= kSceneOverFor && (first_free || over >= kHeldAfterScene)) {
-      if (floor.our_flag) ssarecomp::guest::Store(base, third + 424, Word(base, third + 424) & ~kOutOfPhysics);
-      if (floor.our_node_flag) ssarecomp::guest::Store(base, node + 96, Word(base, node + 96) & ~kNodeOutOfPhysics);
+    if (over >= kSceneOverFor && (first_free || over >= kHeldAfterScene) && ssarecomp::ExtraMovesTaken(base)) {
       REXLOG_INFO("Extra players: the scene is over, player {} is free again and goes to player 1", kExtraPlayer[slot]);
+      ForgetFloor(ctx, base, slot);
       ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
-      floor = {};
       return;
     }
   } else {
@@ -3250,11 +3270,7 @@ void SceneFloor(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t th
   const float allowed = floor.held ? kSunkWhileHeld : floor.start && !(first_free && !cut) ? kSunkAtStart : kSunkInScene;
   if (sunk > allowed && now - floor.asked_at >= kPutBackGap) {
     floor.asked_at = now;
-    if (!floor.held && ++floor.falls >= 2) {
-      floor.held = true;
-      floor.our_flag = (Word(base, third + 424) & kOutOfPhysics) == 0;
-      floor.our_node_flag = (Word(base, node + 96) & kNodeOutOfPhysics) == 0;
-    }
+    if (!floor.held && ++floor.falls >= 2) floor.held = true;
     floor.asked = sunk > kMovedAtOnce;  // the way back counts as a move then
     ssarecomp::RequestExtraToPlace(kExtraUser[slot], floor.place[0], floor.place[1],
                                    floor.place[2] + (floor.held ? 0.0f : 0.5f));
@@ -3264,7 +3280,7 @@ void SceneFloor(PPCContext& __restrict ctx, uint8_t* base, int slot, uint32_t th
   }
   if (floor.held) {
     ssarecomp::guest::GuestCalls call(ctx, base);
-    call(sub_82822688, third);
+    ssarecomp::HoldStill(call, base, slot, third);
   }
 }
 }  // namespace
@@ -3279,7 +3295,7 @@ REX_HOOK_RAW(sub_827EF120) {
     extra.coop_pending = false;
     if (!On() || !extra.player || extra.resting) {
       extra.cut_apart_since = {};  // 29.: his 0.5 s start anew once he is back
-      extra.floor = {};            // 48.
+      ForgetFloor(ctx, base, slot);  // 48.
       continue;
     }
     // 48., from his first frame in the level on: he sinks at once.
@@ -3304,7 +3320,7 @@ REX_HOOK_RAW(sub_827EF120) {
     }
     StartStackCheck(base, slot, third, cut, now);  // 35.
     if (!HeapPointer(third) || cut || base[kHudPlayersHidden] != 0 || InArena(base) ||
-        InFrontEnd(base) || HeldBack(base, third)) {
+        InFrontEnd(base) || HeldBack(base, third) || extra.floor.held) {
       extra.apart_since = {};
       continue;
     }

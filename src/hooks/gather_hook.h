@@ -27,6 +27,9 @@ void GatherFrame(PPCContext& ctx, uint8_t* base);
 // on without him). From the game thread.
 void RequestExtraToFirst(uint32_t user);
 
+// Whether such a move would be made now: not on a load, in an arena, or under the portal prompt or a session screen.
+bool ExtraMovesTaken(uint8_t* base);
+
 // An extra player (by his control user) one step aside from where he stands, at the next frame's GatherFrame
 // (extra_players_hook.cpp part 35: after a level's start he stood inside another player). From the game thread.
 void RequestExtraAside(uint32_t user);

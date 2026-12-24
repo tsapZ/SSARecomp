@@ -228,6 +228,10 @@ void RequestExtraToFirst(uint32_t user) {
   if (user < 32) g_follow.fetch_or(1u << user, std::memory_order_relaxed);
 }
 
+bool ExtraMovesTaken(uint8_t* base) {
+  return ThirdPlayerIn() && InLevel(base) && !InArena(base) && !PortalPromptActive() && !SessionScreenUp(base);
+}
+
 void RequestExtraToPlace(uint32_t user, float x, float y, float z) {
   if (user >= 4) return;
   g_place[user][0] = x, g_place[user][1] = y, g_place[user][2] = z;
@@ -336,7 +340,7 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   const uint32_t follow_users = g_follow.load(std::memory_order_relaxed) ? g_follow.exchange(0) : 0;
   for (uint32_t user = 2; user < 4 && follow_users; ++user) {
     if (!(follow_users & (1u << user))) continue;
-    if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) {
+    if (!ExtraMovesTaken(base)) {
       REXLOG_INFO("Extra players: player {}'s move after a cutscene dropped: not in play any more",
                   PlayerNumber(user));
       continue;  // the other player's request gets its own line; the Gather press below keeps its own checks
@@ -376,7 +380,7 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   const uint32_t place_users = g_to_place.load(std::memory_order_relaxed) ? g_to_place.exchange(0) : 0;
   for (uint32_t user = 2; user < 4 && place_users; ++user) {
     if (!(place_users & (1u << user))) continue;
-    if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) continue;
+    if (!ExtraMovesTaken(base)) continue;
     const std::string back = fmt::format(
         "local got, p = pcall(player_obj, {}) "
         "if not got or not p then return 'no such player' end "
@@ -392,7 +396,7 @@ void GatherFrame(PPCContext& ctx, uint8_t* base) {
   const uint32_t aside_users = g_aside.load(std::memory_order_relaxed) ? g_aside.exchange(0) : 0;
   for (uint32_t user = 2; user < 4 && aside_users; ++user) {
     if (!(aside_users & (1u << user))) continue;
-    if (!ThirdPlayerIn() || !InLevel(base) || InArena(base) || PortalPromptActive() || SessionScreenUp(base)) {
+    if (!ExtraMovesTaken(base)) {
       REXLOG_INFO("Extra players: player {}'s step aside dropped: not in play any more", PlayerNumber(user));
       continue;
     }

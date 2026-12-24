@@ -56,6 +56,9 @@ constexpr float kLongestAtStart = 2.5f, kLongestLater = 6.0f;
 // The players who sit or wait for a seat, for HasSeat.
 std::atomic<uint32_t> g_has_seat[kExtraSlots];
 
+// The players held without a seat (HoldStill). Game thread only.
+ExtraSeat g_hold[kExtraSlots];
+
 // The player drawn or not, he and the up to 32 parts attached to him (+824), as the cannon's two loops do it for players
 // 1 and 2: 0x82778494 hides (state 9), 0x82779264 shows (state 16).
 void Draw(GuestCalls& call, uint8_t* base, uint32_t object, bool drawn) {
@@ -82,6 +85,12 @@ void CinemaOn(GuestCalls& call, uint8_t* base, uint32_t node) {
   call(sub_82225800, node, 1);  // draws him fully again, so before Draw
 }
 
+// Standing, his speed gone, and nothing of him runs on.
+void StandStill(GuestCalls& call, uint8_t* base, uint32_t object, uint32_t node) {
+  call(sub_82205E20, object, kStandingState, 1, 1);
+  CinemaOn(call, base, node);
+}
+
 void TakeSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s, uint32_t object) {
   const uint32_t node = Load(base, object + 12);
   if (!Heap(node)) return;
@@ -91,12 +100,13 @@ void TakeSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s, uint32_
   g_has_seat[s].store(object, std::memory_order_relaxed);
   for (int k = 0; k < 3; ++k) seat.at[k] = LoadF(base, node + 52 + 4 * k);
   const uint32_t player_flags = Load(base, object + 424), node_flags = Load(base, node + 96);
-  // Already in a cinema of the game's: that one holds him, and ends it.
-  seat.our_cinema = (node_flags & kNodeCinema) == 0;
-  if (seat.our_cinema) {
-    call(sub_82205E20, object, kStandingState, 1, 1);
-    CinemaOn(call, base, node);
-  }
+  // Already in a cinema of the game's: that one holds him, and ends it. In one of HoldStill's: that is ours now.
+  ExtraSeat& hold = g_hold[s];
+  const bool held = hold.object == object, still = (node_flags & kNodeCinema) != 0;
+  seat.our_cinema = !still || (held && hold.our_cinema);
+  seat.our_safe = held && hold.our_safe;
+  hold = ExtraSeat{};
+  if (!still) StandStill(call, base, object, node);
   Draw(call, base, object, false);
   REXLOG_INFO("{}: player {} sits down (object {:08X} at {:.1f} {:.1f} {:.1f}, flags {:08X} -> {:08X}, node "
               "{:08X} -> {:08X}, element {:08X})",
@@ -106,21 +116,46 @@ void TakeSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s, uint32_
 }
 
 // The flags the cannon's state 13 clears for players 1 and 2, then the cinema off as the dummy's end does it.
+void Release(GuestCalls& call, uint8_t* base, const ExtraSeat& seat) {
+  Store(base, seat.object + 424,
+            Load(base, seat.object + 424) & ~(kPlayerHeld | (seat.our_safe ? kPlayerSafe : 0)));
+  const uint32_t node = Load(base, seat.object + 12);
+  if (!Heap(node)) return;
+  Store(base, node + 96, Load(base, node + 96) & ~(kNodeHeld | (seat.our_cinema ? kNodeCinema : 0)));
+  if (seat.our_cinema) call(sub_82225800, node, 0);
+}
+
 void LeaveSeat(GuestCalls& call, uint8_t* base, ExtraSeats& seats, int s) {
   ExtraSeat& seat = seats.seat[s];
   if (!seat.object) return;
   ShowSeat(call, base, seats, s);
-  Store(base, seat.object + 424,
-            Load(base, seat.object + 424) & ~(kPlayerHeld | (seat.our_safe ? kPlayerSafe : 0)));
+  Release(call, base, seat);
   const uint32_t node = Load(base, seat.object + 12);
-  if (Heap(node)) {
-    Store(base, node + 96, Load(base, node + 96) & ~(kNodeHeld | (seat.our_cinema ? kNodeCinema : 0)));
-    if (seat.our_cinema) call(sub_82225800, node, 0);
-  }
   RequestExtraToFirst(kExtraSlotUser[s]);
   REXLOG_INFO("{}: player {} is free again (flags {:08X}, node {:08X}); on to player 1", seats.log,
               PlayerNumber(s), Load(base, seat.object + 424),
               Heap(node) ? Load(base, node + 96) : 0);
+}
+
+// One held player's frame: out of the physics, still and safe, whatever a scene that ends meanwhile gives back to him.
+void Keep(GuestCalls& call, uint8_t* base, ExtraSeat& seat, int s, const char* log, bool drawn) {
+  const uint32_t node = seat.object ? Load(base, seat.object + 12) : 0;
+  if (!Heap(node)) return;
+  // A scene that still ran when he was taken switches the cinema and the protection it gave him off when it ends.
+  if ((Load(base, node + 96) & kNodeCinema) == 0) {
+    seat.our_cinema = true;
+    CinemaOn(call, base, node);
+    if (!drawn) Draw(call, base, seat.object, false);
+    REXLOG_INFO("{}: player {} is held on after a scene's end", log, PlayerNumber(s));
+  } else if (!drawn && (Load(base, node + 96) & kNodeDrawn) != 0) {
+    Draw(call, base, seat.object, false);
+  }
+  // As the cannon's sub_82770AF0 does it every frame, without its own two marks (+896 of the cannon, +424 bit 0x1000).
+  call(sub_82822688, seat.object);
+  const uint32_t flags = Load(base, seat.object + 424);
+  if ((flags & kPlayerSafe) == 0) seat.our_safe = true;
+  Store(base, seat.object + 424, flags | kPlayerNoControl | kPlayerSafe);
+  Store(base, node + 96, Load(base, node + 96) | kNodeNoControl);
 }
 
 // Why he has no seat yet, once per ride.
@@ -219,26 +254,28 @@ bool UpdateSeats(GuestCalls& call, uint8_t* base, ExtraSeats& seats, bool at_sta
 }
 
 void KeepSeats(GuestCalls& call, uint8_t* base, ExtraSeats& seats) {
-  for (int s = 0; s < kExtraSlots; ++s) {
-    ExtraSeat& seat = seats.seat[s];
-    const uint32_t node = seat.object ? Load(base, seat.object + 12) : 0;
-    if (!Heap(node)) continue;
-    // A scene that still ran when he sat down switches the cinema and the protection it gave him off when it ends.
-    if ((Load(base, node + 96) & kNodeCinema) == 0) {
-      seat.our_cinema = true;
-      CinemaOn(call, base, node);
-      Draw(call, base, seat.object, false);
-      REXLOG_INFO("{}: player {} is held on after a scene's end", seats.log, PlayerNumber(s));
-    } else if ((Load(base, node + 96) & kNodeDrawn) != 0) {
-      Draw(call, base, seat.object, false);
-    }
-    // As the cannon's sub_82770AF0 does it every frame, without its own two marks (+896 of the cannon, +424 bit 0x1000).
-    call(sub_82822688, seat.object);
-    const uint32_t flags = Load(base, seat.object + 424);
-    if ((flags & kPlayerSafe) == 0) seat.our_safe = true;
-    Store(base, seat.object + 424, flags | kPlayerNoControl | kPlayerSafe);
-    Store(base, node + 96, Load(base, node + 96) | kNodeNoControl);
+  for (int s = 0; s < kExtraSlots; ++s) Keep(call, base, seats.seat[s], s, seats.log, false);
+}
+
+void HoldStill(GuestCalls& call, uint8_t* base, int s, uint32_t object) {
+  ExtraSeat& hold = g_hold[s];
+  const uint32_t node = Load(base, object + 12);
+  if (!Heap(node)) return;
+  if (hold.object != object) {
+    hold = ExtraSeat{};
+    hold.object = object;
+    hold.our_cinema = (Load(base, node + 96) & kNodeCinema) == 0;  // else a scene's own, as in TakeSeat
+    if (hold.our_cinema) StandStill(call, base, object, node);
   }
+  Keep(call, base, hold, s, "Extra players", true);
+}
+
+bool StillHeld(int s, uint32_t object) { return object && g_hold[s].object == object; }
+
+void EndHold(GuestCalls& call, uint8_t* base, int s) {
+  ExtraSeat& hold = g_hold[s];
+  if (hold.object && Load(base, kGameState) == 2 && ExtraPlayerInPlay(base, s) == hold.object) Release(call, base, hold);
+  hold = ExtraSeat{};
 }
 
 }  // namespace ssarecomp

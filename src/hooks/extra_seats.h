@@ -1,6 +1,7 @@
 // Players 3 and 4 out of the picture while the game has two players in fixed places: the cannon (cannon_seats_hook.cpp)
 // and the rides (rides_hook.cpp). Each vanishes and stands still, and at the end he is back beside player 1. How and why:
-// extra_seats.cpp. All of it on the game thread, from a hook inside or after one of the game's own update functions.
+// extra_seats.cpp. The same hold, but drawn, keeps them from falling in a scene without a floor (HoldStill).
+// All of it on the game thread, from a hook inside or after one of the game's own update functions.
 
 #pragma once
 
@@ -111,5 +112,15 @@ bool AnySeat();
 // Both seats empty. A player who is still there gets everything back and goes to player 1; else the level goes, or he
 // is gone already, and nothing of him is touched.
 void FreeSeats(guest::GuestCalls& call, uint8_t* base, ExtraSeats& seats);
+
+// Without a seat and still drawn: this player stays where he is, out of the physics, still, and can't be hurt. Every
+// frame until EndHold. A seat that takes him meanwhile takes the hold over.
+void HoldStill(guest::GuestCalls& call, uint8_t* base, int slot, uint32_t object);
+
+// He gets everything back, if he is still there; he goes nowhere by himself. Nothing happens without a hold.
+void EndHold(guest::GuestCalls& call, uint8_t* base, int slot);
+
+// Whether HoldStill's hold on this player is still its own (no seat took it over).
+bool StillHeld(int slot, uint32_t object);
 
 }  // namespace ssarecomp
