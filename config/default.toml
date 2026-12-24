@@ -1920,14 +1920,24 @@ jump_address_on_true = 0x82739B10
 # (sub_8299DBF0) and lux::SpyroWaggleActivator (sub_82986418, sub_82987180) add up the sticks of players 1 and 2 in f31,
 # one block of code each. Each address is the label where player 2's block ends on every path; the hook sends the game
 # through that block again per extra player, with index 1 read as his control user (as parts 23 and 39). Found by reading
-# the callers of sub_82821220 with a fixed index. Safe: the blocks add to f31 (the hat box also to f28..f30, the picture of
-# the stick) and set every other register they use; the waggle's one memory of the last stick (+352 / +356) is kept
+# the callers of sub_82821220 with a fixed index. Safe: the blocks add to f31 (the hat box also to f28..f30 and to +660, which
+# decides who gets the hat: put right after the last pass) and set every other register they use; the waggle's one memory of the last stick (+352 / +356) is kept
 # apart per extra player; with no extra player nothing changes.
 [[midasm_hook]]
 address = 0x828D3A50
-name = "ExtraPlayersStickPush"
-registers = ["f31"]
+name = "ExtraPlayersHatBoxPush"
+registers = ["r31", "f28", "f29", "f30", "f31"]
 jump_address_on_true = 0x828D3998
+
+# Who opens the hat box (sub_828D4330, START_HATBOX_MODE): 0x828D4560 is where player 2's block (from 0x828D44D8) ends on every
+# path. With nobody noted at +652 the block runs again per extra player and notes the one who came; without that player 3
+# or 4 alone couldn't open it. Safe: the block keeps r28, r29 and r31 and sets what else it uses, and r11 is loaded anew
+# right after.
+[[midasm_hook]]
+address = 0x828D4560
+name = "ExtraPlayersHatBoxOpener"
+registers = ["r31"]
+jump_address_on_true = 0x828D44D8
 
 [[midasm_hook]]
 address = 0x8299DE1C

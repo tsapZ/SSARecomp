@@ -330,6 +330,8 @@ ExtraPlayer g_extras[kExtras];
 // Each extra player's player index: the game's session, spawn queue, character slots and events take it, and it is
 // the number the screen shows (player 3, player 4).
 constexpr uint32_t kExtraPlayer[kExtras] = {3, 4};
+// 47.: the control user who bought the last upgrade, -1 for none (sub_82204058()'s object 0x82C56AF8 + 832).
+constexpr uint32_t kUpgradeBuyer = 0x82C56E38;
 // His control user: the user his control component (object +396, +0x1C) answers with, so PlayerOfUser, the game's
 // sub_82821220 and his pad (0x82BC8DE8 + 252 * user, the controller of that port) go by it, and the needs-rest screen
 // (session +72). Player 3's is 3; player 4's is 2: the game keeps four pad states, and no player of its own uses the
@@ -1006,6 +1008,10 @@ void AdvanceLevelChange(uint8_t* base, HandClock::time_point now) {
     since = now;
   } else if (state == 2 && phase == kFadingIn && now - since > std::chrono::milliseconds(300)) {
     phase = kPlaying;
+  }
+  if (how) {  // the upgrade scene's buyer (47.) is the hub's: nobody by the time another level has a "Player2" scene
+    const uint32_t buyer = Word(Base(), kUpgradeBuyer);
+    if (buyer == 2 || buyer == 3) rex::memory::store_and_swap<uint32_t>(Base() + kUpgradeBuyer, 0xFFFFFFFFu);
   }
   if (how && told < 5) {  // how the unload was seen, for the first level changes of a run
     ++told;
@@ -3540,7 +3546,7 @@ REX_HOOK_RAW(sub_82255C78) {
 // happened to the same player for five seconds, so a gate or a stick that is asked every frame gives one line, not sixty
 // a second. Only the log depends on it.
 namespace {
-enum Event { kGate, kStick, kLockOn, kLockOff, kTeleport, kFind, kIdle, kStop, kSafe, kUnsafe, kUpgrade, kEvents };
+enum Event { kGate, kStick, kLockOn, kLockOff, kTeleport, kFind, kIdle, kStop, kSafe, kUnsafe, kUpgrade, kBox, kEvents };
 bool NewEvent(Event what, uint32_t user) {
   static std::atomic<int64_t> last[kEvents][4] = {};
   const int64_t now = std::chrono::steady_clock::now().time_since_epoch() / std::chrono::milliseconds(1);
@@ -3984,9 +3990,16 @@ bool ExtraPlayersSceneSafe(PPCRegister& counter) {
 // lux::SpyroWaggleActivator (Level_026 and Level_036, sub_82986418 and sub_82987180). Players 3 and 4's sticks counted for
 // nothing. Player 2's block goes on for them (SecondPlayersPartAgain, 23.), each time from its first instruction to the
 // label where all its ways end.
-// The hat box also adds each player's push to his own count (+648 player 1, +660 player 2) to see who gets the hat's
-// hand-over; an extra player's push counts for player 2 there. With no player 2 the game's own code falls back to
-// player 1 (his handle +652 is empty then). The hat goes to the collection either way.
+// The hat box also decides who gets the hat (sub_828D47C0: +648 against +660, a tie goes to player 1): player 1's block adds
+// his own push to +648, but player 2's block adds the running sum of all pushes to +660, so every further pass would
+// add it once more, even for a player who only stands there, and player 2 would get the hat player 1 shook out. +660 is
+// therefore put back to what the game's own two passes left; f29 and f30 (how hard the stick's picture shakes) grow the
+// same way and get only the extra players' own pushes.
+// Who opens the box: its START_HATBOX_MODE event (sub_828D4330) notes the one who came near at +640 (player 1) or +652
+// (player 2), anybody else nowhere, and with both empty sub_828D3800 doesn't look at the sticks: player 3 or 4 alone in
+// front of it got the box's view and nothing to do until he went away or player 1 or 2 came. With +652 empty he is noted
+// there now, by player 2's block once more with his index; every user of +652 takes the handle, not the index, so the hat
+// goes to him too when nobody else opened it, and player 2 takes the place over when he comes.
 // The waggle keeps the last stick it looked at in +352 / +356 (sub_82985CB0 doesn't count a jump of more than half the
 // way through the middle). An extra player whose stick rests would make every push of player 1 look like such a jump, so
 // each extra player has his own last stick here and the game's two words are put back after them.
@@ -4003,6 +4016,33 @@ void LogStick(double sum) {
 bool ExtraPlayersStickPush(PPCRegister& f31) {
   LogStick(f31.f64);
   return SecondPlayersPartAgain(true);
+}
+
+bool ExtraPlayersHatBoxPush(PPCRegister& r31, PPCRegister& f28, PPCRegister& f29, PPCRegister& f30, PPCRegister& f31) {
+  LogStick(f31.f64);
+  thread_local uint32_t count = 0;                  // +660, f28 to f31 as the game's own two passes left them
+  thread_local double kept[4] = {0.0, 0.0, 0.0, 0.0};
+  const uint32_t before = t_again_user;
+  const bool again = SecondPlayersPartAgain(true);
+  if (before == 0 && again) {
+    count = Word(Base(), r31.u32 + 660);
+    kept[0] = f28.f64, kept[1] = f29.f64, kept[2] = f30.f64, kept[3] = f31.f64;
+  } else if (before != 0 && !again) {
+    rex::memory::store_and_swap<uint32_t>(Base() + r31.u32 + 660, count);
+    f29.f64 = double(float(kept[1] + (f28.f64 - kept[0])));
+    f30.f64 = double(float(kept[2] + (f31.f64 - kept[3])));
+  }
+  return again;
+}
+
+bool ExtraPlayersHatBoxOpener(PPCRegister& r31) {
+  const uint32_t before = t_again_user;
+  const bool noted = Word(Base(), r31.u32 + 656) != 0;  // the handle's second word, as the game's own test reads it
+  if (before != 0 && noted && NewEvent(kBox, before)) {
+    REXLOG_INFO("Extra players: player {} opens a hat box", PlayerNumber(before));
+  }
+  // The second extra player's pass changes nothing when the first was the one: only the one who came is noted.
+  return SecondPlayersPartAgain(before != 0 || !noted);
 }
 
 bool ExtraPlayersWagglePush(PPCRegister& r31, PPCRegister& f31) {
@@ -4033,7 +4073,6 @@ bool ExtraPlayersWagglePush(PPCRegister& r31, PPCRegister& f31) {
 // Runs at 0x827C5C78 (mr r4,r26, where both names' ways meet): while +832 holds an extra player who plays, "Player2" is
 // that player. The menu that opens again after the scene (sub_826B9B50) sets +832 back to -1; every other scene finds it
 // there. r26 goes on to the lookup, the stand-in and the scene's own note of the actor, so all three name the same player.
-constexpr uint32_t kUpgradeBuyer = 0x82C56E38;  // sub_82204058()'s object 0x82C56AF8 + 832
 void ExtraPlayersUpgradeActor(PPCRegister& r26) {
   if (r26.u32 != 1 || !On() || !AnyExtraPlaying()) return;
   const uint32_t buyer = Word(Base(), kUpgradeBuyer);
