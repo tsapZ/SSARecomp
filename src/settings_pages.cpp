@@ -156,14 +156,15 @@ SettingsPage GraphicsPage() {
                        "High: shows more fine detail.\n"
                        "Maximum: can look grainy.\n"
                        "\n"
-                       "Changes nothing while \"Sharpening\" is off, or while its Automatic enlarges the picture.",
+                       "Changes nothing while \"Sharpening\" is off, or while Automatic enlarges the picture (for "
+                       "example 2x on a 4K screen).",
                        "Wie stark \xE2\x80\x9ENachsch\xC3\xA4rfen\xE2\x80\x9C wirkt.\n"
                        "Normal: sanft.\n"
                        "Hoch: zeigt mehr feine Details.\n"
                        "Maximal: kann k\xC3\xB6rnig wirken.\n"
                        "\n"
-                       "\xC3\x84ndert nichts, solange \xE2\x80\x9ENachsch\xC3\xA4rfen\xE2\x80\x9C aus ist oder dort "
-                       "Automatisch das Bild vergr\xC3\xB6\xC3\x9F" "ert.",
+                       "\xC3\x84ndert nichts, solange \xE2\x80\x9ENachsch\xC3\xA4rfen\xE2\x80\x9C aus ist oder "
+                       "Automatisch das Bild vergr\xC3\xB6\xC3\x9F" "ert (zum Beispiel 2x auf einem 4K-Bildschirm).",
                        {{"0", "Normal", "Normal"}, {"0.5", "High", "Hoch"}, {"1", "Maximum", "Maximal"}}};
   cas_strength.restart = true;
   page.settings.push_back(cas_strength);
@@ -222,11 +223,16 @@ SettingsPage GraphicsPage() {
   page.settings.push_back(skylanders::MonitorSetting());  // which screen (all six, Core of Light #75)
   page.settings.push_back(
       {"resolution", "Window size", "Fenstergr\xC3\xB6\xC3\x9F" "e",
-       "The window's size outside fullscreen, and the picture size the game works with.\n"
-       "Wider than 16:9 (ultrawide): shows more to the sides.",
-       "Die Gr\xC3\xB6\xC3\x9F" "e des Fensters au\xC3\x9F" "erhalb des Vollbilds, zugleich die "
-       "Bildgr\xC3\xB6\xC3\x9F" "e, mit der das Spiel arbeitet.\n"
-       "Breiter als 16:9 (Ultrawide): zeigt an den Seiten mehr.",
+       "How large the window is when fullscreen is off.\n"
+       "Automatic (recommended): in fullscreen the game takes the shape of your screen.\n"
+       "Wider than 16:9 (ultrawide): shows more to the sides, in fullscreen too.\n"
+       "\n"
+       "A larger window doesn't make the picture finer, \"Resolution\" does that.",
+       "Wie gro\xC3\x9F das Fenster ist, wenn Vollbild aus ist.\n"
+       "Automatisch (empfohlen): Im Vollbild richtet sich das Spiel nach der Form deines Bildschirms.\n"
+       "Breiter als 16:9 (Ultrawide): zeigt an den Seiten mehr, auch im Vollbild.\n"
+       "\n"
+       "Ein gr\xC3\xB6\xC3\x9F" "eres Fenster macht das Bild nicht feiner, das macht \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C.",
        {{"", "Automatic", "Automatisch"},
         {"1280x720", "1280x720", "1280x720"},
         {"1920x1080", "1920x1080", "1920x1080"},
