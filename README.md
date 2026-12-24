@@ -22,8 +22,9 @@
 
 <br>
 
+> [!IMPORTANT]
 > **Made for myself, with AI.** This is a personal project: I wanted to play my own Skylanders on PC, and I share it
-> in case someone else wants that too. Almost all of the code was written by Claude, an AI; I decided what to
+> in case someone else wants that too. **Almost all of the code was written by Claude, an AI**; I decided what to
 > build, tested it and played. More in [How it was made](#how-it-was-made).
 
 **Skylanders: Spyro's Adventure** (Xbox 360, 2011) as a native Windows game: your real portal and figures or none at all, a controller, up to
