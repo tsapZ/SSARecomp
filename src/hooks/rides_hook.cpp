@@ -1,6 +1,6 @@
 // The rides with places for two, with four players (Core of Light #183): the Lava Walker (Arkeyan Armory, Level_025), the
-// train (Lava Lakes Railway, Level_024), the catapult (Empire of Ice, Level_003) and the dragon flights (Dragon's Peak,
-// Level_046). The game takes players 1 and 2 away (stand-ins ride, their own Skylanders are hidden and held) and lets them go
+// train (Lava Lakes Railway, Level_024), the catapult (Empire of Ice, Level_003), the dragon flights (Dragon's Peak,
+// Level_046) and the ship (Pirate Seas, Level_008). The game takes players 1 and 2 away (stand-ins ride, their own Skylanders are hidden and held) and lets them go
 // at the end. Players 3 and 4 were left where they stood, with the camera gone: they could fall, get hurt or fight out of
 // the picture. On the train they were hidden already (extra_players_hook.cpp part 38) but ran, jumped and hit on. Now they
 // vanish and stand still for the ride and are beside player 1 again at its end, as in the cannon (extra_seats.cpp). They
@@ -22,6 +22,9 @@
 // - lux::SpyroDragonFlight (0x820AF950), sub_828DA0B0, a jump to sub_828D9EB0(this, dt). State +432, the next one +436: 1 the
 //   start (takes the players), 2 flying, 3 hit, 4 back to the start of the path. It has no end state: the level deletes
 //   the object, and slot 1 lets the players go.
+// - lux::SpyroPlayerShip (0x820B0DE8), sub_828D02E8. It gets updates only between its two messages (sub_828CF328): 0x9A31239E,
+//   "start sailing" (sub_828CEC18 hides players 1 and 2, holds them and sets the byte +41, which stays 1; it comes again
+//   when the ship was sunk), and 0x574111EF, the end (sub_828CEA18 lets them go, then the object leaves the update list).
 //
 // Each update does nothing while +148 of sub_82856AA8()'s object is set (the pause) or dt is below 0, and neither do we.
 // Slot 1 of every class is "leaves the level" (a deleted object, the level's end, a restart, a quit): there the seats end
@@ -52,6 +55,9 @@ void __imp__sub_82946498(PPCContext& __restrict ctx, uint8_t* base);  // the cat
 void __imp__sub_82946D20(PPCContext& __restrict ctx, uint8_t* base);  // its end(this), also when it leaves the level
 void __imp__sub_828D9EB0(PPCContext& __restrict ctx, uint8_t* base);  // the dragon flight's update(this, dt)
 void __imp__sub_828DA180(PPCContext& __restrict ctx, uint8_t* base);  // it leaves the level(this)
+void __imp__sub_828D02E8(PPCContext& __restrict ctx, uint8_t* base);  // the ship's update(this, dt)
+void __imp__sub_828CF328(PPCContext& __restrict ctx, uint8_t* base);  // a message for the ship(this, its hash's address)
+void __imp__sub_828CF1B8(PPCContext& __restrict ctx, uint8_t* base);  // it leaves the level(this)
 
 void sub_82856AA8(PPCContext& __restrict ctx, uint8_t* base);  // the object manager()
 }
@@ -61,6 +67,7 @@ namespace {
 using namespace ssarecomp::guest;  // Load, Store, GuestCalls
 using Clock = std::chrono::steady_clock;
 
+constexpr uint32_t kShipEnd = 0x574111EF;    // the message that ends the ship's ride
 constexpr uint32_t kNobodyYet = 0xFFFFFFFF;  // the train's +128 until a start message names its first rider
 
 // The ride that runs, 0 none. Set by the updates on the game thread; the hooks that take a ride away only compare it on
@@ -200,4 +207,23 @@ REX_HOOK_RAW(sub_828D9EB0) {
 REX_HOOK_RAW(sub_828DA180) {
   Gone(ctx, base);
   __imp__sub_828DA180(ctx, base);
+}
+
+REX_HOOK_RAW(sub_828D02E8) {
+  Frame(ctx, base, __imp__sub_828D02E8, "ship", [&](uint32_t ship) { return base[ship + 41] != 0; });
+}
+
+// The ship's end is a message, and it gets no update after it: the seats end here, once players 1 and 2 are free.
+REX_HOOK_RAW(sub_828CF328) {
+  const uint32_t ship = ctx.r3.u32;
+  const uint32_t message = Load(base, ctx.r4.u32);
+  __imp__sub_828CF328(ctx, base);
+  if (message != kShipEnd || !ssarecomp::ExtraPlayersOn()) return;
+  if (ship == g_updating) g_updating_gone = true;  // sent from inside its own update: that frame takes nobody again
+  if (ship && ship == g_ride.load(std::memory_order_relaxed)) End(ctx, base, "is over");
+}
+
+REX_HOOK_RAW(sub_828CF1B8) {
+  Gone(ctx, base);
+  __imp__sub_828CF1B8(ctx, base);
 }
