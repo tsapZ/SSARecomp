@@ -27,9 +27,8 @@ bool SceneTakesExtra(int slot);
 // Part 48's hold on an extra player who had no floor ends (a scene takes him).
 void EndSceneFloor(PPCContext& ctx, uint8_t* base, int slot);
 
-// scene_players_hook.cpp: whether a scene of the game's moves the slot's player now, and forgetting it (no level runs).
+// scene_players_hook.cpp: whether a scene of the game's moves the slot's player now.
 bool InScenePlace(uint8_t* base, int slot);
-void ForgetScenePlaces();
 
 // While one lives, this thread's lookups of the game's players 0 and 1 (sub_82821220) find the players with these
 // control users instead; kNobody finds none. The end of the scope puts back what was there before.

@@ -48,6 +48,7 @@ using ssarecomp::guest::Load;
 constexpr uint32_t kDummyNode = 12, kDummyPlayer = 88, kDummyIndex = 96;  // of a lux::CinemaCharacterDummy
 constexpr uint32_t kNodeFacing = 28, kNodePlace = 52;                     // of a node: matrix row 2, position
 constexpr uint32_t kPlayerNode = 12;                                      // a player object's node
+constexpr uint32_t kInCinematic = 0x82BB49F6;  // the game's "in a cutscene" byte (extra_players_hook.cpp). Read only.
 
 // How far behind his partner an extra player walks, and how far where both follow player 1 (the second one).
 constexpr float kGap = 2.2f;
@@ -108,7 +109,9 @@ struct Way {
   }
 };
 
-// An extra player's place in the running scene.
+// An extra player's place in the running scene. It ends with the dummy (sub_827C1210), not with the level's state: an opening
+// starts while the game state still goes through 0 to 2 (kit run ssa_p4_scene032, 2026-12-24: cleared there after one frame,
+// players 3 and 4 walked inside 1 and 2).
 struct ScenePlace {
   uint32_t dummy = 0;  // his lux::CinemaCharacterDummy, 0 none
   float gap = kGap;
@@ -148,12 +151,9 @@ bool TakeTurn(int slot, int actor, float gap, PPCRegister& r26, PPCRegister& r24
 namespace ssarecomp {
 
 bool InScenePlace(uint8_t* base, int slot) {
+  if (base[kInCinematic] == 0) return false;
   const uint32_t object = ExtraPlayerInPlay(base, slot);
   return g_place[slot].dummy && object && Load(base, g_place[slot].dummy + kDummyPlayer) == object;
-}
-
-void ForgetScenePlaces() {
-  for (ScenePlace& place : g_place) place.dummy = 0;
 }
 
 }  // namespace ssarecomp
@@ -201,6 +201,7 @@ extern "C" void __imp__sub_827C2C70(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_827C2C70) {
   const int slot = t_loop.slot;
   if (slot < 0) {
+    if (const int old = SlotOf(ctx.r3.u32); old >= 0) g_place[old].dummy = 0;  // another dummy in the same memory
     __imp__sub_827C2C70(ctx, base);
     return;
   }

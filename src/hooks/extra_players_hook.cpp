@@ -3384,7 +3384,6 @@ REX_HOOK_RAW(sub_827EF120) {
   __imp__sub_827EF120(ctx, base);
   const auto now = HandClock::now();
   const bool cut = base[kInCinematic] != 0;
-  if (Word(base, kGameState) != 2) ssarecomp::ForgetScenePlaces();
   for (int slot = 0; slot < kExtras; ++slot) {
     ExtraPlayer& extra = g_extras[slot];
     const uint32_t number = kExtraPlayer[slot];
