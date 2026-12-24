@@ -1,6 +1,7 @@
 // A shop character in the hub, first step (run_seller, off by default): a second copy of one of the hub's own characters
 // stands by the tree near the balloon, shows the game's own button over the head, and a press ends up in TalkedTo below
-// instead of in one of the story's talks. TalkedTo only writes a log line so far.
+// instead of in one of the story's talks. When he is made and who has the shop is the library's (portal_rex/run_seller.h);
+// here is only what Spyro's Adventure does for it. There is no shop page yet: TalkedTo gives the shop back at once.
 //
 // How the hub makes a character (read in the recompiled code and in the level archives, 2026-12-24):
 //
@@ -40,11 +41,11 @@
 
 #include "hooks/seller_hook.h"
 #include "hooks/where_hook.h"
+#include "portal_rex/run_seller.h"
 
-REXCVAR_DEFINE_BOOL(run_seller, false, "Game",
-                    "Experimental: a shop character for the Soul Gem run stands in the hub (so far a press on it is only "
-                    "written into the log)")
-    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+REXCVAR_DECLARE(bool, run_seller);    // the library's (portal_rex/run_rules.cpp)
+bool FourPlayers();                   // extra_players_hook.cpp: a fourth figure can play (player 4, user 2)
+bool SessionScreenUp(uint8_t* base);  // extra_players_hook.cpp: a join or a needs-rest screen up
 
 extern "C" void __imp__sub_8281B9F0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_8278ACE8(PPCContext& __restrict ctx, uint8_t* base);
@@ -70,8 +71,10 @@ constexpr uint32_t kPressTaken = 0x82BB4CFB;         // a button trigger has tak
 
 // By the tree beside the balloon, looking at the camera: the rows of the turn (half a turn round z), then the place.
 constexpr std::array<float, 12> kPlace = {-1, 0, 0, 0, -1, 0, 0, 0, 1, -21.26f, -2.01f, 20.7f};
-constexpr uint32_t kWaitFrames = 120;    // after the hub starts, so its own scripts have placed their characters
-constexpr uint32_t kGiveUpFrames = 900;  // for the log line when no character came
+
+// The players (extras.cpp, level_star_hook.cpp). Read only.
+constexpr uint32_t kPlayers = 0x82AB9C94;          // the player list, a ring round it: {previous, next, object, its counts}
+constexpr uint32_t kHealthComponent = 0x118B3297;  // on his Skylander (+12 of the object): its component at +4, health at +688
 
 uint32_t Load(uint8_t* base, uint32_t at) { return rex::memory::load_and_swap<uint32_t>(base + at); }
 void Store(uint8_t* base, uint32_t at, uint32_t v) { rex::memory::store_and_swap<uint32_t>(base + at, v); }
@@ -110,9 +113,6 @@ class GuestCalls {
 std::atomic<uint32_t> g_layer{0};
 // The rest is the game thread's: the frame hook and the button triggers.
 uint32_t g_copy = 0, g_counts = 0;  // the copied object: a weak reference (the node, its counts)
-bool g_tried = false;               // this visit's copy was made, or failed
-bool g_reported = false;            // its character was seen, or given up
-uint32_t g_frames = 0;              // frames of this visit
 
 // A part of an object by its class (sub_828759B0): the table at +156 has +160 buckets, each a ring of
 // {previous, next, class, part}.
@@ -185,9 +185,37 @@ void PlaceSeller(PPCContext& ctx, uint8_t* base) {
   REXLOG_INFO("Seller: placed at {:.2f} {:.2f} {:.2f}", kPlace[9], kPlace[10], kPlace[11]);
 }
 
-// A player pressed the button in front of the seller. The shop will open here.
+// The game's control user as a player, 0 to 3: the third player's is 3, the fourth's 2 (extra_players_hook.h).
+uint32_t PlayerOfUser(uint32_t user) { return user == 3 ? 2 : user == 2 ? 3 : user; }
+
+// The players with a Skylander in the hub that stands, bit n for player n + 1.
+uint32_t Standing(uint8_t* base) {
+  uint32_t mask = 0, node = Load(base, kPlayers + 4);
+  for (int k = 0; k < 16 && node != kPlayers && Heap(node); ++k, node = Load(base, node + 4)) {
+    const uint32_t object = Alive(base, Load(base, node + 8), Load(base, node + 12));
+    const uint32_t control = object ? Load(base, object + 396) : 0;
+    const uint32_t skylander = object ? Load(base, object + 12) : 0;
+    if (!Heap(control) || !Heap(skylander)) continue;
+    const uint32_t user = Load(base, control + 28);
+    if (user > 3 || (user == 2 && !FourPlayers())) continue;  // user 2 is the companion's unless four can play
+    const uint32_t part = Part(base, skylander, kHealthComponent);
+    const uint32_t health = Heap(part) ? Load(base, part + 4) : 0;
+    if (Heap(health)) {
+      const uint32_t bits = Load(base, health + 688);
+      if (static_cast<int32_t>(bits) <= 0) continue;  // a float not above 0
+    }
+    mask |= 1u << PlayerOfUser(user);
+  }
+  return mask;
+}
+
+// A player pressed the button in front of the seller. The shop page will open here; until there is one, the shop is free
+// again at once.
 void TalkedTo(uint32_t user) {
-  REXLOG_INFO("Seller: talked to by player {}", user == 3 ? 3 : user == 2 ? 4 : user + 1);  // as gather_hook.cpp counts
+  if (user > 3) return;
+  const uint32_t player = PlayerOfUser(user);
+  const auto answer = skylanders::run::SellerTalkedTo(player);
+  if (answer.open) skylanders::run::SellerClosed(player, answer.visit);
 }
 
 }  // namespace
@@ -201,27 +229,19 @@ void SellerFrame(PPCContext& ctx, uint8_t* base) {
       call(sub_82131DC8, g_counts);
     }
     g_copy = g_counts = 0;
-    g_tried = g_reported = false;
-    g_frames = 0;
+    skylanders::run::SellerFrame({});
     return;
   }
-  if (g_reported) return;
-  if (!g_tried) {
-    if (!REXCVAR_GET(run_seller) || base[kInCinematic] != 0 || ++g_frames < kWaitFrames) return;
-    g_tried = true;
-    g_frames = 0;
-    PlaceSeller(ctx, base);
-    g_reported = g_counts == 0;
-    return;
-  }
-  if (const uint32_t node = SellerNode(base)) {
-    g_reported = true;
-    REXLOG_INFO("Seller: the character is there after {} frames, {} the button", g_frames,
-                Part(base, node, kActionButton) ? "with" : "without");
-  } else if (++g_frames >= kGiveUpFrames) {
-    g_reported = true;
-    REXLOG_WARN("Seller: no character came out of the copy");
-  }
+  if (!REXCVAR_GET(run_seller) && g_counts == 0) return;
+  skylanders::run::SellerSight sight;
+  sight.in_hub = true;
+  sight.calm = base[kInCinematic] == 0;
+  // Until his button is there too: the copy gets it a moment after the character itself.
+  const uint32_t node = SellerNode(base);
+  sight.there = node && Part(base, node, kActionButton) != 0;
+  sight.may_open = sight.calm && !SessionScreenUp(base);
+  sight.players = Standing(base);
+  if (skylanders::run::SellerFrame(sight).make) PlaceSeller(ctx, base);
 }
 
 }  // namespace ssarecomp
