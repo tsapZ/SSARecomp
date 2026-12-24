@@ -1535,6 +1535,7 @@ registers = ["r17", "f28", "f29", "f30", "f31"]
 [[midasm_hook]]
 address = 0x82754F6C
 name = "ExtraPlayersElementGate"
+registers = ["r27", "f29"]
 jump_address_on_true = 0x82754E60
 
 # Extra players 24 (CoL #183, kit 2026-12-09): a talk's buttons. The talk box's update sub_826C1930 takes the held
@@ -1925,23 +1926,25 @@ jump_address_on_true = 0x82739B10
 [[midasm_hook]]
 address = 0x828D3A50
 name = "ExtraPlayersStickPush"
+registers = ["f31"]
 jump_address_on_true = 0x828D3998
 
 [[midasm_hook]]
 address = 0x8299DE1C
 name = "ExtraPlayersStickPush"
+registers = ["f31"]
 jump_address_on_true = 0x8299DD80
 
 [[midasm_hook]]
 address = 0x829865C8
 name = "ExtraPlayersWagglePush"
-registers = ["r31"]
+registers = ["r31", "f31"]
 jump_address_on_true = 0x82986514
 
 [[midasm_hook]]
 address = 0x829874BC
 name = "ExtraPlayersWagglePush"
-registers = ["r31"]
+registers = ["r31", "f31"]
 jump_address_on_true = 0x82987408
 
 # Extra players 47 (CoL #183, 2026-12-24): Persephone's upgrade scene moved and zapped player 2 when player 3 or 4 bought

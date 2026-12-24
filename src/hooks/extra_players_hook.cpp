@@ -3536,6 +3536,27 @@ REX_HOOK_RAW(sub_82255C78) {
 // to the next pass; the nearer player's handle at r1+96 is taken and let go by the game's own sub_8222C388.
 // Players 1 and 2 alone: nothing changes.
 
+// One log line per event for the parts that help players 3 and 4 along (23., 42. to 47.): true when the same thing hasn't
+// happened to the same player for five seconds, so a gate or a stick that is asked every frame gives one line, not sixty
+// a second. Only the log depends on it.
+namespace {
+enum Event { kGate, kStick, kLockOn, kLockOff, kTeleport, kFind, kIdle, kStop, kSafe, kUnsafe, kUpgrade, kEvents };
+bool NewEvent(Event what, uint32_t user) {
+  static std::atomic<int64_t> last[kEvents][4] = {};
+  const int64_t now = std::chrono::steady_clock::now().time_since_epoch() / std::chrono::milliseconds(1);
+  return now - last[what][user & 3].exchange(now, std::memory_order_relaxed) > 5000;
+}
+uint32_t PlayerNumber(uint32_t user) {
+  const int slot = SlotOfUser(user);
+  return slot >= 0 ? kExtraPlayer[slot] : user + 1;
+}
+// The flags word +424 of the extra player with that control user, 0 without one.
+uint32_t PlayerFlags(uint32_t user) {
+  const uint32_t object = PlayerOfUser(Base(), user);
+  return object ? Word(Base(), object + 424) : 0;
+}
+}  // namespace
+
 // A stretch of code the game has once for player 1 and once more for player 2, sent through again for the extra
 // players: called where player 2's stretch ends (a midasm hook), true means "jump back to its start", with index 1 read
 // as the next extra player's control user until the hook is here again. `wanted` counts on the first call only. Every
@@ -3566,7 +3587,15 @@ bool SecondPlayersPartAgain(bool wanted) {
 }
 }  // namespace
 
-bool ExtraPlayersElementGate() { return SecondPlayersPartAgain(true); }
+bool ExtraPlayersElementGate(PPCRegister& r27, PPCRegister& f29) {
+  thread_local double before = 0.0;
+  if (t_again_user != 0 && f29.f64 < before && NewEvent(kGate, t_again_user)) {
+    REXLOG_INFO("Extra players: an element gate takes player {} {:.1f} away, the gate's element here: {}",
+                PlayerNumber(t_again_user), f29.f64, (r27.u32 & 0xFF) != 0 ? "yes" : "no");
+  }
+  before = f29.f64;
+  return SecondPlayersPartAgain(true);
+}
 
 // ---- 24. Player 3's buttons in a talk -----------------------------------------------------------------------------
 // CoL #183: holding A speeds a talk's text up for players 1 and 2, not for player 3. The talk box's update sub_826C1930 (from the HUD's per-frame sub_826D8448 through sub_826CEE30(HUD + 296)
@@ -3842,7 +3871,14 @@ bool ExtraPlayersHealingItem(PPCRegister& item) {
 // Who turns the lock is the one who started it (the puzzle's handle at +144, his own controller); with no such player
 // sub_8273C808 takes the first of players 0 and 1 (r31, the same kind of loop, left at the first one found): with
 // neither there, the first extra player.
-bool ExtraPlayersLockHold(PPCRegister& r30) { return ToNextExtraUser(r30); }
+bool ExtraPlayersLockHold(PPCRegister& r30) {
+  if (!ToNextExtraUser(r30)) return false;
+  const bool held = (PlayerFlags(r30.u32) & 0x100) != 0;  // before this pass: held is let go now
+  if (NewEvent(held ? kLockOff : kLockOn, r30.u32)) {
+    REXLOG_INFO("Extra players: a lock puzzle {} player {}", held ? "lets go of" : "holds", PlayerNumber(r30.u32));
+  }
+  return true;
+}
 
 bool ExtraPlayersLockTurner(PPCRegister& r31) { return ToNextExtraUser(r31); }
 
@@ -3874,6 +3910,10 @@ bool ExtraPlayersTeleportPlace(PPCRegister& r1, PPCRegister& r28) {
   rex::memory::store_and_swap<float>(base + r1.u32 + 88, WordFloat(base, matrix + 36) + x * step);
   rex::memory::store_and_swap<float>(base + r1.u32 + 92, WordFloat(base, matrix + 40) + y * step);
   rex::memory::store_and_swap<float>(base + r1.u32 + 96, WordFloat(base, matrix + 44) + z * step);
+  if (NewEvent(kTeleport, r28.u32)) {
+    REXLOG_INFO("Extra players: a teleporter for everyone puts player {} at {:.1f} {:.1f} {:.1f}", PlayerNumber(r28.u32),
+                WordFloat(base, r1.u32 + 88), WordFloat(base, r1.u32 + 92), WordFloat(base, r1.u32 + 96));
+  }
   return true;
 }
 
@@ -3890,7 +3930,11 @@ bool ExtraPlayersTeleportPlace(PPCRegister& r1, PPCRegister& r28) {
 //   players' figures get their element's number counted again (sub_82765BD0).
 // Each pass writes to that player's own data only, through the figure handle the game's own code takes from him.
 // The counters are only the lookup's argument; right after the loops the registers are set anew.
-bool ExtraPlayersFindForAll(PPCRegister& r26) { return ToNextExtraUser(r26); }
+bool ExtraPlayersFindForAll(PPCRegister& r26) {
+  if (!ToNextExtraUser(r26)) return false;
+  if (NewEvent(kFind, r26.u32)) REXLOG_INFO("Extra players: a find for everyone goes to player {} too", PlayerNumber(r26.u32));
+  return true;
+}
 
 bool ExtraPlayersMissionDone(PPCRegister& r29) { return ToNextExtraUser(r29); }
 
@@ -3911,11 +3955,27 @@ bool ExtraPlayersCollectionCount(PPCRegister& r31) { return ToNextExtraUser(r31)
 // who comes in between only gets a bit cleared he doesn't have. The counters are only the lookup's argument and not read
 // after the loops. SpyroCloseUpTrigger's own bit is left alone: the game sets it on player 1 only (its code for player
 // 2 tests and writes player 1's register again).
-bool ExtraPlayersSceneIdle(PPCRegister& r21) { return ToNextExtraUser(r21); }
+bool ExtraPlayersSceneIdle(PPCRegister& r21) {
+  if (!ToNextExtraUser(r21)) return false;
+  if (NewEvent(kIdle, r21.u32)) REXLOG_INFO("Extra players: a scene takes player {} out of his move", PlayerNumber(r21.u32));
+  return true;
+}
 
-bool ExtraPlayersSceneStop(PPCRegister& r28) { return ToNextExtraUser(r28); }
+bool ExtraPlayersSceneStop(PPCRegister& r28) {
+  if (!ToNextExtraUser(r28)) return false;
+  if (NewEvent(kStop, r28.u32)) REXLOG_INFO("Extra players: a scene stops player {}", PlayerNumber(r28.u32));
+  return true;
+}
 
-bool ExtraPlayersSceneSafe(PPCRegister& counter) { return ToNextExtraUser(counter); }
+bool ExtraPlayersSceneSafe(PPCRegister& counter) {
+  if (!ToNextExtraUser(counter)) return false;
+  const bool safe = (PlayerFlags(counter.u32) & 0x10) != 0;  // before this pass: safe can be hurt again now
+  if (NewEvent(safe ? kUnsafe : kSafe, counter.u32)) {
+    REXLOG_INFO("Extra players: a scene or find, player {} {}", PlayerNumber(counter.u32),
+                safe ? "can be hurt again" : "can't be hurt");
+  }
+  return true;
+}
 
 // ---- 46. Players 3 and 4 help at the things that are moved with the stick -------------------------------------------
 // Three objects add up the stick of player 1 and player 2, one block of code for each (sub_82821220 with 0 and 1, his
@@ -3930,9 +3990,23 @@ bool ExtraPlayersSceneSafe(PPCRegister& counter) { return ToNextExtraUser(counte
 // The waggle keeps the last stick it looked at in +352 / +356 (sub_82985CB0 doesn't count a jump of more than half the
 // way through the middle). An extra player whose stick rests would make every push of player 1 look like such a jump, so
 // each extra player has his own last stick here and the game's two words are put back after them.
-bool ExtraPlayersStickPush() { return SecondPlayersPartAgain(true); }
+// The sum in f31 before and after an extra player's pass: did his stick push?
+void LogStick(double sum) {
+  thread_local double before = 0.0;
+  if (t_again_user != 0 && std::abs(sum - before) > 0.2 && NewEvent(kStick, t_again_user)) {
+    REXLOG_INFO("Extra players: player {}'s stick pushes, {:.2f} with the others' {:.2f}", PlayerNumber(t_again_user), sum,
+                before);
+  }
+  before = sum;
+}
 
-bool ExtraPlayersWagglePush(PPCRegister& r31) {
+bool ExtraPlayersStickPush(PPCRegister& f31) {
+  LogStick(f31.f64);
+  return SecondPlayersPartAgain(true);
+}
+
+bool ExtraPlayersWagglePush(PPCRegister& r31, PPCRegister& f31) {
+  LogStick(f31.f64);
   thread_local uint32_t kept[2] = {};     // the game's own last stick, as players 1 and 2 left it
   thread_local uint32_t last[4][2] = {};  // the extra players' last sticks, by control user
   uint8_t* const base = Base();
@@ -3964,7 +4038,9 @@ void ExtraPlayersUpgradeActor(PPCRegister& r26) {
   if (r26.u32 != 1 || !On() || !AnyExtraPlaying()) return;
   const uint32_t buyer = Word(Base(), kUpgradeBuyer);
   if (buyer != 2 && buyer != 3) return;
-  if (NextExtraIndex(Base(), buyer, true) == int(buyer)) r26.u64 = buyer;
+  if (NextExtraIndex(Base(), buyer, true) != int(buyer)) return;
+  r26.u64 = buyer;
+  if (NewEvent(kUpgrade, buyer)) REXLOG_INFO("Extra players: the upgrade scene shows player {}", PlayerNumber(buyer));
 }
 
 std::optional<skylanders::ScreenPoint> ssarecomp::SkylanderOnScreen(uint32_t user) {
