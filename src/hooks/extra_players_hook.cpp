@@ -3069,6 +3069,8 @@ void CutsceneFollow(uint8_t* base, int slot, uint32_t third, HandClock::time_poi
 // stood 25.7 away and 8 higher than player 1, player 4 beside him; nothing brought him over. So once, when a scene in
 // which part 29 moved him has been over for kLeftOverAfter and players 1 and 2 are free: when he is more than
 // kLeftOverGround or kLeftOverHeight from both, he goes to player 1 again. That is before anybody has walked off far.
+// The co-op teleport (20.) waits its 3 s after that: beyond the leash both came in the same frame, and the teleport, which
+// knows one place for everybody, put players 3 and 4 into each other (kit run ssa_p4_openings_c, 2026-12-24, Level_002).
 constexpr auto kLeftOverAfter = std::chrono::milliseconds(500);
 constexpr float kLeftOverGround = 10.0f, kLeftOverHeight = 4.0f;
 
@@ -3098,6 +3100,7 @@ void AfterScene(uint8_t* base, int slot, uint32_t third, bool cut, HandClock::ti
   if (here(second) && !FurtherThan(base, third, second, kLeftOverGround, kLeftOverHeight)) return;
   REXLOG_INFO("Extra players: the scene is over and player {} is not beside player 1; asking to move him there",
               kExtraPlayer[slot]);
+  extra.coop_teleport_sent = now;
   ssarecomp::RequestExtraToFirst(kExtraUser[slot]);
 }
 
