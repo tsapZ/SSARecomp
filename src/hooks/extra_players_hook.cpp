@@ -51,6 +51,7 @@
 #include <rex/ppc/context.h>
 #include <rex/system/kernel_state.h>
 
+#include "game/game_text.h"
 #include "game/portal_prompt_watch.h"
 #include "hooks/extras.h"
 #include "hooks/gather_hook.h"
@@ -2186,6 +2187,16 @@ bool ExtraTaken(uint8_t* base, int slot) {
 // there and opens the portal menu for him (not with a real portal, there he puts his toy on). A joined player's figure is
 // given without the wait for A. B without a figure leaves again (21.), and a figure put on without this A waits for it as
 // before. Player 4's line comes once player 3 is in, or when nobody plays as player 3. A co-op guest keeps his own way in.
+// The line is the game's own (UpdateJoinSigns in part 22); the lib draws one only when the second HUD couldn't be made.
+enum class JoinSign { kNone, kPress, kPlace };  // "press A to join", "put a Skylander on the portal"
+struct JoinWish {
+  JoinSign sign = JoinSign::kNone;
+  HandClock::time_point at{};  // the last frame JoinLines asked for it
+};
+JoinWish g_join_wish[kExtras];  // main thread: JoinLines and the HUD's update
+namespace {
+bool GameHudWorks();  // part 22: the second HUD is there or can still be made
+}  // namespace
 void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, bool settled, HandClock::time_point now) {
   static HandClock::time_point looked{};
   static bool here[kExtras] = {};  // a controller of this PC plays as him, looked up twice a second
@@ -2229,8 +2240,13 @@ void JoinLines(uint8_t* base, const uint32_t (&objects)[kExtras], int playable, 
       extra.joined = true;
       skylanders::AutoOpenPortalMenu(kExtraUser[slot]);
     }
-    skylanders::ShowExtraPlayerJoinLine(
-        int(kExtraPlayer[slot]), extra.joined ? skylanders::ExtraJoinLine::kChoose : skylanders::ExtraJoinLine::kPressA);
+    // Joined without a figure: A opens the menu once more, the same words; with a real portal the figure goes on by hand.
+    g_join_wish[slot] = {
+        extra.joined && !skylanders::PortalMenuOpensByItself() ? JoinSign::kPlace : JoinSign::kPress, now};
+    if (!GameHudWorks()) {
+      skylanders::ShowExtraPlayerJoinLine(int(kExtraPlayer[slot]), extra.joined ? skylanders::ExtraJoinLine::kChoose
+                                                                                : skylanders::ExtraJoinLine::kPressA);
+    }
   }
 }
 
@@ -3199,6 +3215,15 @@ REX_HOOK_RAW(sub_827EF120) {
 //   2026-12-16). While the panel above is shown it goes beside its own player's panel, towards the middle. The text's
 //   matrix has 2.0 as the position row's w (item +828; measured, the others' moves fit a 1.0), so a page's move counts
 //   twice for it: each move is divided by it, also for players 3 and 4's own text above their panels.
+// - The join line (40.) is the HUD's own too. Each player page holds an item with the text "Press A to join"
+//   (P1_JoinMSG / P2_JoinMSG, text key PreesJoinMSG), parked below the screen; sub_82690F58(HUD, one, two) starts the
+//   page animations Show_JoinMSG and Hide_JoinMSG on the pages +704 / +708, that is how player 2's line comes. The same
+//   animations run here on the second HUD's pages; while the player isn't in, only that item of his page is drawn. Its
+//   text object is at item +432 (a name hash, its buffer of 2048 bytes at +4): sub_8267B808(text, 0) takes the key
+//   away and sub_82679C78(text, string) copies a string in, as sub_826D2070 does for the players' names. The string is
+//   the game's "Player 3" / "Player 4" (GAMESAVE_PLAYER_3_TITLE, ..4..) in the yellow of its other player lines and the
+//   line itself, so it has the game's language, font and button picture. Found 2026-12-24 in hudmenu.lxb's names and with
+//   the items read from a running game (kit/ssa_hud_item.py).
 // If the second HUD can't be made, the lib's panel stays.
 namespace {
 constexpr uint32_t kUiSystem = 0x82C590B0u;
@@ -3235,6 +3260,28 @@ uint32_t g_combo_items[2][2] = {};          // P1_Combo and P2_Combo of the HUD'
 
 uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
 bool GameHudForThird() { return g_hud2 != 0; }
+bool GameHudWorks() { return !g_hud2_failed; }
+
+constexpr uint32_t kJoinItems[kExtras] = {0xB8BC1D46u, 0x81312183u};  // crc32("P1_JoinMSG"), crc32("P2_JoinMSG")
+constexpr uint32_t kJoinShowAnim = 0xB561EFE6u;                       // crc32("Show_JoinMSG")
+constexpr uint32_t kJoinHideAnim = 0x73B3E8D4u;                       // crc32("Hide_JoinMSG")
+constexpr uint32_t kItemText = 432;                                   // an item's text object
+struct JoinShown {
+  uint32_t record = 0, item = 0;  // the second HUD's record the item was found in
+  JoinSign sign = JoinSign::kNone;
+  HandClock::time_point hidden_at{};  // its way out is still drawn for a second
+};
+JoinShown g_join_shown[kExtras];
+thread_local uint32_t g_hud2_only = 0;  // record 8's page is drawn with this item only
+bool JoinWished(int slot) {
+  return g_join_wish[slot].sign != JoinSign::kNone &&
+         HandClock::now() - g_join_wish[slot].at < std::chrono::milliseconds(300);
+}
+bool JoinSignDrawn(int slot) {
+  const JoinShown& s = g_join_shown[slot];
+  return s.item != 0 &&
+         (s.sign != JoinSign::kNone || HandClock::now() - s.hidden_at < std::chrono::milliseconds(1000));
+}
 }  // namespace
 
 extern "C" void sub_826898F8(PPCContext& __restrict ctx, uint8_t* base);  // UIHUDMenu's constructor (this)
@@ -3351,6 +3398,74 @@ void ExtraPlayersCombo(PPCRegister& last_hit, PPCRegister& character) {
 }
 
 extern "C" void sub_8267E1A0(PPCContext& __restrict ctx, uint8_t* base);  // a page's animation (page, hash, 0, 0)
+extern "C" void sub_8267B808(PPCContext& __restrict ctx, uint8_t* base);  // a text object's key (text, hash or 0)
+extern "C" void sub_82679C78(PPCContext& __restrict ctx, uint8_t* base);  // a text object's own string (text, string)
+
+namespace {
+// The words of a player's join line, in the game's language and its markup.
+std::string JoinWords(int slot, JoinSign sign) {
+  const std::string number = std::to_string(kExtraPlayer[slot]);
+  const std::string who = ssarecomp::GameText("GAMESAVE_PLAYER_" + number + "_TITLE").value_or("Player " + number);
+  std::string what;
+  if (sign == JoinSign::kPlace) {
+    // "<yellow>Player 1:<white>\n Please put a Skylander\n on the Portal of Power.": what follows the name.
+    what = ssarecomp::GameText("PlaceChampion1").value_or("");
+    const size_t colour = what.rfind("&COLOR(");
+    const size_t end = colour == std::string::npos ? std::string::npos : what.find(')', colour);
+    what = end == std::string::npos ? "Please put a Skylander on the Portal of Power." : what.substr(end + 1);
+    while (!what.empty() && (what.front() == '\n' || what.front() == ' ')) what.erase(0, 1);
+  } else {
+    what = ssarecomp::GameText("PreesJoinMSG").value_or("Press &ICON(0,ICON_ENTER) to join");
+  }
+  return "&COLOR(255,255,0)" + who + ":&COLOR(255,255,255) " + what;
+}
+
+// The second HUD's join lines as JoinLines (40.) wants them; once a frame after the HUD's own update.
+void UpdateJoinSigns(PPCContext& ctx, uint8_t* base) {
+  for (int slot = 0; slot < kExtras; ++slot) {
+    JoinShown& shown = g_join_shown[slot];
+    if (shown.record != g_hud2_record) {
+      shown = JoinShown{};
+      ctx.r3.u64 = g_hud2_record;
+      ctx.r4.u64 = kJoinItems[slot];
+      sub_82678120(ctx, base);
+      shown.record = g_hud2_record;
+      shown.item = HeapPointer(ctx.r3.u32) ? ctx.r3.u32 : 0;
+      REXLOG_INFO("Extra players: player {}'s join line is the HUD's item {:08X}", kExtraPlayer[slot], shown.item);
+    }
+    const JoinSign want = JoinWished(slot) ? g_join_wish[slot].sign : JoinSign::kNone;
+    if (!shown.item || want == shown.sign) continue;
+    // The second HUD sits in a LazyBlock below the heap, where Word() reads 0: read it directly (as the combo's page).
+    const uint32_t page = rex::memory::load_and_swap<uint32_t>(base + g_hud2 + kExtraPage[slot]);
+    if (!HeapPointer(page)) continue;
+    if (want != JoinSign::kNone) {
+      static uint32_t block = 0;
+      constexpr uint32_t kSize = 1024;  // half of the text object's own buffer
+      const uint32_t text = LazyBlock(block, kSize);
+      if (!text) continue;
+      const std::string words = JoinWords(slot, want);
+      const size_t length = std::min<size_t>(words.size(), kSize - 1);
+      std::memcpy(base + text, words.data(), length);
+      base[text + length] = 0;
+      ctx.r3.u64 = shown.item + kItemText;
+      ctx.r4.u64 = 0;
+      sub_8267B808(ctx, base);
+      ctx.r3.u64 = shown.item + kItemText;
+      ctx.r4.u64 = text;
+      sub_82679C78(ctx, base);
+    }
+    if (want == JoinSign::kNone || shown.sign == JoinSign::kNone) {
+      ctx.r3.u64 = page;
+      ctx.r4.u64 = want == JoinSign::kNone ? kJoinHideAnim : kJoinShowAnim;
+      ctx.r5.u64 = 0;
+      ctx.r6.u64 = 0;
+      sub_8267E1A0(ctx, base);
+    }
+    if (want == JoinSign::kNone) shown.hidden_at = HandClock::now();
+    shown.sign = want;
+  }
+}
+}  // namespace
 extern "C" void __imp__sub_826D4788(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_826D4788) {
   const uint32_t hud = ctx.r3.u32;
@@ -3361,8 +3476,10 @@ REX_HOOK_RAW(sub_826D4788) {
   for (int slot = 0; slot < kExtras; ++slot) {
     if (!g_extras[slot].present) g_combo_shown[slot] = false;
   }
-  // Built once an extra player is there, in play.
-  if (!g_hud2 && ((!g_extras[0].present && !g_extras[1].present) || Word(base, kGameState) != 2)) return;
+  // Built once an extra player is there or can join, in play.
+  if (!g_hud2 && ((!g_extras[0].present && !g_extras[1].present && !JoinWished(0) && !JoinWished(1)) ||
+                  Word(base, kGameState) != 2))
+    return;
   const uint64_t r3 = ctx.r3.u64;
   const double f1 = ctx.f1.f64;
   if (g_hud2 && UiRecord(base, kSecondRecord) != g_hud2_record) {
@@ -3388,6 +3505,7 @@ REX_HOOK_RAW(sub_826D4788) {
                     g_combo_items[0][0], g_combo_items[0][1], g_combo_items[1][0], g_combo_items[1][1]);
       }
     }
+    UpdateJoinSigns(ctx, base);
     if (g_extras[0].present || g_extras[1].present) {
       // 28.: a panel's gold text is set once, then its latch (+1066 panel 0, player 3's; +1067 panel 1, player 4's)
       // skips it until the game's gold event clears it, which reaches only its own HUD: cleared here when his gold
@@ -3434,7 +3552,8 @@ REX_HOOK_RAW(sub_826807F0) {
     __imp__sub_826807F0(ctx, base);
     return;
   }
-  if (!PageShown(0) && !PageShown(1)) return;  // no extra player: no panel (it would show his last state)
+  // No extra player and no line for one: no panel (it would show his last state).
+  if (!PageShown(0) && !PageShown(1) && !JoinSignDrawn(0) && !JoinSignDrawn(1)) return;
   // The pause menu, a cutscene, the cannon view and the portal prompt hide players 1 and 2's panels by the HUD's own
   // bytes (kHudShown, kHudPlayersHidden) and the game's cutscene byte, which the second HUD doesn't get: his panel goes
   // with them (as the lib's did, 2026-12-05).
@@ -3475,18 +3594,22 @@ REX_HOOK_RAW(sub_82680460) {
   const uint32_t page = ctx.r3.u32;
   if (!HeapPointer(page)) return;
   const uint32_t name = Word(base, page + 0x20);
-  if (!((name == kPageP1 && PageShown(0)) || (name == kPageP2 && PageShown(1)))) return;
+  const int slot = name == kPageP1 ? 0 : name == kPageP2 ? 1 : -1;
+  if (slot < 0 || (!PageShown(slot) && !JoinSignDrawn(slot))) return;
+  g_hud2_only = PageShown(slot) ? 0 : g_join_shown[slot].item;  // not in: his page without his panel
   uint8_t saved[65];
   saved[0] = base[page + 43];
   std::memcpy(saved + 1, base + page + 48, 64);
   MovePage(base, page, 0.0f, kSecondHudRise);
   __imp__sub_82680460(ctx, base);
+  g_hud2_only = 0;
   base[page + 43] = saved[0];
   std::memcpy(base + page + 48, saved + 1, 64);
 }
 
 extern "C" void __imp__sub_82255C78(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82255C78) {
+  if (g_hud2_drawing && g_hud2_only && ctx.r3.u32 != g_hud2_only) return;
   if (g_hud2_drawing && HeapPointer(ctx.r3.u32) &&
       rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 820) < kScreenBottom)
     return;
