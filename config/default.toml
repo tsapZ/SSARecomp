@@ -472,6 +472,17 @@ address = 0x82768754
 name = "ChallengeTreasureHook"
 registers = ["r3", "r31"]
 
+# The magic item Hidden Treasure (SSARecomp #73): 0x8296289C is in sub_82962848, the item's start, right after
+# subf r30,r8,r10 made the number of the chest's place (a random number modulo the count) and before rlwinm r10,r30,3
+# turns it into the place's offset in the list at r11 (8 bytes each; the count is at 132(r1)). Found by reading the
+# function; the places are the level's objects with a SpyroHiddenTreasure part. src/hooks/hidden_treasure_hook.cpp
+# moves on to the next place when a player can't reach the drawn one. Safe: only r30 changes, always to a number
+# below the count, and only for the few places on the hook's list.
+[[midasm_hook]]
+address = 0x8296289C
+name = "HiddenTreasurePlaceHook"
+registers = ["r1", "r11", "r30"]
+
 # ---- A third player (src/hooks/extra_players_hook.cpp, Core of Light #183; experimental, only with extra_players on) ----
 # The game keeps two players' (and the companion's) data in two- or three-wide tables; these hooks give player 3 places
 # of its own. Every one returns at once while extra_players is off, so the game runs as before. Found and checked in
