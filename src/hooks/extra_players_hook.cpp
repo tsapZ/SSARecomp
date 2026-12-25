@@ -3514,21 +3514,30 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
-constexpr uint32_t kMagicItemCircle = 0x1796B4C7u;  // crc32("ItemPlane"), an item's name hash at +0x18
-constexpr float kMagicItemPlace = -148.0f;          // its middle in the layout, y of the item's matrix at +820
+// The circle is four items: the plane the item's model turns on, and on a page of their own the ring with the time left, the
+// ring under it and the dark disc behind (sub_82654A20 hides the two rings with the plane). An item's name hash is at +0x18.
+struct MagicItemPart {
+  uint32_t name;
+  float place;  // its middle in the layout, y of the item's matrix at +820
+};
+constexpr MagicItemPart kMagicItemParts[] = {{0x1796B4C7u, -148.0f},   // crc32("ItemPlane")
+                                             {0xAD533DA9u, -389.3f},   // "Y_Bar_02"
+                                             {0x1EE01A5Fu, -389.3f},   // "Y_Bar_BG_02"
+                                             {0x1DC49704u, -389.3f}};  // "MagicItemBgl"
+uint32_t g_circle_items[std::size(kMagicItemParts)] = {};
 constexpr float kMagicItemRise = 90.0f;             // its lower edge from -192 to -102, a panel's names end at -113
 // The item is one with the layout's sorted rendering, drawn past the pages, so its own place changes and not a page's.
-void PlaceMagicItemCircle(uint8_t* base, uint32_t item, bool row) {
-  if (!HeapPointer(item) || Word(base, item + 0x18) != kMagicItemCircle) return;
+void PlaceMagicItemPart(uint8_t* base, uint32_t item, const MagicItemPart& part, bool row) {
+  if (!HeapPointer(item) || Word(base, item + 0x18) != part.name) return;
   uint8_t* const at = base + item + 820;
   const float y = rex::memory::load_and_swap<float>(at);
-  const float wanted = row ? kMagicItemPlace + kMagicItemRise : kMagicItemPlace;
-  const float other = row ? kMagicItemPlace : kMagicItemPlace + kMagicItemRise;
+  const float wanted = row ? part.place + kMagicItemRise : part.place;
+  const float other = row ? part.place : part.place + kMagicItemRise;
   static int told = 0;
   if (std::abs(y - other) > 1.0f) return;  // there already, or somewhere the layout never puts it
   rex::memory::store_and_swap<float>(at, wanted);
   rex::memory::store_and_swap<float>(at - 64, wanted);  // the layout's own matrix, 0x40 in front, had the same place
-  if (told++ < 4) REXLOG_INFO("Extra players: the magic item's circle goes from {:.0f} to {:.0f}", y, wanted);
+  if (told++ < 16) REXLOG_INFO("Extra players: the magic item's circle, {:08X}, goes from {:.0f} to {:.0f}", part.name, y, wanted);
 }
 // The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
 // two runs at 1600x900: 142 laid it over player 3's panel (left edge at 555), 10 over player 2's (1048); the free place is
@@ -3553,7 +3562,6 @@ struct Hud2Bind {
 std::vector<Hud2Bind> g_hud2_binds;
 
 uint32_t g_combo_record = 0;                // the HUD's own record the first two items below were found in
-uint32_t g_circle_item = 0;                 // ItemPlane of the HUD's own record, found with them
 uint32_t g_combo_items[2][2] = {};          // P1_Combo and P2_Combo of the HUD's own record and of the second HUD's
 
 uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
@@ -3845,16 +3853,19 @@ REX_HOOK_RAW(sub_826D4788) {
             g_combo_items[hud][panel] = ctx.r3.u32;
           }
         }
-        ctx.r3.u64 = record0;
-        ctx.r4.u64 = kMagicItemCircle;
-        sub_82678120(ctx, base);
-        g_circle_item = ctx.r3.u32;
+        for (size_t part = 0; part < std::size(kMagicItemParts); ++part) {
+          ctx.r3.u64 = record0;
+          ctx.r4.u64 = kMagicItemParts[part].name;
+          sub_82678120(ctx, base);
+          g_circle_items[part] = ctx.r3.u32;
+        }
         g_combo_record = record0;
         REXLOG_INFO("Extra players: the combo texts are {:08X} {:08X}, the extra players' {:08X} {:08X}",
                     g_combo_items[0][0], g_combo_items[0][1], g_combo_items[1][0], g_combo_items[1][1]);
       }
     }
-    PlaceMagicItemCircle(base, g_circle_item, PanelRow());
+    for (size_t part = 0; part < std::size(kMagicItemParts); ++part)
+      PlaceMagicItemPart(base, g_circle_items[part], kMagicItemParts[part], PanelRow());
     UpdateJoinSigns(ctx, base);
     if (g_extras[0].present || g_extras[1].present) {
       // 28.: a panel's gold text is set once, then its latch (+1066 panel 0, player 3's; +1067 panel 1, player 4's)
