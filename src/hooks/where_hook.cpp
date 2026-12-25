@@ -37,6 +37,7 @@
 #include "hooks/free_camera_hook.h"
 #include "hooks/gather_hook.h"
 #include "hooks/seller_hook.h"
+#include "hooks/gem_mark_hook.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
 #include "portal_rex/portal_menu.h"
@@ -278,6 +279,7 @@ void SoulGemTakenHook(PPCRegister& r25) {
   for (int toy = 0; toy < 33; ++toy) {
     if (item != Crc32(fmt::format("UPGRADE_Lv{:02}", toy))) continue;
     g_gem_taken = toy;
+    ssarecomp::GemTaken(base, toy);  // the message that opens next
     REXLOG_INFO("Soul Gem taken: {}", skylanders::SkylanderWithId(static_cast<uint16_t>(toy)));
     return;
   }
@@ -321,6 +323,8 @@ REX_HOOK_RAW(sub_8280A008) {
     // The Extras page's cheats, at the same safe point of the frame (extras.cpp).
     ssarecomp::ApplyExtras(base);
   }
+  // Random Soul Gems (run_gem_random): a question mark in this level's gems (gem_mark_hook.cpp).
+  ssarecomp::GemMarkFrame(ctx, base);
   // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp). Every frame, so a press outside play
   // (a level loading) is dropped there instead of running in the next level's first frame (code review 2026-12-06).
   ssarecomp::GatherFrame(ctx, base);
