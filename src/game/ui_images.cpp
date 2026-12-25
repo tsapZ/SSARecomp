@@ -498,6 +498,11 @@ std::shared_ptr<const skylanders::FigureImage> PosePicture(const std::string& ke
 
 }  // namespace
 
+std::string PortraitTexture(uint16_t id) {
+  const char* const name = PortraitName(id);
+  return name ? std::string("toy_") + name + "_hud" : std::string();
+}
+
 skylanders::ControllerPicture ControllerPictureLayout() {
   // In the full picture's pixels (see the top).
   static const skylanders::ControllerSpot kSpots[] = {

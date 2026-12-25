@@ -46,6 +46,7 @@
 #include <rex/ppc/context.h>
 
 #include "hooks/seller_hook.h"
+#include "hooks/shop_cards_hook.h"
 #include "hooks/where_hook.h"
 #include "portal_rex/run_seller.h"
 #include "portal_rex/run_shop.h"
@@ -225,6 +226,12 @@ void PlaceSeller(PPCContext& ctx, uint8_t* base) {
   }
 }
 
+// Who pressed the button, until the next frame.
+struct {
+  bool wanted = false;
+  uint32_t player = 0, user = 0, visit = 0;
+} g_shop;
+
 // The game's control user as a player, 0 to 3: the third player's is 3, the fourth's 2 (extra_players_hook.h).
 uint32_t PlayerOfUser(uint32_t user) { return user == 3 ? 2 : user == 2 ? 3 : user; }
 
@@ -254,7 +261,14 @@ void TalkedTo(uint32_t user) {
   if (user > 3) return;
   const uint32_t player = PlayerOfUser(user);
   const auto answer = skylanders::run::SellerTalkedTo(player);
-  if (answer.open) skylanders::run::OpenShopPage(player, answer.visit);
+  if (answer.open) g_shop = {true, player, user, answer.visit};  // opened with the next frame, not inside the button
+}
+
+void OpenShop(PPCContext& ctx, uint8_t* base) {
+  if (!g_shop.wanted) return;
+  g_shop.wanted = false;
+  if (ssarecomp::OpenShopCards(ctx, base, g_shop.player, g_shop.user, g_shop.visit)) return;
+  skylanders::run::OpenShopPage(g_shop.player, g_shop.visit);
 }
 
 }  // namespace
@@ -267,6 +281,8 @@ void SellerFrame(PPCContext& ctx, uint8_t* base) {
     skylanders::run::SellerFrame({});
     return;
   }
+  ShopCardsFrame(ctx, base);
+  OpenShop(ctx, base);
   if (!REXCVAR_GET(run_seller) && g_counts == 0) return;
   skylanders::run::SellerSight sight;
   sight.in_hub = true;

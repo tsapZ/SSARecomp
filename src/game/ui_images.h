@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 #include "portal_rex/settings_menu.h"
@@ -23,5 +24,8 @@ std::vector<uint8_t> QuestionMarkTexels();
 // The controls page's controller picture (the start menu's pad, served as "controller:xbox360")
 // and the buttons on it, for skylanders::SetControllerPicture.
 skylanders::ControllerPicture ControllerPictureLayout();
+
+// The name of the texture with a Skylander's HUD portrait, as the game itself asks for it (toy_<name>_hud); empty: none.
+std::string PortraitTexture(uint16_t id);
 
 }  // namespace ssarecomp
