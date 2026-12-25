@@ -150,6 +150,25 @@ name = "NullResumeNodeHook"
 registers = ["r3"]
 return_on_true = true
 
+# 0x822895BC (sub_82289530) and 0x8228968C (sub_822895E0) are the same lwz r9,4(r10) at the end of the walk: r10 is the next
+# (+4) of the node the walk stopped at (r11), read ahead (dcbt) and then run. The two hooks above only look at the node the walk
+# begins with. One further on can also have no next while the list is still being made: a read of guest 0x4 on the title screen
+# (2026-12-25, one start of six, right after NullObjectListHook's warnings; r11 = 40971A80 a real node, r10 = 0).
+# NullNextNodeHook (src/hooks/object_list_guard_hook.cpp) then puts the sentinel into 0x82BB4F50, so the caller's loop ends, and
+# leaves: sub_82289530 has no stack frame there (it ends in a tail call) and returns, sub_822895E0 goes to its epilogue
+# (0x822896A8). With a next it does nothing.
+[[midasm_hook]]
+address = 0x822895BC
+name = "NullNextNodeHook"
+registers = ["r10", "r11"]
+return_on_true = true
+
+[[midasm_hook]]
+address = 0x8228968C
+name = "NullNextNodeHook"
+registers = ["r10", "r11"]
+jump_address_on_true = 0x822896A8
+
 # 0x82631098 is the start of sub_82631098, which runs the tree node in the global 0x82BB4F4C (lwz
 # r31,20300(r27) at 0x826310C0) and first calls sub_826326B8, which reads that node's +872: with the
 # global 0 a read of guest 0x368, SSARecomp #32's crash (seen under RenderDoc and again 2026-10-25

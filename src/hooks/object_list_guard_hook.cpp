@@ -90,6 +90,20 @@ bool NullResumeNodeHook(PPCRegister& r3) {
   return true;
 }
 
+// Near the end of sub_82289530 and sub_822895E0, before they read ahead in the next node (r10) of the one the walk stopped at
+// (r11): true when there is no next yet. The two hooks above look at the first node only (2026-12-25, a start of the game: a real
+// node, its next still 0). The sentinel in 0x82BB4F50 ends the caller's loop for this frame.
+bool NullNextNodeHook(PPCRegister& r10, PPCRegister& r11) {
+  if (r10.u32 != 0) return false;
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  rex::memory::store_and_swap<uint32_t>(base + kCurrentNode, kListSentinel);
+  static std::atomic<int> logged{0};
+  if (logged.fetch_add(1) < 3) {
+    REXLOG_WARN("Object list: node {:08X} has no next yet; the walk ends for this frame (SSARecomp #32)", r11.u32);
+  }
+  return true;
+}
+
 // At the start of sub_82631098 (return_on_true): true when the node to run (0x82BB4F4C) is 0.
 bool NullTreeNodeHook(PPCRegister& r3) {
   (void)r3;  // the node comes from the global, not an argument
