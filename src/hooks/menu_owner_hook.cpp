@@ -26,11 +26,14 @@
 // with the mask 0 stays shut, and the masks written are ones the game writes itself. The page's own mask is put back
 // after the one call that everybody may steer.
 //
-// Two more boxes with a button, which nobody opened, so everybody may close them. With an extra player in play:
-// - The box that explains the Back button (lux::SpyroInstructionTrigger, sub_82783C60) goes away when player 1 presses it;
-//   player 2 is only asked when there is no player 1.
-// - The story scroll (pStoryNovels, sub_826991D8) is closed by the B of player 1 or 2.
-// Whoever of the four presses this frame stands in for them during the call. Nobody pressing, or players 1 and 2 alone:
+// The collection's page with the text of a story scroll (pStoryNovels, sub_826991D8) asks for the B of player 1 or 2 in the
+// same way and then goes back to the list (0xB74B45EC, the CRC-32 of pStoryTablets, a page of the same menu). It gets the
+// opener as the two boxes above. The scroll picked up in a level is another page, closed with A.
+//
+// One more box with a button, which nobody opened, so everybody may close it: the one that explains the Back button
+// (lux::SpyroInstructionTrigger, sub_82783C60) goes away when player 1 presses it; player 2 is only asked when there is no
+// player 1. With an extra player in play, whoever of the four presses this frame stands in for them during the call. Nobody
+// pressing, or players 1 and 2 alone:
 // the game's own question. Safe: only that lookup changes, no value of the game is written.
 
 #include <atomic>
@@ -53,7 +56,7 @@ void __imp__sub_828989E0(PPCContext& __restrict ctx, uint8_t* base);  // the pol
 void __imp__sub_826A0B10(PPCContext& __restrict ctx, uint8_t* base);  // the box "More info" on the stats, each frame
 void __imp__sub_82696528(PPCContext& __restrict ctx, uint8_t* base);  // the same on the powers
 void __imp__sub_82783C60(PPCContext& __restrict ctx, uint8_t* base);  // the instruction box's update(trigger, dt)
-void __imp__sub_826991D8(PPCContext& __restrict ctx, uint8_t* base);  // the story scroll's, each frame
+void __imp__sub_826991D8(PPCContext& __restrict ctx, uint8_t* base);  // the collection's story text, each frame
 }
 
 namespace {
@@ -181,9 +184,9 @@ void AskEverybody(PPCContext& ctx, uint8_t* base, PPCFunc* handler, uint32_t but
 }  // namespace
 
 REX_HOOK_RAW(sub_82783C60) { AskEverybody(ctx, base, __imp__sub_82783C60, kBack); }
-REX_HOOK_RAW(sub_826991D8) { AskEverybody(ctx, base, __imp__sub_826991D8, kB); }
 
 REX_HOOK_RAW(sub_826A0B10) { AskWhoOpened(ctx, base, __imp__sub_826A0B10); }
+REX_HOOK_RAW(sub_826991D8) { AskWhoOpened(ctx, base, __imp__sub_826991D8); }
 REX_HOOK_RAW(sub_82696528) { AskWhoOpened(ctx, base, __imp__sub_82696528); }
 
 // After both handlers' li r29,15, the mask they give the page below when their box closes (config: 0x826A0D98, 0x826966C4).
