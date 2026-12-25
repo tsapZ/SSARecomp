@@ -3979,16 +3979,15 @@ REX_HOOK_RAW(sub_82255C78) {
     return;
   }
   const uint32_t page = ctx.r4.u32;
-  if (!g_hud2_drawing && PanelRow() && HeapPointer(ctx.r3.u32) && HeapPointer(page) &&
-      Word(base, ctx.r3.u32 + 0x20) == kMagicItemCircle) {
-    const float w = rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 828);
-    uint8_t saved[65];
-    saved[0] = base[page + 43];
-    std::memcpy(saved + 1, base + page + 48, 64);
-    MovePage(base, page, 0.0f, w > 0.1f ? kMagicItemRise / w : kMagicItemRise);
+  if (!g_hud2_drawing && PanelRow() && HeapPointer(ctx.r3.u32) && Word(base, ctx.r3.u32 + 0x20) == kMagicItemCircle) {
+    uint8_t* const height = base + ctx.r3.u32 + 820;  // its own place, no page moves it; put back after the draw
+    const float was = rex::memory::load_and_swap<float>(height);
+    static bool told = false;
+    if (!told) REXLOG_INFO("Extra players: the magic item's circle goes up from {:.0f}, above the row", was);
+    told = true;
+    rex::memory::store_and_swap<float>(height, was + kMagicItemRise);
     __imp__sub_82255C78(ctx, base);
-    base[page + 43] = saved[0];
-    std::memcpy(base + page + 48, saved + 1, 64);
+    rex::memory::store_and_swap<float>(height, was);
     return;
   }
   const int hud = g_hud2_drawing ? 1 : 0;
