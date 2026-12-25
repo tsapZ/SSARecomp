@@ -24,6 +24,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -73,7 +74,9 @@ constexpr uint32_t kNameItem = 0x67BB2966, kTextItem = 0xFEB278DC;  // the items
 // The white plates behind the cards, one per place (ui/textures/pausemenu/upgrade_white.dds, found in the open menu 2026-12-25).
 // The game shows the chosen card's; its own pictures cover it, the portraits here are cut out. An item's tint is four floats at +112.
 constexpr std::array<uint32_t, 6> kPlates = {0xFC2490E9, 0xF592DCC2, 0x8B23A07F, 0x8295EC54, 0x6C9B8D78, 0x1B9CBDEE};
-constexpr uint32_t kTintAlpha = 124;
+constexpr uint32_t kTint = 112;
+using Tint = std::array<float, 4>;
+constexpr Tint kWhite = {1.0f, 1.0f, 1.0f, 1.0f};
 constexpr uint32_t kMenuOwner = 8800, kRefused = 885, kDrawAgain = 884;
 constexpr auto kReopenAfter = std::chrono::milliseconds(300);
 
@@ -119,7 +122,26 @@ struct Card {
   std::string skylander;
   std::string text;
   std::string picture;
+  Tint plate = kWhite;
 };
+
+// A card's plate: its element's colour, dark enough for the white price on it.
+Tint PlateOf(skylanders::portal::Element element) {
+  using skylanders::portal::Element;
+  static const bool none = std::getenv("SKYLANDERS_SHOP_PLATE") != nullptr;  // TEMP DIAG
+  if (none) return {0.0f, 0.0f, 0.0f, 0.0f};
+  switch (element) {
+    case Element::kMagic: return {0.42f, 0.20f, 0.62f, 0.85f};
+    case Element::kEarth: return {0.50f, 0.32f, 0.14f, 0.85f};
+    case Element::kWater: return {0.10f, 0.34f, 0.68f, 0.85f};
+    case Element::kFire: return {0.68f, 0.22f, 0.06f, 0.85f};
+    case Element::kTech: return {0.62f, 0.42f, 0.08f, 0.85f};
+    case Element::kUndead: return {0.30f, 0.24f, 0.42f, 0.85f};
+    case Element::kLife: return {0.18f, 0.46f, 0.14f, 0.85f};
+    case Element::kAir: return {0.28f, 0.52f, 0.66f, 0.85f};
+    default: return {0.12f, 0.14f, 0.20f, 0.85f};
+  }
+}
 
 std::atomic<bool> g_open{false};  // asked by every hook first; the rest is the game thread's
 uint32_t g_player = 0, g_visit = 0, g_user = 0;
@@ -128,6 +150,7 @@ std::chrono::steady_clock::time_point g_reopen_at;
 uint32_t g_block = 0;  // the records, then a line for texts
 uint32_t g_title = 0;  // the title's item, found when the shop opens
 std::vector<Card> g_cards;
+size_t g_chosen = 0;  // the card whose texts are up
 std::string g_says;  // the title's line; empty: the shop's name
 bool g_fresh = false;
 
@@ -160,6 +183,7 @@ void Deal(uint8_t* base) {
                        : "%e Skylander. Joins your run for %c coins.";
     card.text = With(card.text, "%e", sky ? menu_draw::ElementWord(skylanders::portal::FigureElement(*sky)) : "?");
     card.text = With(card.text, "%c", price);
+    card.plate = PlateOf(sky ? skylanders::portal::FigureElement(*sky) : skylanders::portal::Element::kNone);
     card.picture = sky ? ssarecomp::PortraitTexture(sky->id) : std::string();
     const uint32_t at = RecordAt(uint32_t(g_cards.size()));
     std::memset(base + at, 0, kRecord);
@@ -193,19 +217,20 @@ void SetText(GuestCalls& call, uint8_t* base, uint32_t item, std::string_view te
   if (Heap(item)) call(sub_82679C78, item + 432, Line(base, text));
 }
 
-// The plates seen or not. The layout stays loaded and is the real upgrade menu's too, so they come back when ours closes.
-void ShowPlates(GuestCalls& call, uint8_t* base, bool show) {
+// The plates in a colour. The layout stays loaded and is the real upgrade menu's too, so they turn white again when ours closes.
+void ColourPlates(GuestCalls& call, uint8_t* base, const Tint& tint) {
   const uint32_t layout = Load(base, call(sub_82204058) + 216);
   if (!Heap(layout)) return;
   for (const uint32_t plate : kPlates) {
     const uint32_t item = call(sub_82678120, layout, plate);
-    if (Heap(item)) rex::memory::store_and_swap<float>(base + item + kTintAlpha, show ? 1.0f : 0.0f);
+    if (!Heap(item)) continue;
+    for (uint32_t k = 0; k < tint.size(); ++k) rex::memory::store_and_swap<float>(base + item + kTint + 4 * k, tint[k]);
   }
 }
 
 // The menu off, its title and plates as the game has them.
 void CloseMenu(GuestCalls& call, uint8_t* base) {
-  ShowPlates(call, base, true);
+  ColourPlates(call, base, kWhite);
   if (Heap(g_title)) call(__imp__sub_8267B808, g_title + 432, kTitleKey);
   g_title = 0;
   call(__imp__sub_826B96D8, call(sub_82204058), 0);
@@ -306,6 +331,7 @@ REX_HOOK_RAW(sub_826A7640) {
   const uint32_t card = ctx.r3.u32;
   __imp__sub_826A7640(ctx, base);
   if (!g_open || card >= g_cards.size()) return;
+  g_chosen = card;
   GuestCalls call(ctx, base);
   const uint32_t layout = Load(base, call(sub_82204058) + 216);
   if (!Heap(layout)) return;
@@ -377,7 +403,7 @@ REX_HOOK_RAW(sub_826D5D38) {
   }
   run::SellerUsed(g_player, g_visit);  // the menu holds the game; nobody else waits at the seller
   GuestCalls call(ctx, base);
-  ShowPlates(call, base, false);
+  if (g_chosen < g_cards.size()) ColourPlates(call, base, g_cards[g_chosen].plate);
   const uint32_t second = Load(base, call(sub_8220CB68) + 376), layout = Load(base, call(sub_82204058) + 216);
   if (Heap(second)) SetText(call, base, call(sub_82678120, second, kCoinsItem), std::to_string(run::CurrentChoices().coins));
   if (!g_title) {
@@ -392,11 +418,11 @@ REX_HOOK_RAW(sub_826D5D38) {
   SetText(call, base, g_title, g_says.empty() ? std::string_view(shop) : std::string_view(g_says));
 }
 
-// The menu goes: the title gets its own text back, the plates are seen again.
+// The menu goes: the title gets its own text back, the plates are white again.
 REX_HOOK_RAW(sub_826B96D8) {
   if (g_open && (ctx.r4.u32 & 0xFF) == 0) {
     GuestCalls call(ctx, base);
-    ShowPlates(call, base, true);
+    ColourPlates(call, base, kWhite);
     if (Heap(g_title)) call(__imp__sub_8267B808, g_title + 432, kTitleKey);
     Closed("by the player");
   }
