@@ -3502,6 +3502,7 @@ namespace {
 constexpr uint32_t kUiSystem = 0x82C590B0u;
 constexpr uint32_t kHudMenu = 0x82C577B4u;
 constexpr uint32_t kSecondRecord = 8;
+bool PanelRow();
 constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's name hash at +0x20
 constexpr uint32_t kPageP2 = 0xE65322EDu;   // crc32("HUDpage_P2"): player 2's page, player 4's on the second HUD
 // An extra player whose page the second HUD draws: there, or resting (18.: his panel stays on its last frame).
@@ -3514,7 +3515,20 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
 constexpr uint32_t kMagicItemCircle = 0x1796B4C7u;  // crc32("ItemPlane"), an item's name hash at +0x20
+constexpr float kMagicItemPlace = -148.0f;          // its middle in the layout, y of the item's matrix at +820
 constexpr float kMagicItemRise = 90.0f;             // its lower edge from -192 to -102, a panel's names end at -113
+// The item is one with the layout's sorted rendering, drawn past the pages, so its own place changes and not a page's.
+void PlaceMagicItemCircle(uint8_t* base, uint32_t item, bool row) {
+  if (!HeapPointer(item) || Word(base, item + 0x20) != kMagicItemCircle) return;
+  uint8_t* const at = base + item + 820;
+  const float y = rex::memory::load_and_swap<float>(at);
+  const float wanted = row ? kMagicItemPlace + kMagicItemRise : kMagicItemPlace;
+  const float other = row ? kMagicItemPlace : kMagicItemPlace + kMagicItemRise;
+  static int told = 0;
+  if (std::abs(y - other) > 1.0f) return;  // there already, or somewhere the layout never puts it
+  rex::memory::store_and_swap<float>(at, wanted);
+  if (told++ < 4) REXLOG_INFO("Extra players: the magic item's circle goes from {:.0f} to {:.0f}", y, wanted);
+}
 // The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
 // two runs at 1600x900: 142 laid it over player 3's panel (left edge at 555), 10 over player 2's (1048); the free place is
 // between 790 and 1175, the line is 365 wide.
@@ -3538,6 +3552,7 @@ struct Hud2Bind {
 std::vector<Hud2Bind> g_hud2_binds;
 
 uint32_t g_combo_record = 0;                // the HUD's own record the first two items below were found in
+uint32_t g_circle_item = 0;                 // ItemPlane of the HUD's own record, found with them
 uint32_t g_combo_items[2][2] = {};          // P1_Combo and P2_Combo of the HUD's own record and of the second HUD's
 
 uint32_t UiRecord(uint8_t* base, uint32_t id) { return Word(base, kUiSystem + 368 + 4 * id); }
@@ -3829,11 +3844,16 @@ REX_HOOK_RAW(sub_826D4788) {
             g_combo_items[hud][panel] = ctx.r3.u32;
           }
         }
+        ctx.r3.u64 = record0;
+        ctx.r4.u64 = kMagicItemCircle;
+        sub_82678120(ctx, base);
+        g_circle_item = ctx.r3.u32;
         g_combo_record = record0;
         REXLOG_INFO("Extra players: the combo texts are {:08X} {:08X}, the extra players' {:08X} {:08X}",
                     g_combo_items[0][0], g_combo_items[0][1], g_combo_items[1][0], g_combo_items[1][1]);
       }
     }
+    PlaceMagicItemCircle(base, g_circle_item, PanelRow());
     UpdateJoinSigns(ctx, base);
     if (g_extras[0].present || g_extras[1].present) {
       // 28.: a panel's gold text is set once, then its latch (+1066 panel 0, player 3's; +1067 panel 1, player 4's)
@@ -3979,17 +3999,6 @@ REX_HOOK_RAW(sub_82255C78) {
     return;
   }
   const uint32_t page = ctx.r4.u32;
-  if (!g_hud2_drawing && PanelRow() && HeapPointer(ctx.r3.u32) && Word(base, ctx.r3.u32 + 0x20) == kMagicItemCircle) {
-    uint8_t* const height = base + ctx.r3.u32 + 820;  // its own place, no page moves it; put back after the draw
-    const float was = rex::memory::load_and_swap<float>(height);
-    static bool told = false;
-    if (!told) REXLOG_INFO("Extra players: the magic item's circle goes up from {:.0f}, above the row", was);
-    told = true;
-    rex::memory::store_and_swap<float>(height, was + kMagicItemRise);
-    __imp__sub_82255C78(ctx, base);
-    rex::memory::store_and_swap<float>(height, was);
-    return;
-  }
   const int hud = g_hud2_drawing ? 1 : 0;
   const int panel = !ctx.r3.u32                          ? -1
                     : ctx.r3.u32 == g_combo_items[hud][0] ? 0
