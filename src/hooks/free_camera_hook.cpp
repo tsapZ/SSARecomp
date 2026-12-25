@@ -907,7 +907,7 @@ constexpr uint32_t kTimeStopped = 0x82C7CD20 + 148;
 constexpr uint32_t kInCinematic = 0x82BB49F6;            // extra_players_hook.cpp: a cutscene runs
 constexpr uint32_t kHudShown = 0x82C577B4 + 0x1C;        // extra_players_hook.cpp: 0 in the pause menu
 constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;  // extra_players_hook.cpp: a cannon's view and the like
-constexpr float kPhotoWallMargin = 0.5f;  // kept between the photo camera and a wall
+constexpr float kPhotoWallMargin = 0.5f;  // kept between the photo camera and a wall, at least
 std::atomic<bool> g_photo{false};  // this frame is the photo mode's: its camera, without the HUD
 bool g_time_stopped = false;       // by us (the rest under g_mutex too)
 uint32_t g_time_word = 0;          // what stood there
@@ -920,6 +920,10 @@ struct Camera {
 Camera g_photo_game, g_photo_ours;  // this frame's: the game's own, and what it is drawn with
 bool g_photo_view_valid = false;
 float g_shown_fov = 0;              // the field of view the last frame was drawn with
+float g_photo_clearance = kPhotoWallMargin;
+int g_photo_wall_log = 0;           // surfaces still to name in the log since the mode opened
+uint32_t g_photo_wall_object = 0;   // the last one named
+V3 g_photo_wall_normal{};
 
 void StopTime(uint8_t* base, bool stop) {
   if (stop == g_time_stopped) return;
@@ -1333,28 +1337,35 @@ void UpdateFollow(PPCContext& ctx, uint8_t* base) {
 
 namespace {
 
-// Where the photo camera ends up on its way from `from` to `to`: in front of a wall it slides along it. The level's
-// surfaces are one-sided, so a camera that is behind one after all comes out again. Called with g_mutex held.
-V3 PhotoWall(PPCContext& ctx, uint8_t* base, V3 from, V3 to) {
-  const uint32_t mask = uint32_t(REXCVAR_GET(free_camera_collision_mask));
-  const uint32_t player = PlayerObject(base);
-  // The surface the way runs into, if any: its hit, looked for kPhotoWallMargin further.
-  auto ahead = [&](V3 goal, RayHit& hit) {
-    const V3 way = goal - from;
-    const float length = Length(way);
-    if (length < 1e-5f) return false;
-    hit = CollisionRay(ctx, base, from, goal + way * (kPhotoWallMargin / length), player, mask);
-    if (!hit.hit || !(std::fabs(Length(hit.normal) - 1) < 0.1f)) return false;
-    return Dot(hit.normal, way) < 0;
-  };
-  RayHit hit;
-  if (!ahead(to, hit)) return to;
-  const float in_front = Dot(to - hit.point, hit.normal);
-  if (in_front >= kPhotoWallMargin) return to;
-  const V3 slid = to + hit.normal * (kPhotoWallMargin - in_front);
-  RayHit second;
-  if (ahead(slid, second) && Dot(slid - second.point, second.normal) < kPhotoWallMargin * 0.9f) return from;  // a corner
-  return slid;
+// The level's nearest surface between two places, for the photo camera (skylanders-portal photo_walls.h stops it there).
+// The game's ray isn't always the nearest hit when two bodies are in the way: sub_82847AC8 goes through the bodies its
+// broad phase found, moves the end of the ray (+236 of its frame) to each hit it keeps and compares the next
+// body's fraction, of the shorter ray then, with the old one (read from the code, 2026-12-26). So it is asked again up to
+// each hit until nothing is left. It only reads the bodies; its list of candidates is its own and freed again before it
+// returns, so it works in a game that stands still (called there since 2026-12-24). Called with g_mutex held.
+bool PhotoSurface(PPCContext& ctx, uint8_t* base, V3 from, V3 to, uint32_t player, uint32_t mask, RayHit& nearest) {
+  bool found = false;
+  for (int i = 0; i < 4; ++i) {
+    const float length = Length(to - from);
+    if (length < 0.002f) break;
+    const RayHit hit = CollisionRay(ctx, base, from, to, player, mask);
+    if (!hit.hit || (player && hit.object == player)) break;
+    nearest = hit;
+    found = true;
+    const float reach = Length(hit.point - from) - 0.002f;
+    if (reach <= 0 || reach >= length) break;
+    to = from + (to - from) * (reach / length);
+  }
+  return found;
+}
+
+// Kept between the photo camera and every surface: the corners of the picture's near plane stay in front of it, also
+// zoomed out (90 degrees up and down). `near`: the camera object's +152, which sub_828578E8 copies with the field of view
+// (+148) and the far plane (+156) into the scene's projection.
+float PhotoClearance(float near_plane) {
+  const float corner = std::sqrt(1.0f + 1.0f + 16.0f / 9 * 16 / 9);
+  if (!(near_plane > 0 && near_plane < 10)) return kPhotoWallMargin;
+  return std::clamp(near_plane * corner * 1.15f, kPhotoWallMargin, 1.5f);
 }
 
 // The photo mode's frame: r4 = the game camera's transform, r5 + 148 its field of view, both already the game's own.
@@ -1411,14 +1422,35 @@ bool PhotoSceneBuild(PPCContext& ctx, uint8_t* base) {
     g_photo_first.up = ToPhoto(turned ? Normalized(g_turn.Apply(game.up)) : game.up);
     g_photo_first.forward = ToPhoto(turned ? Normalized(g_turn.Apply(game.fwd)) : game.fwd);
     g_photo_first.fov = REXCVAR_GET(free_camera) && g_shown_fov > 1 ? g_shown_fov : fov;
+    const float near_plane = AsFloat(Load32(base, ctx.r5.u32 + 152));
+    g_photo_clearance = PhotoClearance(near_plane);
+    g_photo_wall_log = 12;
+    REXLOG_INFO("Photo mode: the picture starts {:.3f} in front of the camera, which keeps {:.2f} to the level", near_plane,
+                g_photo_clearance);
   }
   g_turn_valid = false;
   V3 middle;
   if (!PlayerPosition(base, middle)) middle = FromPhoto(g_photo_first.eye) + FromPhoto(g_photo_first.forward) * 15.0f;
-  const skylanders::portal::PhotoPose pose = skylanders::PhotoCameraFrame(
-      g_photo_first, ToPhoto(middle), [&](skylanders::portal::PhotoVec from, skylanders::portal::PhotoVec to) {
-        return ToPhoto(PhotoWall(ctx, base, FromPhoto(from), FromPhoto(to)));
-      });
+  const uint32_t player = PlayerObject(base), mask = uint32_t(REXCVAR_GET(free_camera_collision_mask));
+  skylanders::portal::PhotoWalls walls;
+  walls.clearance = g_photo_clearance;
+  // One-sided: the level's surfaces aren't seen from behind, so the camera comes out of whatever it stands in.
+  walls.ray = [&](skylanders::portal::PhotoVec from, skylanders::portal::PhotoVec to, skylanders::portal::PhotoHit& out) {
+    RayHit hit;
+    if (!PhotoSurface(ctx, base, FromPhoto(from), FromPhoto(to), player, mask, hit)) return false;
+    out.point = ToPhoto(hit.point);
+    out.normal = ToPhoto(hit.normal);
+    if (g_photo_wall_log > 0 && (g_photo_wall_object != hit.object || Dot(g_photo_wall_normal, hit.normal) < 0.9f)) {
+      --g_photo_wall_log;
+      g_photo_wall_object = hit.object;
+      g_photo_wall_normal = hit.normal;
+      REXLOG_INFO("Photo mode: a surface at ({:.2f}, {:.2f}, {:.2f}), normal ({:.2f}, {:.2f}, {:.2f}), object {:08X}, seen from "
+                  "({:.2f}, {:.2f}, {:.2f})",
+                  hit.point.x, hit.point.y, hit.point.z, hit.normal.x, hit.normal.y, hit.normal.z, hit.object, from.x, from.y, from.z);
+    }
+    return true;
+  };
+  const skylanders::portal::PhotoPose pose = skylanders::PhotoCameraFrame(g_photo_first, ToPhoto(middle), walls);
   Camera ours{FromPhoto(pose.eye), FromPhoto(pose.right), FromPhoto(pose.up), FromPhoto(pose.forward)};
   // Into the transform, each axis as long and as signed as the game has it.
   float out[12];
