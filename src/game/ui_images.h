@@ -3,7 +3,9 @@
 // The game's own pictures for the portal menu: the HUD portrait of every Skylander and the element
 // symbols, read from the disc's uigameimage.str (see ui_images.cpp).
 
+#include <cstdint>
 #include <filesystem>
+#include <string>
 
 #include "portal_rex/settings_menu.h"
 
@@ -17,5 +19,8 @@ void InstallUiImages(const std::filesystem::path& archive);
 // The controls page's controller picture (the start menu's pad, served as "controller:xbox360")
 // and the buttons on it, for skylanders::SetControllerPicture.
 skylanders::ControllerPicture ControllerPictureLayout();
+
+// The name of the texture with a Skylander's HUD portrait, as the game itself asks for it (toy_<name>_hud); empty: none.
+std::string PortraitTexture(uint16_t id);
 
 }  // namespace ssarecomp
