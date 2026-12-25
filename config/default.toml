@@ -1237,6 +1237,15 @@ name = "ExtraPlayersHatOffHash"
 registers = ["r30", "r10", "r11"]
 after_instruction = true
 
+# 828F63F4 (sub_828F6260, a bought upgrade's look put on or taken off a Skylander's model in the character window): r28 is
+# the Skylander's control user, final here, and from here on the player the model and his record are found by. Player 4's
+# model is under his index 4, not his user 2 (ExtraPlayersWindowPlayer, extra_players_hook.cpp). Found by comparing it with
+# sub_828F7CC0, which makes the model. Safe: only the number for the search changes, and only with a fourth player allowed.
+[[midasm_hook]]
+address = 0x828F63F4
+name = "ExtraPlayersWindowPlayer"
+registers = ["r28"]
+
 # 827F3C18 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
 [[midasm_hook]]
 address = 0x827F3C18
@@ -1490,15 +1499,21 @@ address = 0x826D89D0
 name = "ExtraPlayersPausePads"
 registers = ["r10"]
 
-# Extra players 16 (#71, player 3's controller gone while his pause menu is open): sub_826D8448 opens the menu with the
-# mask 1 << owner (r5, the slw at 0x826D8C18; r11 = the owner's pad), and the menu pages read only the pads in the mask
-# (sub_8267FEC0, page +1324). Found by following the mask from the bl at 0x826D8C20 to its reader. Runs after the slw
-# and adds player 1's bit when pad 2 or 3 is the owner, which only the extra players can be. Safe: the game itself opens
-# this menu with the mask 15 (every pad) from its scripts; players 1 and 2's own menus stay as they were.
+# A menu listens to the player who opened it (menu_owner_hook.cpp has the whole story, CoL #183). When the box "More info"
+# on a Skylander's page is closed, its handlers sub_826A0B10 (MoreInfoMSG) and sub_82696528 (MoreInfoMSGP) set the mask
+# of the page below (+1324, the controllers sub_8267FEC0 reads) to r29 = 15, every controller, though the menu was
+# opened for one. 0x826A0D98 and 0x826966C4 are the compares after the li r29,15. Found by looking for every store to
+# +1324; the only other 15 is the message boxes' (sub_826C10B0), left alone. Safe: r29 only goes into those stores, and the
+# hook puts in the mask the game keeps from the menu's opening (+828 of sub_82204058()'s object).
 [[midasm_hook]]
-address = 0x826D8C1C
-name = "ExtraPlayersPauseMask"
-registers = ["r5", "r11"]
+address = 0x826A0D98
+name = "MenuListenersHook"
+registers = ["r29"]
+
+[[midasm_hook]]
+address = 0x826966C4
+name = "MenuListenersHook"
+registers = ["r29"]
 
 # Extra players 17 (CoL #183): the key lock lux::SpyroKeyReactor's update sub_82730B18 loops 'for r28 < 2' over the
 # player indices looking for one in range who carries its key (0x82730E2C addi r28,r28,1 / 0x82730E30 cmpwi cr6,r28,2 /

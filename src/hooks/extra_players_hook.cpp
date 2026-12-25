@@ -442,6 +442,28 @@ void ExtraPlayersHatOffHash(PPCRegister& hash, PPCRegister& index, PPCRegister& 
   hash.u64 = rex::memory::load_and_swap<uint32_t>(Base() + entity.u32 + 348);
 }
 
+// Player 4's model in the arrival scene and on his page had no hat, though he wore it in the level (CoL #183, seen with
+// four players 2026-12-24). The character window finds a player's model by "_<player>" and his character's hash. The game
+// makes it at his join under his player INDEX, 4 (sub_827E5078 -> sub_828F7CC0), but three functions take the number
+// from the Skylander, and that is his control user, 2: a hat put on (sub_828F79C0, from sub_8276DC08), a hat taken off
+// (sub_828F50B8, from sub_827695A8) and the look of a bought upgrade (sub_828F6260, r28 at 0x828F63F4). They found no model
+// and did nothing. For players 1 to 3 both numbers are the same. 2 becomes 4 there while a fourth player can play. Safe:
+// 2 is the companion's window otherwise, and he wears no hat and buys no upgrades; the per-player records behind 4 are
+// ours (MgrBase), the ones sub_828F7CC0 fills for him; and sub_82821220 finds player 4 for 4 as for 2.
+void ExtraPlayersWindowPlayer(PPCRegister& player) {
+  if (PlayableExtras() > 1 && player.u32 == kExtraUser[1]) player.u64 = kExtraPlayer[1];
+}
+extern "C" void __imp__sub_828F79C0(PPCContext& __restrict ctx, uint8_t* base);  // a hat on(window, player, hash, hat)
+extern "C" void __imp__sub_828F50B8(PPCContext& __restrict ctx, uint8_t* base);  // a hat off(window, player, hash)
+REX_HOOK_RAW(sub_828F79C0) {
+  ExtraPlayersWindowPlayer(ctx.r4);
+  __imp__sub_828F79C0(ctx, base);
+}
+REX_HOOK_RAW(sub_828F50B8) {
+  ExtraPlayersWindowPlayer(ctx.r4);
+  __imp__sub_828F50B8(ctx, base);
+}
+
 // The stats page's two reads of the menu owner's character (sub_826D3880 826D46FC / 826D4720, manager + 4 * owner):
 // the owner is a pad, so player 4's pad 2 becomes his index 4 first (as OwnerPadToIndex does for the names; index 2
 // is the companion's word, never a menu owner), then players 3+ read from our slot. The index register is used again
@@ -1921,14 +1943,6 @@ REX_HOOK_RAW(sub_827EEA08) {
 // player 4 lost the menus once player 3 left).
 void ExtraPlayersPausePads(PPCRegister& bound) {
   if (On() && AnyExtra()) bound.u32 += 2 * 252;
-}
-
-// The pause menu listens only to the pad that opened it (#71: player 3's controller was gone, and nobody could close
-// his menu): sub_826D8448 passes 1 << owner to sub_826B94C0, sub_82678680 stores it in every page (+1324), and the
-// pages' input sub_8267FEC0 skips each pad whose bit isn't in it. For a menu an extra player opened (pads 2 and 3),
-// player 1's pad counts too.
-void ExtraPlayersPauseMask(PPCRegister& mask, PPCRegister& owner) {
-  if (On() && (owner.u32 == 2 || owner.u32 == 3)) mask.u64 |= 1;
 }
 
 // The menu owner's name (code review 2026-12-09, four players): six places pass the owner above to the spawn manager's

@@ -77,6 +77,7 @@ set(SSARECOMP_SOURCES
     src/hooks/last_accolade_hook.cpp
     src/hooks/level_star_hook.cpp
     src/hooks/lua_error_hook.cpp
+    src/hooks/menu_owner_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp
     src/hooks/cull_guard_hook.cpp
     src/hooks/object_list_guard_hook.cpp
