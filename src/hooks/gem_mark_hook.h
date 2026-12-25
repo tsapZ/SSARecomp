@@ -15,5 +15,9 @@ void GemMarkFrame(PPCContext& ctx, uint8_t* base);
 // The game hands out the Soul Gem of this toy id and opens its message next: while the gems are random it names the one
 // who joins.
 void GemTaken(uint8_t* base, int toy);
+// Something else is handed out: the message's texts and picture are the game's again.
+void GemMessageOver(uint8_t* base);
+// The picture of the message that opens next, by its texture's key: the question mark's while the message is ours.
+uint32_t GemPicture(uint32_t key);
 
 }  // namespace ssarecomp

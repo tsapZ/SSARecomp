@@ -274,6 +274,7 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
 // Soul Gem is a "champion upgrade medal" named UPGRADE_Lv and the Skylander's toy id in two digits.
 void SoulGemTakenHook(PPCRegister& r25) {
   uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  ssarecomp::GemMessageOver(base);  // the find before this one was another
   if (Load32(base, r25.u32 + 4) != skylanders::portal::kSsaSoulGemItem) return;
   const uint32_t item = Load32(base, r25.u32);
   for (int toy = 0; toy < 33; ++toy) {
@@ -284,6 +285,9 @@ void SoulGemTakenHook(PPCRegister& r25) {
     return;
   }
 }
+
+// The key of the picture in the message about it (0x8276C9BC, config/default.toml).
+void SoulGemPictureHook(PPCRegister& r27) { r27.u64 = ssarecomp::GemPicture(r27.u32); }
 
 // A level was finished (0x8276DA98, config/default.toml): r30 its name's hash. The Lair of Kaos' chapter has two parts,
 // Level_010 and Level_010b: the first one's end is only the way into the second, and the second counts as Level_010, as

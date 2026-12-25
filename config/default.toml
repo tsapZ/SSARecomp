@@ -393,6 +393,15 @@ address = 0x8276C770
 name = "SoulGemTakenHook"
 registers = ["r25"]
 
+# 0x8276C9BC is lis r11,-32086 in the same function, right after r27 got the key of the message's picture (CRC-32 of the item's
+# name + "_Pic", or "_pip"); it goes into the dialog (sub_82688E20, +32) and nowhere else. With a random Soul Gem the gem's own power
+# would be shown beside the name of somebody else, so the key becomes the question mark's. Found statically 2026-12-26. Safe: a
+# picture's key only, and only while that message is ours.
+[[midasm_hook]]
+address = 0x8276C9BC
+name = "SoulGemPictureHook"
+registers = ["r27"]
+
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value

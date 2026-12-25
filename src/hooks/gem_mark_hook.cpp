@@ -27,7 +27,10 @@
 // first sentence alone, the name of who joins and an empty line. The heading's first sentence ends with its "!" in all ten
 // languages (rom/text/*/global.lxb, read 2026-12-24). The preview's question after it stays: its movie is that one's, and so
 // is the power the save gets. A gem taken with the switch off, or another level, gives the game's own texts back.
-// From the code and the disc's texts, not seen in a running game yet.
+// Seen on 2026-12-26: the name and the empty line come up, the heading stayed whole, so the dialog's page has it from before.
+// Its first sentence is therefore ended in the game's own copy of the text as well (one byte, put back with the rest).
+// The picture is the texture "<item>_Pic", the gem's own power; its key (r27 at 8276C9BC, before the dialog is made) becomes
+// the question mark's.
 
 #include "hooks/gem_mark_hook.h"
 
@@ -265,14 +268,19 @@ constexpr uint32_t kTextTables = 0x82AA7018;  // three of 16 bytes
 constexpr uint32_t kTextBytes = 128;
 std::array<std::atomic<uint32_t>, kTexts> g_text_key{};
 uint32_t g_texts = 0;  // the block, kTexts places of kTextBytes; set before the first key
+uint32_t g_cut = 0;    // where the game's heading was ended, 0: whole
+char g_cut_byte = 0;   // what stood there
 
-void GameTexts() {
+void GameTexts(uint8_t* base) {
+  // Only if the text is still that one: its "!" right before the end that was put there.
+  if (g_cut && base[g_cut - 1] == '!' && !base[g_cut]) base[g_cut] = uint8_t(g_cut_byte);
+  g_cut = 0;
   for (std::atomic<uint32_t>& key : g_text_key) key.store(0, std::memory_order_release);
 }
 
 // The game's own text for a key, "" for none: sub_82860740's search, a sorted tree whose nodes are {smaller keys, larger
-// keys, .., the key at +12, the text at +16} and end at the table itself.
-std::string GameText(uint8_t* base, uint32_t key) {
+// keys, .., the key at +12, the text at +16} and end at the table itself. `where`: the text's address.
+std::string GameText(uint8_t* base, uint32_t key, uint32_t& where) {
   const auto pointer = [](uint32_t v) { return v >= 0x40000000 && v < 0xE0000000; };  // physical memory too
   for (const uint32_t table : {kTextTables + 32, kTextTables + 16, kTextTables}) {  // the game's order
     uint32_t node = Word(base, table);
@@ -285,6 +293,7 @@ std::string GameText(uint8_t* base, uint32_t key) {
       const uint32_t at = Word(base, node + 16);
       if (!pointer(at)) break;
       const char* text = reinterpret_cast<const char*>(base + at);
+      where = at;
       return std::string(text, strnlen(text, 512));
     }
   }
@@ -306,7 +315,7 @@ REX_HOOK_RAW(sub_82860740) {
 namespace ssarecomp {
 
 void GemTaken(uint8_t* base, int toy) {
-  GameTexts();
+  GameTexts(base);
   if (!skylanders::run::GemsAreRandom()) return;
   const std::string joins = skylanders::GemJoiner(skylanders::SkylanderWithId(static_cast<uint16_t>(toy)));
   if (joins.empty()) return;  // nobody left to join: the game's own message
@@ -314,7 +323,8 @@ void GemTaken(uint8_t* base, int toy) {
   const std::array<uint32_t, kTexts> keys = {skylanders::portal::NameCrc32("SOULGEMin"),
                                              skylanders::portal::NameCrc32(item + "_Title"),
                                              skylanders::portal::NameCrc32(item)};
-  std::string heading = GameText(base, keys[kHeading]);
+  uint32_t where = 0;
+  std::string heading = GameText(base, keys[kHeading], where);
   const size_t end = heading.find('!');
   if (end != std::string::npos) heading.resize(end + 1);
   const std::array<std::string, kTexts> texts = {heading, joins, " "};
@@ -326,7 +336,19 @@ void GemTaken(uint8_t* base, int toy) {
     std::memcpy(base + g_texts + i * kTextBytes, texts[i].c_str(), texts[i].size() + 1);
     g_text_key[i].store(keys[i], std::memory_order_release);
   }
-  REXLOG_INFO("Soul Gem mark: the pickup's message names {}", joins);
+  if (end != std::string::npos && base[where + end + 1]) {
+    g_cut = uint32_t(where + end + 1);
+    g_cut_byte = char(base[g_cut]);
+    base[g_cut] = 0;
+  }
+  REXLOG_INFO("Soul Gem mark: the pickup's message names {}{}", joins, g_cut ? "" : " (the heading is the game's)");
+}
+
+void GemMessageOver(uint8_t* base) { GameTexts(base); }
+
+uint32_t GemPicture(uint32_t key) {
+  static const uint32_t mark = skylanders::portal::NameCrc32("questionmark");
+  return g_text_key[kPower].load(std::memory_order_acquire) ? mark : key;
 }
 
 void GemMarkFrame(PPCContext& ctx, uint8_t* base) {
@@ -338,7 +360,7 @@ void GemMarkFrame(PPCContext& ctx, uint8_t* base) {
   const Clock::time_point now = Clock::now();
   // At a level's start and when the switch changes at once, else a look once a second.
   if (level == last_level && wanted == last_wanted && now < next) return;
-  if (level != last_level || !wanted) GameTexts();
+  if (level != last_level || !wanted) GameTexts(base);
   if (wanted) skylanders::GemJoiner({});  // asked all the time, so the answer is there when a gem is taken
   last_level = level;
   last_wanted = wanted;
