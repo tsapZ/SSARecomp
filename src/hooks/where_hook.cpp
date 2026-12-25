@@ -36,6 +36,7 @@
 #include "hooks/extras.h"
 #include "hooks/free_camera_hook.h"
 #include "hooks/gather_hook.h"
+#include "hooks/seller_hook.h"
 #include "hooks/where_hook.h"
 #include "portal/save_medals.h"
 #include "portal_rex/portal_menu.h"
@@ -323,6 +324,8 @@ REX_HOOK_RAW(sub_8280A008) {
   // Gather: the players to the one who pressed gather_buttons (gather_hook.cpp). Every frame, so a press outside play
   // (a level loading) is dropped there instead of running in the next level's first frame (code review 2026-12-06).
   ssarecomp::GatherFrame(ctx, base);
+  // The shop character in the hub (seller_hook.cpp); every frame too, so it notices when the hub is left.
+  ssarecomp::SellerFrame(ctx, base);
 #if defined(SKYLANDERS_DEVKIT)
   // The developer kit (a private test build only) does its per-frame work here as well.
   DevKitFrame(ctx, base);

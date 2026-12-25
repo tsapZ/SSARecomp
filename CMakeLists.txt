@@ -83,6 +83,7 @@ set(SSARECOMP_SOURCES
     src/hooks/object_list_guard_hook.cpp
     src/hooks/post_effects_hook.cpp
     src/hooks/scene_size_hook.cpp
+    src/hooks/seller_hook.cpp
     src/hooks/skip_talks_hook.cpp
     src/hooks/text_bounds_hook.cpp
     src/hooks/unused_lines_hook.cpp
