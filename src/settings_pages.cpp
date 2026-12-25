@@ -38,17 +38,20 @@ Setting PresetSetting() {
   s.help_en =
       "Sets the most important picture settings for you, all at once.\n"
       "Performance: for weaker PCs.\n"
+      "Full HD: for 1080p screens and older graphics cards, about one and a half times the frame rate of Quality.\n"
       "Quality (recommended): for most gaming PCs. Sharp on screens up to 1440p, and much faster than Best on a 4K "
       "screen.\n"
       "Best: for 4K screens and a strong graphics card.";
   s.help_de =
       "Stellt die wichtigsten Bild-Einstellungen auf einmal f\xC3\xBCr dich ein.\n"
       "Leistung: f\xC3\xBCr schw\xC3\xA4" "chere PCs.\n"
+      "Full HD: f\xC3\xBCr 1080p-Bildschirme und \xC3\xA4ltere Grafikkarten, etwa die anderthalbfache Bildrate von Qualit\xC3\xA4t.\n"
       "Qualit\xC3\xA4t (empfohlen): f\xC3\xBCr die meisten Gaming-PCs. Scharf auf Bildschirmen bis 1440p und auf "
       "einem 4K-Bildschirm viel schneller als Beste.\n"
       "Beste: f\xC3\xBCr 4K-Bildschirme und eine starke Grafikkarte.";
   s.options = {{"fastest", "Fastest", "Schnellste"},
                {"performance", "Performance", "Leistung"},
+               {"fullhd", "Full HD", "Full HD"},
                {"quality", "Quality", "Qualit\xC3\xA4t"},
                {"best", "Best", "Beste"}};
   s.restart = true;
