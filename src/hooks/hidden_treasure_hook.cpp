@@ -37,13 +37,11 @@ constexpr Place kOutOfReach[] = {
 
 bool Mapped(uint32_t address) { return address >= 0x10000u && address < 0xD0000000u; }
 
-// Where the object of the place is; all 0 when it can't be read.
+// Where the object of the place is, at its +52 (seen in a running game: the same numbers as in the level's file).
 Place PlaceOf(const uint8_t* base, uint32_t object) {
   if (!Mapped(object)) return {};
-  const uint32_t transform = rex::memory::load_and_swap<uint32_t>(base + object + 12);
-  if (!Mapped(transform)) return {};
-  return {rex::memory::load_and_swap<float>(base + transform + 52), rex::memory::load_and_swap<float>(base + transform + 56),
-          rex::memory::load_and_swap<float>(base + transform + 60)};
+  return {rex::memory::load_and_swap<float>(base + object + 52), rex::memory::load_and_swap<float>(base + object + 56),
+          rex::memory::load_and_swap<float>(base + object + 60)};
 }
 
 bool OutOfReach(const Place& place) {
