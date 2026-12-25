@@ -27,16 +27,17 @@
 // first sentence alone, the name of who joins and an empty line. The heading's first sentence ends with its "!" in all ten
 // languages (rom/text/*/global.lxb, read 2026-12-24). The preview's question after it stays: its movie is that one's, and so
 // is the power the save gets. A gem taken with the switch off, or another level, gives the game's own texts back.
-// Seen on 2026-12-26: the name and the empty line come up, the heading stayed whole, so the dialog's page has it from before.
-// Its first sentence is therefore ended in the game's own copy of the text as well (one byte, put back with the rest).
-// The picture is the texture "<item>_Pic", the gem's own power; its key (r27 at 8276C9BC, before the dialog is made) becomes
-// the question mark's.
+// The heading stands in ui/eng/dialogmenu.lxb and got its text when that page was loaded (runs of 2026-12-26), so its item is
+// given the text again by its key (sub_8267B808), and once more when the message is the game's.
+// The picture is a film of the gem's own power ("<item>_Pic", pip.lxb). Its key (r27 at 8276C9BC, before the dialog is made)
+// becomes one that no film has, and the film's place gets the material "questionmark" instead of "pip" (826C12C4).
 
 #include "hooks/gem_mark_hook.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <optional>
@@ -59,6 +60,8 @@
 #include "portal_rex/soul_gems.h"
 
 extern "C" void sub_8262C720(PPCContext& __restrict ctx, uint8_t* base);  // a material by its name's hash
+extern "C" void sub_8220CB68(PPCContext& __restrict ctx, uint8_t* base);  // the HUD's second manager, +380 the dialogs
+extern "C" void sub_8267B808(PPCContext& __restrict ctx, uint8_t* base);  // a page item's text by its key
 extern "C" void __imp__sub_82860740(PPCContext& __restrict ctx, uint8_t* base);  // a text by its key
 
 namespace {
@@ -264,23 +267,38 @@ void ClearMark(uint8_t* base, uint32_t material, Mark& mark) {
 // The message's three texts while they are ours: the keys, and the texts in the game's memory. A key of 0: not ours. Written
 // by the game thread before the dialog opens, read wherever the game looks up a text.
 enum { kHeading, kPower, kFor, kTexts };
+constexpr char kMarkName[] = "questionmark";
+constexpr uint32_t kItemText = 432;  // in a page's item: its text, the key first
 constexpr uint32_t kTextTables = 0x82AA7018;  // three of 16 bytes
 constexpr uint32_t kTextBytes = 128;
 std::array<std::atomic<uint32_t>, kTexts> g_text_key{};
 uint32_t g_texts = 0;  // the block, kTexts places of kTextBytes; set before the first key
-uint32_t g_cut = 0;    // where the game's heading was ended, 0: whole
-char g_cut_byte = 0;   // what stood there
+bool g_heading_old = false;  // the page's heading has to be asked for again (GemMarkFrame)
+
+// The film's place while it is as high as wide for the question mark.
+struct Place {
+  uint32_t item = 0;  // 0: as the game has it
+  std::array<uint32_t, 3> game, ours;
+};
+Place g_place;
+constexpr uint32_t kItemMatrix = 768;  // in a page's item: its rows, the first one is the width
+constexpr float kFilmShape = 0.7f;     // the film's height by its width
 
 void GameTexts(uint8_t* base) {
-  // Only if the text is still that one: its "!" right before the end that was put there.
-  if (g_cut && base[g_cut - 1] == '!' && !base[g_cut]) base[g_cut] = uint8_t(g_cut_byte);
-  g_cut = 0;
+  g_heading_old = g_heading_old || g_text_key[kHeading].load(std::memory_order_acquire) != 0;
+  if (g_place.item) {
+    for (uint32_t i = 0; i < 3; ++i) {
+      const uint32_t at = g_place.item + kItemMatrix + 4 * i;
+      if (Word(base, at) == g_place.ours[i]) PutWord(base, at, g_place.game[i]);
+    }
+    g_place = {};
+  }
   for (std::atomic<uint32_t>& key : g_text_key) key.store(0, std::memory_order_release);
 }
 
 // The game's own text for a key, "" for none: sub_82860740's search, a sorted tree whose nodes are {smaller keys, larger
-// keys, .., the key at +12, the text at +16} and end at the table itself. `where`: the text's address.
-std::string GameText(uint8_t* base, uint32_t key, uint32_t& where) {
+// keys, .., the key at +12, the text at +16} and end at the table itself.
+std::string GameText(uint8_t* base, uint32_t key) {
   const auto pointer = [](uint32_t v) { return v >= 0x40000000 && v < 0xE0000000; };  // physical memory too
   for (const uint32_t table : {kTextTables + 32, kTextTables + 16, kTextTables}) {  // the game's order
     uint32_t node = Word(base, table);
@@ -293,7 +311,6 @@ std::string GameText(uint8_t* base, uint32_t key, uint32_t& where) {
       const uint32_t at = Word(base, node + 16);
       if (!pointer(at)) break;
       const char* text = reinterpret_cast<const char*>(base + at);
-      where = at;
       return std::string(text, strnlen(text, 512));
     }
   }
@@ -323,35 +340,81 @@ void GemTaken(uint8_t* base, int toy) {
   const std::array<uint32_t, kTexts> keys = {skylanders::portal::NameCrc32("SOULGEMin"),
                                              skylanders::portal::NameCrc32(item + "_Title"),
                                              skylanders::portal::NameCrc32(item)};
-  uint32_t where = 0;
-  std::string heading = GameText(base, keys[kHeading], where);
+  std::string heading = GameText(base, keys[kHeading]);
   const size_t end = heading.find('!');
   if (end != std::string::npos) heading.resize(end + 1);
   const std::array<std::string, kTexts> texts = {heading, joins, " "};
-  if (!g_texts) g_texts = rex::system::kernel_state()->memory()->SystemHeapAlloc(kTexts * kTextBytes);
-  if (!g_texts) return;
+  if (!g_texts) {
+    // One place more: the name of the question mark's material.
+    g_texts = rex::system::kernel_state()->memory()->SystemHeapAlloc((kTexts + 1) * kTextBytes);
+    if (!g_texts) return;
+    std::memcpy(base + g_texts + kTexts * kTextBytes, kMarkName, sizeof(kMarkName));
+  }
   for (uint32_t i = 0; i < kTexts; ++i) {
     // Without the "!", or too long for its place: the game's own line.
     if (texts[i].empty() || texts[i].size() >= kTextBytes || (i == kHeading && end == std::string::npos)) continue;
     std::memcpy(base + g_texts + i * kTextBytes, texts[i].c_str(), texts[i].size() + 1);
     g_text_key[i].store(keys[i], std::memory_order_release);
   }
-  if (end != std::string::npos && base[where + end + 1]) {
-    g_cut = uint32_t(where + end + 1);
-    g_cut_byte = char(base[g_cut]);
-    base[g_cut] = 0;
-  }
-  REXLOG_INFO("Soul Gem mark: the pickup's message names {}{}", joins, g_cut ? "" : " (the heading is the game's)");
+  g_heading_old = true;
+  REXLOG_INFO("Soul Gem mark: the pickup's message names {}", joins);
 }
 
 void GemMessageOver(uint8_t* base) { GameTexts(base); }
 
 uint32_t GemPicture(uint32_t key) {
-  static const uint32_t mark = skylanders::portal::NameCrc32("questionmark");
+  static const uint32_t mark = skylanders::portal::NameCrc32(kMarkName);
   return g_text_key[kPower].load(std::memory_order_acquire) ? mark : key;
 }
 
+uint32_t GemFilmPlace(uint8_t* base, uint32_t item, uint32_t material_name) {
+  if (!g_text_key[kPower].load(std::memory_order_acquire) || !HeapPointer(item)) return material_name;
+  if (g_place.item != item) {
+    g_place.item = item;
+    for (uint32_t i = 0; i < 3; ++i) {
+      const uint32_t at = item + kItemMatrix + 4 * i;
+      g_place.game[i] = Word(base, at);
+      g_place.ours[i] = std::bit_cast<uint32_t>(std::bit_cast<float>(g_place.game[i]) * kFilmShape);
+      PutWord(base, at, g_place.ours[i]);
+    }
+  }
+  return g_texts + kTexts * kTextBytes;
+}
+
+// The heading of the message's page asked for again by its key: ours or the game's, as g_text_key says.
+void HeadingAgain(PPCContext& ctx, uint8_t* base) {
+  g_heading_old = false;
+  const PPCContext saved = ctx;
+  sub_8220CB68(ctx, base);
+  const uint32_t layout = HeapPointer(ctx.r3.u32) ? Word(base, ctx.r3.u32 + 380) : 0;  // the dialogs' page
+  const uint32_t key = skylanders::portal::NameCrc32("SOULGEMin");
+  int found = 0;
+  if (HeapPointer(layout)) {
+    // Its items stand in a tree at +88: {left, right, .., name, item}.
+    const uint32_t head = layout + 88;
+    std::vector<uint32_t> open{Word(base, head)};
+    for (int left = 4000; left > 0 && !open.empty(); --left) {
+      const uint32_t node = open.back();
+      open.pop_back();
+      if (node == head || !HeapPointer(node)) continue;
+      open.push_back(Word(base, node));
+      open.push_back(Word(base, node + 4));
+      const uint32_t item = Word(base, node + 16);
+      if (!HeapPointer(item) || Word(base, item + kItemText) != key) continue;
+      ctx = saved;
+      ctx.r3.u64 = item + kItemText;
+      ctx.r4.u64 = key;
+      sub_8267B808(ctx, base);
+      ++found;
+    }
+  }
+  ctx = saved;
+  ctx.fpscr.restoreGuestBits(saved.fpscr.csr);
+  REXLOG_INFO("Soul Gem mark: the message's heading set in {} places", found);
+}
+
 void GemMarkFrame(PPCContext& ctx, uint8_t* base) {
+  if (g_heading_old) HeadingAgain(ctx, base);
   static uint32_t last_level = 0;
   static bool last_wanted = false;
   static Clock::time_point next{};
