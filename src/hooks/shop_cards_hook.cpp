@@ -21,6 +21,7 @@
 #include "hooks/shop_cards_hook.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -69,6 +70,10 @@ constexpr uint32_t kNameKey = 0x5E11CA00, kTextKey = 0x5E11CA10;  // + the card;
 constexpr uint32_t kTitleKey = 0xCE867D1D;                        // the menu's title in the text tables
 constexpr uint32_t kCoinsItem = 0x9A1A2198;                       // the item with the gold (sub_826D5D38)
 constexpr uint32_t kNameItem = 0x67BB2966, kTextItem = 0xFEB278DC;  // the items with the chosen card's texts (sub_826A7640)
+// The white plates behind the cards, one per place (ui/textures/pausemenu/upgrade_white.dds, found in the open menu 2026-12-25).
+// The game shows the chosen card's; its own pictures cover it, the portraits here are cut out. An item's tint is four floats at +112.
+constexpr std::array<uint32_t, 6> kPlates = {0xFC2490E9, 0xF592DCC2, 0x8B23A07F, 0x8295EC54, 0x6C9B8D78, 0x1B9CBDEE};
+constexpr uint32_t kTintAlpha = 124;
 constexpr uint32_t kMenuOwner = 8800, kRefused = 885, kDrawAgain = 884;
 constexpr auto kReopenAfter = std::chrono::milliseconds(300);
 
@@ -188,8 +193,19 @@ void SetText(GuestCalls& call, uint8_t* base, uint32_t item, std::string_view te
   if (Heap(item)) call(sub_82679C78, item + 432, Line(base, text));
 }
 
-// The menu off, its title as the game has it.
-void CloseMenu(GuestCalls& call) {
+// The plates seen or not. The layout stays loaded and is the real upgrade menu's too, so they come back when ours closes.
+void ShowPlates(GuestCalls& call, uint8_t* base, bool show) {
+  const uint32_t layout = Load(base, call(sub_82204058) + 216);
+  if (!Heap(layout)) return;
+  for (const uint32_t plate : kPlates) {
+    const uint32_t item = call(sub_82678120, layout, plate);
+    if (Heap(item)) rex::memory::store_and_swap<float>(base + item + kTintAlpha, show ? 1.0f : 0.0f);
+  }
+}
+
+// The menu off, its title and plates as the game has them.
+void CloseMenu(GuestCalls& call, uint8_t* base) {
+  ShowPlates(call, base, true);
   if (Heap(g_title)) call(__imp__sub_8267B808, g_title + 432, kTitleKey);
   g_title = 0;
   call(__imp__sub_826B96D8, call(sub_82204058), 0);
@@ -332,7 +348,7 @@ REX_HOOK_RAW(sub_826D32B0) {
   GuestCalls call(ctx, base);
   const uint32_t hud = call(sub_82204058);
   if (bought) {
-    CloseMenu(call);
+    CloseMenu(call, base);
     if (g_cards.empty()) return Closed("sold out");
     g_reopen = true;
     g_reopen_at = std::chrono::steady_clock::now() + kReopenAfter;
@@ -354,13 +370,14 @@ REX_HOOK_RAW(sub_826D5D38) {
   if (!run::SellerHolds(g_player, g_visit)) {
     {
       GuestCalls call(ctx, base);
-      CloseMenu(call);
+      CloseMenu(call, base);
     }
     Closed("the seller's visit is over");
     return;
   }
   run::SellerUsed(g_player, g_visit);  // the menu holds the game; nobody else waits at the seller
   GuestCalls call(ctx, base);
+  ShowPlates(call, base, false);
   const uint32_t second = Load(base, call(sub_8220CB68) + 376), layout = Load(base, call(sub_82204058) + 216);
   if (Heap(second)) SetText(call, base, call(sub_82678120, second, kCoinsItem), std::to_string(run::CurrentChoices().coins));
   if (!g_title) {
@@ -375,13 +392,12 @@ REX_HOOK_RAW(sub_826D5D38) {
   SetText(call, base, g_title, g_says.empty() ? std::string_view(shop) : std::string_view(g_says));
 }
 
-// The menu goes: the title gets its own text back.
+// The menu goes: the title gets its own text back, the plates are seen again.
 REX_HOOK_RAW(sub_826B96D8) {
   if (g_open && (ctx.r4.u32 & 0xFF) == 0) {
-    if (Heap(g_title)) {
-      GuestCalls call(ctx, base);
-      call(__imp__sub_8267B808, g_title + 432, kTitleKey);
-    }
+    GuestCalls call(ctx, base);
+    ShowPlates(call, base, true);
+    if (Heap(g_title)) call(__imp__sub_8267B808, g_title + 432, kTitleKey);
     Closed("by the player");
   }
   __imp__sub_826B96D8(ctx, base);
