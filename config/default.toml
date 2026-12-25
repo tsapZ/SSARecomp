@@ -1967,6 +1967,36 @@ name = "ExtraPlayersWagglePush"
 registers = ["r31", "f31"]
 jump_address_on_true = 0x82987408
 
+# Who stands in front of a waggle (sub_82986D40, the lightning pylons of Level_026) and a flag (sub_8299D668): each notes
+# player 1 and player 2 and starts only with one of them. 0x82987108 and 0x8299D7DC are where player 2's block for somebody
+# who comes ends on every path, 0x82986EA4 and 0x8299D924 the same for somebody who leaves; the block runs again per extra
+# player, so player 3 or 4 alone takes player 2's place while it is free, and leaves it. Found by reading the callers of
+# sub_82821220 with a fixed index. Safe: the blocks keep r28, r29 and r30, r31 is set anew before its next use, and the
+# places are handles whose counter the game's own code in the block keeps right.
+[[midasm_hook]]
+address = 0x82987108
+name = "ExtraPlayersWaggleComes"
+registers = ["r29"]
+jump_address_on_true = 0x8298707C
+
+[[midasm_hook]]
+address = 0x82986EA4
+name = "ExtraPlayersWaggleLeaves"
+registers = ["r29", "r30"]
+jump_address_on_true = 0x82986E28
+
+[[midasm_hook]]
+address = 0x8299D7DC
+name = "ExtraPlayersFlagComes"
+registers = ["r29"]
+jump_address_on_true = 0x8299D750
+
+[[midasm_hook]]
+address = 0x8299D924
+name = "ExtraPlayersFlagLeaves"
+registers = ["r29", "r30"]
+jump_address_on_true = 0x8299D8A8
+
 # Extra players 47 (CoL #183, 2026-12-24): Persephone's upgrade scene moved and zapped player 2 when player 3 or 4 bought
 # the upgrade. The buy (sub_826D32B0) keeps the buyer's control user at 0x82C56E38 and starts the hub's scene with the
 # actor "Player2" for everybody but player 1. In lux::CinemaTrigger's sub_827C4DE8, 0x827C5C78 is where the player's
