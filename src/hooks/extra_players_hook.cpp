@@ -3514,12 +3514,12 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
-constexpr uint32_t kMagicItemCircle = 0x1796B4C7u;  // crc32("ItemPlane"), an item's name hash at +0x20
+constexpr uint32_t kMagicItemCircle = 0x1796B4C7u;  // crc32("ItemPlane"), an item's name hash at +0x18
 constexpr float kMagicItemPlace = -148.0f;          // its middle in the layout, y of the item's matrix at +820
 constexpr float kMagicItemRise = 90.0f;             // its lower edge from -192 to -102, a panel's names end at -113
 // The item is one with the layout's sorted rendering, drawn past the pages, so its own place changes and not a page's.
 void PlaceMagicItemCircle(uint8_t* base, uint32_t item, bool row) {
-  if (!HeapPointer(item) || Word(base, item + 0x20) != kMagicItemCircle) return;
+  if (!HeapPointer(item) || Word(base, item + 0x18) != kMagicItemCircle) return;
   uint8_t* const at = base + item + 820;
   const float y = rex::memory::load_and_swap<float>(at);
   const float wanted = row ? kMagicItemPlace + kMagicItemRise : kMagicItemPlace;
@@ -3527,6 +3527,7 @@ void PlaceMagicItemCircle(uint8_t* base, uint32_t item, bool row) {
   static int told = 0;
   if (std::abs(y - other) > 1.0f) return;  // there already, or somewhere the layout never puts it
   rex::memory::store_and_swap<float>(at, wanted);
+  rex::memory::store_and_swap<float>(at - 64, wanted);  // the layout's own matrix, 0x40 in front, had the same place
   if (told++ < 4) REXLOG_INFO("Extra players: the magic item's circle goes from {:.0f} to {:.0f}", y, wanted);
 }
 // The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
