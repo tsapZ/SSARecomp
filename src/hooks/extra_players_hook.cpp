@@ -3648,15 +3648,14 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
-// The circle is four items: the plane the item's model turns on, and on a page of their own the ring with the time left, the
-// ring under it and the dark disc behind (sub_82654A20 hides the two rings with the plane). An item's name hash is at +0x18.
+// The circle is four items: the plane the item's model turns on and the dark disc behind it, moved here, and the ring with
+// the time left and the ring under it (Y_Bar_02, Y_Bar_BG_02), whose place the game sets anew every frame: sub_8269E3A0
+// below. An item's name hash is at +0x18.
 struct MagicItemPart {
   uint32_t name;
   float place;  // its middle in the layout, y of the item's matrix at +820
 };
 constexpr MagicItemPart kMagicItemParts[] = {{0x1796B4C7u, -148.0f},   // crc32("ItemPlane")
-                                             {0xAD533DA9u, -389.3f},   // "Y_Bar_02"
-                                             {0x1EE01A5Fu, -389.3f},   // "Y_Bar_BG_02"
                                              {0x1DC49704u, -389.3f}};  // "MagicItemBgl"
 uint32_t g_circle_items[std::size(kMagicItemParts)] = {};
 constexpr float kMagicItemRise = 90.0f;             // its lower edge from -192 to -102, a panel's names end at -113
@@ -4083,6 +4082,20 @@ void MovePage(uint8_t* base, uint32_t page, float dx, float dy) {
 // a player in who isn't there yet stands in his free place, above players 1 and 2's panels as long as there is no row.
 namespace {
 bool PanelRow() { return g_hud2 != 0 && (PageShown(0) || PageShown(1)); }
+}  // namespace
+
+// The magic item's time ring: f1 of f2 seconds left, r6 the place of both rings (x, y, z on the caller's stack, a fixed
+// one, its only caller sub_82654D70 writes it before every call). In the row the circle stands higher, the rings with it.
+extern "C" void __imp__sub_8269E3A0(PPCContext& __restrict ctx, uint8_t* base);
+REX_HOOK_RAW(sub_8269E3A0) {
+  if (PanelRow()) {
+    uint8_t* const y = base + ctx.r6.u32 + 4;
+    rex::memory::store_and_swap<float>(y, rex::memory::load_and_swap<float>(y) + kMagicItemRise);
+  }
+  __imp__sub_8269E3A0(ctx, base);
+}
+
+namespace {
 float RowMove(bool second_hud, int panel) {
   if (!PanelRow()) return 0.0f;
   const float move = !second_hud ? -kRowOut : PageShown(panel) ? kRowIn : kRowJoinIn;
