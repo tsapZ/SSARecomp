@@ -1,4 +1,5 @@
-// Free camera (free_camera, off by default): third-person and turned cameras (free_camera_hook.cpp).
+// Free camera (free_camera, off by default): third-person and turned cameras; and the photo mode's camera
+// (skylanders-portal photo_mode.h). Both in free_camera_hook.cpp.
 
 #pragma once
 
@@ -18,6 +19,10 @@ void InstallFreeCamera(rex::system::IInputSystem* input_system);
 // At the start of the game's per-frame update (where_hook.cpp): puts the game camera's own
 // transform back before its camera logic runs.
 void FreeCameraFrameStart(uint8_t* base);
+
+// Whether the photo mode can open now: a level or the hub plays, with player 1 in it, his controls his, and the game
+// shows its HUD (no talk, cutscene, pause menu, portal screen or load). UI thread; only reads.
+bool PhotoModeCanOpen();
 
 }  // namespace ssarecomp
 
