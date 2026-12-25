@@ -483,6 +483,17 @@ address = 0x82768754
 name = "ChallengeTreasureHook"
 registers = ["r3", "r31"]
 
+# A Heroic Challenge that counts defeats got stuck (Chompy Chomp-Down at 88 of 100, a player's report 2026-12-25):
+# 0x827B83D8 is in lux::GroupDead's update (sub_827B82A8, slot 2 of vtable 0x820ACC64), in the branch that reports each defeat
+# (+96), where it calls sub_82209500 to leave the update list as soon as nobody of its group is alive. Enemies who come
+# later, out of barrels, were never counted then. Found by reading the function and the level's objects. Safe: only two
+# levels use this branch (Challenge_Level_000 and 015), and the jump goes where the function goes anyway while an enemy lives.
+[[midasm_hook]]
+address = 0x827B83D8
+name = "ChallengeCountGoesOn"
+registers = ["r28"]
+jump_address_on_true = 0x827B83FC
+
 # The magic item Hidden Treasure (SSARecomp #73): 0x8296289C is in sub_82962848, the item's start, right after
 # subf r30,r8,r10 made the number of the chest's place (a random number modulo the count) and before rlwinm r10,r30,3
 # turns it into the place's offset in the list at r11 (8 bytes each; the count is at 132(r1)). Found by reading the
