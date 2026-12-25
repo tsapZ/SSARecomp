@@ -10,7 +10,10 @@
 //   sub_826A7640 the chosen one's name, text and price.
 // - The picture's key is the name's key gone on with "_Tex" (CRC-32), and what it leads to is a texture's name. The HUD's
 //   portraits ("toy_<name>_hud") are always loaded.
-// - sub_826D32B0(card) buys. When it can't, it sets the HUD's +885 (the sound) and +884 (draw the cards again).
+// - sub_826A7640 sets the chosen card's texts by their keys and then empties the text objects' own text, so a text of ours
+//   goes in after it.
+// - sub_826D32B0(card) buys. When it can't, it sets the HUD's +885 (the sound) and +884 (draw the cards again). With a card
+//   less the pictures stayed as they were (seen 2026-12-25), so after a purchase the menu closes and opens again.
 // - sub_826D5D38 is the menu's own frame: +128 of it asks for the chosen card's texts, +129 for the cards.
 //
 // So the records below stand in for the game's as long as the shop is open; at any other time every hook here only calls on.
@@ -19,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -47,6 +51,7 @@ extern "C" void sub_82679100(PPCContext& __restrict ctx, uint8_t* base);        
 extern "C" void sub_826B9B50(PPCContext& __restrict ctx, uint8_t* base);          // open the upgrade menu
 extern "C" void __imp__sub_826B96D8(PPCContext& __restrict ctx, uint8_t* base);   // the upgrade menu on or off
 extern "C" void __imp__sub_8274A118(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __imp__sub_826A7640(PPCContext& __restrict ctx, uint8_t* base);   // the chosen card's name, text and price
 extern "C" void __imp__sub_826D32B0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_826D5D38(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_8267B808(PPCContext& __restrict ctx, uint8_t* base);   // a text object's text by its key
@@ -63,7 +68,9 @@ constexpr uint32_t kRecord = 96, kText = 256;
 constexpr uint32_t kNameKey = 0x5E11CA00, kTextKey = 0x5E11CA10;  // + the card; no text of the disc has them
 constexpr uint32_t kTitleKey = 0xCE867D1D;                        // the menu's title in the text tables
 constexpr uint32_t kCoinsItem = 0x9A1A2198;                       // the item with the gold (sub_826D5D38)
+constexpr uint32_t kNameItem = 0x67BB2966, kTextItem = 0xFEB278DC;  // the items with the chosen card's texts (sub_826A7640)
 constexpr uint32_t kMenuOwner = 8800, kRefused = 885, kDrawAgain = 884;
+constexpr auto kReopenAfter = std::chrono::milliseconds(300);
 
 uint32_t Load(uint8_t* base, uint32_t at) { return rex::memory::load_and_swap<uint32_t>(base + at); }
 void Store(uint8_t* base, uint32_t at, uint32_t v) { rex::memory::store_and_swap<uint32_t>(base + at, v); }
@@ -110,7 +117,9 @@ struct Card {
 };
 
 std::atomic<bool> g_open{false};  // asked by every hook first; the rest is the game thread's
-uint32_t g_player = 0, g_visit = 0;
+uint32_t g_player = 0, g_visit = 0, g_user = 0;
+bool g_reopen = false;  // closed after a purchase, opens again with the cards that are left
+std::chrono::steady_clock::time_point g_reopen_at;
 uint32_t g_block = 0;  // the records, then a line for texts
 uint32_t g_title = 0;  // the title's item, found when the shop opens
 std::vector<Card> g_cards;
@@ -179,7 +188,34 @@ void SetText(GuestCalls& call, uint8_t* base, uint32_t item, std::string_view te
   if (Heap(item)) call(sub_82679C78, item + 432, Line(base, text));
 }
 
+// The menu off, its title as the game has it.
+void CloseMenu(GuestCalls& call) {
+  if (Heap(g_title)) call(__imp__sub_8267B808, g_title + 432, kTitleKey);
+  g_title = 0;
+  call(__imp__sub_826B96D8, call(sub_82204058), 0);
+}
+
+// The menu on for g_user, with the cards as they are dealt.
+bool OpenMenu(GuestCalls& call, uint8_t* base) {
+  const uint32_t hud = call(sub_82204058);
+  if (Load(base, hud + 4) & 1) {  // the HUD is a part of the image (0x82C56AF8), no heap object
+    REXLOG_WARN("Shop: a menu of the game is open already");
+    return false;
+  }
+  g_title = 0;
+  g_fresh = true;
+  const uint32_t owner_before = Load(base, hud + kMenuOwner);
+  Store(base, hud + kMenuOwner, g_user);
+  g_open = true;
+  call(sub_826B9B50);
+  if (Load(base, hud + 4) & 1) return true;
+  Store(base, hud + kMenuOwner, owner_before);
+  REXLOG_WARN("Shop: the game's menu didn't open");
+  return false;
+}
+
 void Closed(const char* why) {
+  g_reopen = false;
   if (!g_open.exchange(false)) return;
   REXLOG_INFO("Shop: the game's menu closed ({})", why);
   run::SellerClosed(g_player, g_visit);
@@ -192,30 +228,19 @@ int CardOf(uint32_t key, uint32_t first) { return key >= first && key - first < 
 namespace ssarecomp {
 
 bool OpenShopCards(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t user, uint32_t visit) {
-  if (g_open) return false;
+  if (g_open) return true;  // up, or about to open again
   if (!g_block) g_block = rex::system::kernel_state()->memory()->SystemHeapAlloc(kCards * kRecord + kText);
   if (!g_block) return false;
   Deal(base);
   if (g_cards.empty()) return false;  // before the first finished level or sold out: the page says so
-  GuestCalls call(ctx, base);
-  const uint32_t hud = call(sub_82204058);
-  if (Load(base, hud + 4) & 1) {  // the HUD is a part of the image (0x82C56AF8), no heap object
-    REXLOG_WARN("Shop: a menu of the game is open already");
-    return false;
-  }
   g_player = player;
   g_visit = visit;
+  g_user = user;
   g_says.clear();
-  g_title = 0;
-  g_fresh = true;
-  const uint32_t owner_before = Load(base, hud + kMenuOwner);
-  Store(base, hud + kMenuOwner, user);
-  g_open = true;
-  call(sub_826B9B50);
-  if (!(Load(base, hud + 4) & 1)) {
-    Store(base, hud + kMenuOwner, owner_before);
+  g_reopen = false;
+  GuestCalls call(ctx, base);
+  if (!OpenMenu(call, base)) {
     g_open = false;
-    REXLOG_WARN("Shop: the game's menu didn't open");
     return false;
   }
   REXLOG_INFO("Shop: the game's menu is open for player {}, {} card(s), {} coins", player + 1, g_cards.size(),
@@ -226,8 +251,17 @@ bool OpenShopCards(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t use
 void ShopCardsFrame(PPCContext& ctx, uint8_t* base) {
   if (!g_open) return;
   GuestCalls call(ctx, base);
-  const uint32_t hud = call(sub_82204058);
-  if (!(Load(base, hud + 4) & 1)) Closed("gone");
+  const bool up = Load(base, call(sub_82204058) + 4) & 1;
+  if (!g_reopen) {
+    if (!up) Closed("gone");
+    return;
+  }
+  if (!run::SellerHolds(g_player, g_visit)) return Closed("the seller's visit is over");
+  run::SellerUsed(g_player, g_visit);
+  if (up || std::chrono::steady_clock::now() < g_reopen_at) return;
+  g_reopen = false;
+  if (!OpenMenu(call, base)) return Closed("it didn't open again");
+  REXLOG_INFO("Shop: the game's menu is open again, {} card(s), {} coins", g_cards.size(), run::CurrentChoices().coins);
 }
 
 }  // namespace ssarecomp
@@ -246,13 +280,21 @@ REX_HOOK_RAW(sub_82763E30) {
   ctx.f1.f64 = 0.0;
 }
 
+// Our keys lead to no text of the disc, and a text object without a key shows its own text.
 REX_HOOK_RAW(sub_8267B808) {
-  const uint32_t text = ctx.r3.u32, key = ctx.r4.u32;
-  const int name = g_open ? CardOf(key, kNameKey) : -1, says = g_open ? CardOf(key, kTextKey) : -1;
-  if (name < 0 && says < 0) return __imp__sub_8267B808(ctx, base);
+  if (g_open && (CardOf(ctx.r4.u32, kNameKey) >= 0 || CardOf(ctx.r4.u32, kTextKey) >= 0)) ctx.r4.u64 = 0;
+  __imp__sub_8267B808(ctx, base);
+}
+
+REX_HOOK_RAW(sub_826A7640) {
+  const uint32_t card = ctx.r3.u32;
+  __imp__sub_826A7640(ctx, base);
+  if (!g_open || card >= g_cards.size()) return;
   GuestCalls call(ctx, base);
-  call(__imp__sub_8267B808, text, 0);
-  call(sub_82679C78, text, Line(base, name >= 0 ? g_cards[name].skylander : g_cards[says].text));
+  const uint32_t layout = Load(base, call(sub_82204058) + 216);
+  if (!Heap(layout)) return;
+  SetText(call, base, call(sub_82678120, layout, kNameItem), g_cards[card].skylander);
+  SetText(call, base, call(sub_82678120, layout, kTextItem), g_cards[card].text);
 }
 
 REX_HOOK_RAW(sub_82679168) {
@@ -289,12 +331,14 @@ REX_HOOK_RAW(sub_826D32B0) {
   g_fresh = true;
   GuestCalls call(ctx, base);
   const uint32_t hud = call(sub_82204058);
-  if (g_cards.empty()) {
-    call(__imp__sub_826B96D8, hud, 0);
-    Closed("sold out");
+  if (bought) {
+    CloseMenu(call);
+    if (g_cards.empty()) return Closed("sold out");
+    g_reopen = true;
+    g_reopen_at = std::chrono::steady_clock::now() + kReopenAfter;
     return;
   }
-  if (!bought) base[hud + kRefused] = 1;
+  base[hud + kRefused] = 1;
   base[hud + kDrawAgain] = 1;
 }
 
@@ -306,11 +350,11 @@ REX_HOOK_RAW(sub_826D5D38) {
     g_fresh = false;
   }
   __imp__sub_826D5D38(ctx, base);
-  if (!g_open) return;
+  if (!g_open || g_reopen) return;
   if (!run::SellerHolds(g_player, g_visit)) {
     {
       GuestCalls call(ctx, base);
-      call(__imp__sub_826B96D8, call(sub_82204058), 0);
+      CloseMenu(call);
     }
     Closed("the seller's visit is over");
     return;
@@ -324,7 +368,8 @@ REX_HOOK_RAW(sub_826D5D38) {
     if (!g_title) g_title = ItemWithText(base, second, kTitleKey);
     static std::atomic<int> told{0};
     if (told.fetch_add(1) < 3) REXLOG_INFO("Shop: the menu's title is {:08X} (layouts {:08X} {:08X})", g_title, layout, second);
-    if (!g_title) g_title = 1;  // not there: not looked for again
+    if (g_title) call(__imp__sub_8267B808, g_title + 432, 0);  // with a key it would show the key's text
+    if (!g_title) g_title = 1;                                 // not there: not looked for again
   }
   const char* const shop = menu_draw::GermanText() ? "Shop im Seelenstein-Durchlauf" : "Soul Gem Run Shop";
   SetText(call, base, g_title, g_says.empty() ? std::string_view(shop) : std::string_view(g_says));
