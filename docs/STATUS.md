@@ -1022,3 +1022,7 @@ above and docs/roadmap.md.
 ## 2026-12-24: shared libraries
 
 - The game as a still picture behind the portal menu, a fixed order in it, the settings menu in rows
+
+## 2026-12-25: shared libraries
+
+- No old picture data after a level's memory is used again, Show cheats at once, Performance for new installs at 1x
