@@ -3482,6 +3482,8 @@ REX_HOOK_RAW(sub_827EF120) {
 //   player 3's and 4's stood until the row (kRowOut): player 2's "Combo!" looked like player 4's (the owner, 2026-12-16).
 //   In the row every text has that place of its own. Its matrix has 2.0 as the position row's w (item +828; measured, the
 //   others' moves fit a 1.0), so a page's move counts twice for it: each move is divided by it.
+// - A magic item's circle (item ItemPlane, a picture of the item with its time running out around it) stands at the bottom
+//   in the middle, (0, -148) and 88 wide: right where the row has players 3 and 4. It moves up above the row.
 // - The join line (40.) is the HUD's own too. Each player page holds an item with the text "Press A to join"
 //   (P1_JoinMSG / P2_JoinMSG, text key PreesJoinMSG) and the plate behind it (HintsMessageBox03 / 02), parked below the
 //   screen; sub_82690F58(HUD, one, two) starts the
@@ -3511,6 +3513,8 @@ constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Co
 // them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
 // 42 stay free at each edge and about 13 in the middle.
 constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
+constexpr uint32_t kMagicItemCircle = 0x1796B4C7u;  // crc32("ItemPlane"), an item's name hash at +0x20
+constexpr float kMagicItemRise = 90.0f;             // its lower edge from -192 to -102, a panel's names end at -113
 // The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
 // two runs at 1600x900: 142 laid it over player 3's panel (left edge at 555), 10 over player 2's (1048); the free place is
 // between 790 and 1175, the line is 365 wide.
@@ -3975,6 +3979,18 @@ REX_HOOK_RAW(sub_82255C78) {
     return;
   }
   const uint32_t page = ctx.r4.u32;
+  if (!g_hud2_drawing && PanelRow() && HeapPointer(ctx.r3.u32) && HeapPointer(page) &&
+      Word(base, ctx.r3.u32 + 0x20) == kMagicItemCircle) {
+    const float w = rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 828);
+    uint8_t saved[65];
+    saved[0] = base[page + 43];
+    std::memcpy(saved + 1, base + page + 48, 64);
+    MovePage(base, page, 0.0f, w > 0.1f ? kMagicItemRise / w : kMagicItemRise);
+    __imp__sub_82255C78(ctx, base);
+    base[page + 43] = saved[0];
+    std::memcpy(base + page + 48, saved + 1, 64);
+    return;
+  }
   const int hud = g_hud2_drawing ? 1 : 0;
   const int panel = !ctx.r3.u32                          ? -1
                     : ctx.r3.u32 == g_combo_items[hud][0] ? 0
