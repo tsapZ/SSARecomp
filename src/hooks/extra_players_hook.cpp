@@ -4023,7 +4023,7 @@ REX_HOOK_RAW(sub_82255C78) {
 // happened to the same player for five seconds, so a gate or a stick that is asked every frame gives one line, not sixty
 // a second. Only the log depends on it.
 namespace {
-enum Event { kGate, kStick, kLockOn, kLockOff, kTeleport, kFind, kIdle, kStop, kSafe, kUnsafe, kUpgrade, kBox, kEvents };
+enum Event { kGate, kStick, kLockOn, kLockOff, kTeleport, kFind, kIdle, kStop, kSafe, kUnsafe, kUpgrade, kBox, kAlone, kEvents };
 bool NewEvent(Event what, uint32_t user) {
   static std::atomic<int64_t> last[kEvents][4] = {};
   const int64_t now = std::chrono::steady_clock::now().time_since_epoch() / std::chrono::milliseconds(1);
@@ -4481,6 +4481,11 @@ bool ExtraPlayersSceneSafe(PPCRegister& counter) {
 // front of it got the box's view and nothing to do until he went away or player 1 or 2 came. With +652 empty he is noted
 // there now, by player 2's block once more with his index; every user of +652 takes the handle, not the index, so the hat
 // goes to him too when nobody else opened it, and player 2 takes the place over when he comes.
+// The waggle and the flag note who stands in front of them the same way (their event functions sub_82986D40 and
+// sub_8299D668): a handle for player 1 (+44, the flag +40) and one for player 2 (+52, +48), nobody else, and both start
+// only while one of the two is there. Player 3 or 4 alone gets player 2's place while it is free (CoL #183, the lightning
+// pylons of Stormy Stronghold), and it is emptied again when he leaves. A handle is the character and its counter, and the
+// event's character (r30) is that same pointer (sub_8223B830), so the one who leaves is compared with the place itself.
 // The waggle keeps the last stick it looked at in +352 / +356 (sub_82985CB0 doesn't count a jump of more than half the
 // way through the middle). An extra player whose stick rests would make every push of player 1 look like such a jump, so
 // each extra player has his own last stick here and the game's two words are put back after them.
@@ -4525,6 +4530,25 @@ bool ExtraPlayersHatBoxOpener(PPCRegister& r31) {
   // The second extra player's pass changes nothing when the first was the one: only the one who came is noted.
   return SecondPlayersPartAgain(before != 0 || !noted);
 }
+
+// Somebody comes: `place` is player 2's, as the game's own pass left it.
+bool ComesAlone(uint32_t place) {
+  const uint32_t before = t_again_user;
+  const bool taken = Word(Base(), place + 4) != 0;
+  if (before != 0 && taken && NewEvent(kAlone, before)) {
+    REXLOG_INFO("Extra players: player {} stands alone at something to move with the stick", PlayerNumber(before));
+  }
+  return SecondPlayersPartAgain(before != 0 || !taken);
+}
+// Somebody leaves (`who`): only when the place is still his, or it would be emptied for the one who stays.
+bool LeavesAlone(uint32_t place, uint32_t who) {
+  const bool his = Word(Base(), place + 4) != 0 && Word(Base(), place) == who;
+  return SecondPlayersPartAgain(t_again_user != 0 || his);
+}
+bool ExtraPlayersWaggleComes(PPCRegister& r29) { return ComesAlone(r29.u32 + 52); }
+bool ExtraPlayersWaggleLeaves(PPCRegister& r29, PPCRegister& r30) { return LeavesAlone(r29.u32 + 52, r30.u32); }
+bool ExtraPlayersFlagComes(PPCRegister& r29) { return ComesAlone(r29.u32 + 48); }
+bool ExtraPlayersFlagLeaves(PPCRegister& r29, PPCRegister& r30) { return LeavesAlone(r29.u32 + 48, r30.u32); }
 
 bool ExtraPlayersWagglePush(PPCRegister& r31, PPCRegister& f31) {
   LogStick(f31.f64);
