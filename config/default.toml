@@ -2052,7 +2052,27 @@ jump_address_on_true = 0x8299D8A8
 [[midasm_hook]]
 address = 0x827C5C78
 name = "ExtraPlayersUpgradeActor"
-registers = ["r26"]
+registers = ["r26", "r24", "r30"]
+
+# Players 3 and 4 walk along in the game's scenes (2026-12-24; scene_players_hook.cpp has the whole story). In
+# lux::CinemaTrigger's sub_827C4DE8 the loop over a scene's actors ends each one at 0x827C6CA8 (lwz r11,184(r1), its counter)
+# and is through at 0x827C6CC8 (lbz r11,231(r23)). After a player's actor, and once at the end, the hook sends it back to
+# 0x827C5C78, the start of a player's actor, with an extra player's control user in r26. Found by reading the function.
+# Safe: the code from there makes everything anew (its handles at r1+232..412 are given back before 0x827C6CA8) and the
+# registers it reads besides are the loop's own constants, except r25 (the constants' address, loaded at 0x827C5C14, before
+# the way back; an actor who is no player overwrites it) and r24 and r30, which the hook puts back as the actor had
+# them; with no extra player the answer is always false.
+[[midasm_hook]]
+address = 0x827C6CA8
+name = "SceneActorDone"
+registers = ["r26", "r25", "r24", "r30"]
+jump_address_on_true = 0x827C5C78
+
+[[midasm_hook]]
+address = 0x827C6CC8
+name = "SceneActorsDone"
+registers = ["r26", "r25", "r24", "r30"]
+jump_address_on_true = 0x827C5C78
 
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
