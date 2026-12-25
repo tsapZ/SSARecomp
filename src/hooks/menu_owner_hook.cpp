@@ -17,6 +17,11 @@
 // Skylander is, everybody may steer. For player 3's and 4's pause menu, player 1's controller counted before
 // (#71, the same reason); this takes its place.
 //
+// With one player the second controller's buttons don't even get that far: the pad poll (sub_828989E0) empties a
+// controller whose user has no player (his byte at 0x82B80828 + user is 0, sub_827F6218 writes them), so it could not
+// close the page (laptop run page4b, 2026-12-25). While everybody may steer because the opener's controller is gone,
+// all four bytes are 1 for the poll and get their values back right after it.
+//
 // Safe: a menu the game opens for everybody (mask 15, its message boxes and the menus of its scripts) stays as it is, a page
 // with the mask 0 stays shut, and the masks written are ones the game writes itself. The page's own mask is put back
 // after the one call that everybody may steer.
@@ -28,8 +33,10 @@
 // Whoever of the four presses this frame stands in for them during the call. Nobody pressing, or players 1 and 2 alone:
 // the game's own question. Safe: only that lookup changes, no value of the game is written.
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 
 #include <rex/hook.h>
 #include <rex/logging.h>
@@ -42,6 +49,7 @@
 
 extern "C" {
 void __imp__sub_8267FEC0(PPCContext& __restrict ctx, uint8_t* base);  // a menu page's input(page)
+void __imp__sub_828989E0(PPCContext& __restrict ctx, uint8_t* base);  // the poll of the four pads, each frame
 void __imp__sub_826A0B10(PPCContext& __restrict ctx, uint8_t* base);  // the box "More info" on the stats, each frame
 void __imp__sub_82696528(PPCContext& __restrict ctx, uint8_t* base);  // the same on the powers
 void __imp__sub_82783C60(PPCContext& __restrict ctx, uint8_t* base);  // the instruction box's update(trigger, dt)
@@ -61,6 +69,7 @@ constexpr uint32_t kPads = 0x82BC8DE8;             // the game's four controller
 constexpr uint32_t kPadSize = 252;
 constexpr uint32_t kPadFlags = 8;                  // bit 0: it is connected (sub_82854A20)
 constexpr uint32_t kPadPressed = 148;              // pressed this frame
+constexpr uint32_t kPadCounts = 0x82B80828;        // + user, a byte: his pad isn't emptied by the poll
 constexpr uint32_t kB = 0x2000;                    // as the handlers ask
 constexpr uint32_t kBack = 0x20;
 constexpr uint32_t kControlFlags = 424;            // a player's; 0x80: his buttons don't count (sub_8281F378)
@@ -99,6 +108,10 @@ bool AllGone(uint8_t* base, uint32_t mask) {
   return true;
 }
 
+// When the last menu or box was up that everybody may steer because its opener's controller is gone. Both ask each frame.
+std::atomic<Clock::rep> g_everybody{0};
+void EverybodySteers() { g_everybody.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed); }
+
 // Who opened the menu. 15 when the game doesn't say.
 uint32_t MenuListeners(uint8_t* base) {
   const uint32_t mask = Load(base, kOpenedFor) & kEverybody;
@@ -113,7 +126,10 @@ bool Pressed(uint8_t* base, uint32_t user, uint32_t player, uint32_t button) {
 // A box's handler, with the player it may take the B from in the places of players 1 and 2.
 void AskWhoOpened(PPCContext& ctx, uint8_t* base, PPCFunc* handler) {
   uint32_t mask = MenuListeners(base);
-  if (mask != kEverybody && AllGone(base, mask)) mask = kEverybody;
+  if (mask != kEverybody && AllGone(base, mask)) {
+    mask = kEverybody;
+    EverybodySteers();
+  }
   uint32_t somebody = PlayerLookupScope::kNobody, presser = PlayerLookupScope::kNobody, without_player = 0;
   const auto look = [&] {
     for (const uint32_t user : kUsers) {
@@ -189,7 +205,23 @@ REX_HOOK_RAW(sub_8267FEC0) {
     told = mask;
     REXLOG_INFO("Menu: the controller it was opened with is gone ({:04b}, user 3..0), everybody may steer it", mask);
   }
+  EverybodySteers();
   Store(base, listeners, kEverybody);
   __imp__sub_8267FEC0(ctx, base);
   if (Load(base, listeners) == kEverybody) Store(base, listeners, mask);  // not when a button of this frame shut it
+}
+
+// The poll, with every controller let through while everybody steers a menu left by its opener (see the top). 200 ms: a few
+// frames, so a slow one doesn't end it. Safe: the bytes are read only here, and they are put back.
+REX_HOOK_RAW(sub_828989E0) {
+  const Clock::rep last = g_everybody.load(std::memory_order_relaxed);
+  if (last == 0 || Clock::now().time_since_epoch() - Clock::duration(last) > std::chrono::milliseconds(200)) {
+    __imp__sub_828989E0(ctx, base);
+    return;
+  }
+  uint8_t was[4];
+  std::memcpy(was, base + kPadCounts, sizeof(was));
+  std::memset(base + kPadCounts, 1, sizeof(was));
+  __imp__sub_828989E0(ctx, base);
+  std::memcpy(base + kPadCounts, was, sizeof(was));
 }
