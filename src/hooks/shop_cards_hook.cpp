@@ -199,7 +199,10 @@ bool OpenShopCards(PPCContext& ctx, uint8_t* base, uint32_t player, uint32_t use
   if (g_cards.empty()) return false;  // before the first finished level or sold out: the page says so
   GuestCalls call(ctx, base);
   const uint32_t hud = call(sub_82204058);
-  if (!Heap(hud) || (Load(base, hud + 4) & 1)) return false;
+  if (Load(base, hud + 4) & 1) {  // the HUD is a part of the image (0x82C56AF8), no heap object
+    REXLOG_WARN("Shop: a menu of the game is open already");
+    return false;
+  }
   g_player = player;
   g_visit = visit;
   g_says.clear();
@@ -224,7 +227,7 @@ void ShopCardsFrame(PPCContext& ctx, uint8_t* base) {
   if (!g_open) return;
   GuestCalls call(ctx, base);
   const uint32_t hud = call(sub_82204058);
-  if (!Heap(hud) || !(Load(base, hud + 4) & 1)) Closed("gone");
+  if (!(Load(base, hud + 4) & 1)) Closed("gone");
 }
 
 }  // namespace ssarecomp
