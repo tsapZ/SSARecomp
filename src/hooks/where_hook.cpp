@@ -141,6 +141,9 @@ const std::vector<std::string> kAdventurePacks = {"Level_046", "Level_003", "Lev
 // Nuzlocke run on a finished save never got a new Skylander (2026-12-23). The game's level end reports it (LevelEndedHook);
 // the save's flag stays for a level that ends some other way, and is quiet about one the hook has just reported.
 std::atomic<uint32_t> g_ended_level{0};  // its name's hash
+// Some levels note their result while there is still a way to go: Stormy Stronghold when the pylons are down, before the
+// Air Source is taken (a player's report, 2026-12-26). So it counts when the level is left. Game thread.
+std::string g_level_done;  // ended, and still in it; "": none
 
 bool Finishable(const std::string& level) {
   return std::find(g_story_levels.begin(), g_story_levels.end(), level) != g_story_levels.end() ||
@@ -300,8 +303,8 @@ void LevelEndedHook(PPCRegister& r30) {
   if (level.ends_with('b')) level.pop_back();
   if (!Finishable(level)) return;
   g_ended_level = Crc32(level);
-  REXLOG_INFO("Level finished: {}", level);
-  skylanders::LevelFinished(level);
+  REXLOG_INFO("Level finished: {}, counts when it is left", level);
+  g_level_done = level;
 }
 
 extern "C" void __imp__sub_8280A008(PPCContext& __restrict ctx, uint8_t* base);
@@ -362,4 +365,10 @@ REX_HOOK_RAW(sub_82809E40) {
   };
   REXLOG_INFO("Level start: {} asked for, the level was {}", name(next), name(now));
   if (next == now) skylanders::dev::LevelStartedAgain("asked for once more");
+  // Started again from the pause menu after its result: that end doesn't count, the next one does.
+  if (!g_level_done.empty() && next != now) {
+    REXLOG_INFO("Level finished: {} is left", g_level_done);
+    skylanders::LevelFinished(g_level_done);
+  }
+  g_level_done.clear();
 }
