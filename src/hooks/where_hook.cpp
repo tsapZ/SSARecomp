@@ -42,6 +42,7 @@
 #include "portal/save_medals.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/run_rules.h"
+#include "portal/save_stars.h"
 #include "portal_rex/soul_gems.h"
 
 namespace {
@@ -268,6 +269,8 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   skylanders::run::SetStoryLevels(g_story_levels);
   // Core of Light's Soul Gem overview reads this file beside the SDK's achievements\ (CoL #214).
   skylanders::CacheSoulGems(user_data_root / "soul_gems" / "415608AB.txt", AllGems(), &GemsInSave);
+  // The stars of a run's levels come from the save (portal/save_stars.h).
+  skylanders::WatchStarSaves(&skylanders::portal::SpyroStars);
   skylanders::WatchSoulGemSaves(&SlotFiles, &GemFinds);
 }
 
