@@ -52,6 +52,8 @@
 #include "portal_rex/run_shop.h"
 
 REXCVAR_DECLARE(bool, run_seller);    // the library's (portal_rex/run_rules.cpp)
+REXCVAR_DECLARE(bool, run_shop);
+REXCVAR_DECLARE(bool, run_soul_gems);
 bool FourPlayers();                   // extra_players_hook.cpp: a fourth figure can play (player 4, user 2)
 bool SessionScreenUp(uint8_t* base);  // extra_players_hook.cpp: a join or a needs-rest screen up
 
@@ -66,6 +68,8 @@ extern "C" void sub_821395F0(PPCContext& __restrict ctx, uint8_t* base);  // rel
 extern "C" void sub_82131DC8(PPCContext& __restrict ctx, uint8_t* base);  // release a weak reference(its counts)
 
 namespace {
+
+bool SellerWanted() { return REXCVAR_GET(run_seller) && REXCVAR_GET(run_shop) && REXCVAR_GET(run_soul_gems); }
 
 // CRC-32 of the names, as the level data keeps them.
 constexpr uint32_t kHub = 0xD1F4E59D;             // "Level_Hub"
@@ -283,7 +287,7 @@ void SellerFrame(PPCContext& ctx, uint8_t* base) {
   }
   ShopCardsFrame(ctx, base);
   OpenShop(ctx, base);
-  if (!REXCVAR_GET(run_seller) && g_counts == 0) return;
+  if (!SellerWanted() && g_counts == 0) return;
   skylanders::run::SellerSight sight;
   sight.in_hub = true;
   sight.calm = base[kInCinematic] == 0;
