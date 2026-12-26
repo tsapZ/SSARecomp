@@ -679,12 +679,12 @@ SettingsPage ExtrasPage() {
     auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
                            "Vierter Spieler (experimentell)",
                            "A fourth Skylander on the portal plays as player 4, with the fourth controller. Needs "
-                           "\"Third player\" on, and is just as experimental. With four players the game has no room left "
-                           "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
+                           "\"Third player\" on, and is just as experimental. A magic item or an adventure pack still fits "
+                           "beside four players.\nOff: a fourth figure is 'too many'.",
                            "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem vierten Controller. "
-                           "Braucht \xE2\x80\x9E" "Dritter Spieler\xE2\x80\x9C und ist genauso experimentell. Mit vier "
-                           "Spielern hat das Spiel keinen Platz mehr f\xC3\xBCr ein magisches Objekt oder ein "
-                           "Abenteuer-Pack.\nAus: Eine vierte Figur ist \xE2\x80\x9Ezu viel\xE2\x80\x9C."};
+                           "Braucht \xE2\x80\x9E" "Dritter Spieler\xE2\x80\x9C und ist genauso experimentell. Ein magisches "
+                           "Objekt oder ein Abenteuer-Pack passt neben vier Spielern noch aufs Portal.\nAus: Eine vierte Figur "
+                           "ist \xE2\x80\x9Ezu viel\xE2\x80\x9C."};
     fourth.restart = true;
     fourth.shown_by = "extra_players";
     page.settings.push_back(std::move(fourth));
