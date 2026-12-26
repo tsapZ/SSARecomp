@@ -896,8 +896,9 @@ Turn g_turn{};  // valid with g_turn_valid
 // ---- The photo mode's camera (skylanders-portal photo_mode.h) ----
 // The game's engine object 0x82C7CD20 (sub_82856AA8 returns it) has a word at +148 that stops its time: while it isn't 0
 // the frame's update sub_827F6850 runs with a step of 0, and so do the parts that ask for themselves (about 70 functions
-// read it). Nothing in the game writes it but the object's constructor, sub_82855AC8 (read from the recompiled code, and
-// a run on 2026-12-24: grass, leaves, water and the Skylander stood still for 17 s, the stick moved nobody, and all went
+// read it). The word is a mask: sub_82854FB8 sets and clears one bit of it for each of about 35 functions (0x10000 and up,
+// the upgrade menu 0x80000), so the photo mode owns bit 0 alone and leaves the others as the game has them. (Seen in a run
+// on 2026-12-24: grass, leaves, water and the Skylander stood still for 17 s, the stick moved nobody, and all went
 // on afterwards as before). The scene is still built every frame (sub_827F62E8 doesn't ask it), and its camera comes the
 // same way as in play: the camera object's transform (+4 and +100) is multiplied into 12 floats on sub_827F62E8's stack
 // and handed to sub_828578E8, which makes the view, the culling planes and everything after them from it. So the photo
@@ -910,7 +911,6 @@ constexpr uint32_t kHudPlayersHidden = 0x82C577B4 + 0x85;  // extra_players_hook
 constexpr float kPhotoWallMargin = 0.5f;  // kept between the photo camera and a wall, at least
 std::atomic<bool> g_photo{false};  // this frame is the photo mode's: its camera, without the HUD
 bool g_time_stopped = false;       // by us (the rest under g_mutex too)
-uint32_t g_time_word = 0;          // what stood there
 int g_updates_without_scene = 0;   // FreeCameraFrameStart since the last scene build
 bool g_photo_started = false;
 skylanders::portal::PhotoPose g_photo_first;  // the camera on the screen when the mode opened
@@ -927,8 +927,8 @@ V3 g_photo_wall_normal{};
 
 void StopTime(uint8_t* base, bool stop) {
   if (stop == g_time_stopped) return;
-  if (stop) g_time_word = Load32(base, kTimeStopped);
-  Store32(base, kTimeStopped, stop ? 1 : g_time_word);
+  const uint32_t reasons = Load32(base, kTimeStopped);
+  Store32(base, kTimeStopped, stop ? reasons | 1 : reasons & ~1u);
   g_time_stopped = stop;
   REXLOG_INFO("Photo mode: the game's time {}", stop ? "stands still" : "goes on");
 }

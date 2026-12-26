@@ -83,7 +83,8 @@ uint32_t SetHidden(PPCContext& ctx, uint8_t* base, uint32_t reference, bool hide
 // Before a trigger's own update: what was hidden is shown again once the mode is closed.
 void BeforeUpdate(PPCContext& ctx, uint8_t* base, uint32_t reference) {
   const bool open = skylanders::PhotoModeOpen();
-  if (open && !g_open) g_count = 0;  // left over from triggers that are gone
+  // Opened again: what is left over is of triggers that are gone, or that had no update since and still need their symbol back.
+  if (open && !g_open && g_count > g_hidden.size() / 2) g_count = 0;
   g_open = open;
   if (open || g_count == 0) return;
   for (uint32_t i = 0; i < g_count; ++i) {

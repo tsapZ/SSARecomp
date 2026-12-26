@@ -95,6 +95,7 @@ void Stop(PPCContext& ctx, uint8_t* base, uint32_t id, const char* why) {
   ctx.r5.u64 = 4;
   __imp__sub_82581F00(ctx, base);
   ctx = saved;
+  ctx.fpscr.restoreGuestBits(saved.fpscr.csr);  // the FP mode on the host too, not only its cached copy
 }
 
 }  // namespace

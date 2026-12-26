@@ -470,8 +470,9 @@ registers = ["r3"]
 # Photo mode (F1, F4 > Camera; src/hooks/free_camera_hook.cpp, no entries here either). Its camera goes in at the same
 # wrapper of sub_828578E8. The game's time stops with the word at 0x82C7CDB4 (+148 of the engine object 0x82C7CD20, which
 # sub_82856AA8 returns): the frame's update sub_827F6850 and about 70 other functions take a step of 0 while it isn't 0.
-# Found by following the update's step back from sub_8280A008; only the object's constructor sub_82855AC8 writes it, so
-# nothing else sets or clears it meanwhile. The HUD and the menus are left out with a wrapper of sub_826828C0, the UI's
+# Found by following the update's step back from sub_8280A008; the word is a mask, the game
+# sets and clears its own bits in it (sub_82854FB8, 0x10000 and up), the photo mode only bit 0. The HUD and the menus are
+# left out with a wrapper of sub_826828C0, the UI's
 # draw at the end of sub_827F62E8, which returns at once by itself when its object's byte +265 is 0. Both only while the
 # photo mode is open; without it the wrappers just call the game's functions.
 
