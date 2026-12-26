@@ -30,8 +30,10 @@
 // The heading stands in ui/eng/dialogmenu.lxb and got its text when that page was loaded (runs of 2026-12-26), so its item is
 // given the text again by its key (sub_8267B808), and once more when the message is the game's.
 // The picture: the dialog's key for it ("<item>_Pic", r27 at 8276C9BC, before the dialog is made) is a text's key as well, and the
-// text is the name of a material (sub_8268EAD0, sub_82679168; a key without a text shows a see-through picture). So the key
-// becomes the hash of "questionmark", the pause menu's badge, and a fourth text of ours under it gives that name.
+// text is the name of a texture (sub_8268EAD0, sub_82679168; a key without a text plays the preview's film there). So the key
+// becomes the hash of "questionmark", and a fourth text of ours under it keeps the film away. The game has that texture loaded
+// in the pause menu only (a run of 2026-12-26 got the see-through "alpha"), so the item gets one of ours after sub_8268EAD0: a
+// copy of the gem's own colour texture object, 0x120 bytes as extra_players_hook.cpp copies them, which shows the question mark.
 
 #include "hooks/gem_mark_hook.h"
 
@@ -62,7 +64,9 @@
 
 extern "C" void sub_8262C720(PPCContext& __restrict ctx, uint8_t* base);  // a material by its name's hash
 extern "C" void sub_8220CB68(PPCContext& __restrict ctx, uint8_t* base);  // the HUD's second manager, +380 the dialogs
+extern "C" void sub_8268E958(PPCContext& __restrict ctx, uint8_t* base);  // the picture's item for a kind of dialog
 extern "C" void sub_8267B808(PPCContext& __restrict ctx, uint8_t* base);  // a page item's text by its key
+extern "C" void __imp__sub_8268EAD0(PPCContext& __restrict ctx, uint8_t* base);  // a dialog's picture into its page
 extern "C" void __imp__sub_82860740(PPCContext& __restrict ctx, uint8_t* base);  // a text by its key
 
 namespace {
@@ -114,7 +118,9 @@ constexpr Gem kGems[] = {
 constexpr uint32_t kGameState = 0x82AA602C;         // 2 while a level plays
 constexpr uint32_t kCurrentLevel = 0x82CA3700 + 12;  // CRC-32 of the level's name
 constexpr uint32_t kFetch = 0x30;                    // the fetch constant in a texture object
+constexpr uint32_t kTextureBytes = 0x120;            // a texture object
 constexpr uint32_t kContentHash = 0x1C;              // in a material
+constexpr uint32_t kItemTexture = 84;                // in a page's item: the texture object it shows
 constexpr uint32_t kSide = 128;
 constexpr uint32_t kSizeWord = (kSide - 1) | ((kSide - 1) << 13);
 
@@ -144,6 +150,8 @@ struct Mark {
   std::array<Kept, kMaps> kept;
 };
 std::array<Mark, std::size(kGems)> g_marks;
+
+uint32_t g_picture = 0;  // our copy of a marked gem's colour texture object, for the message; game thread only
 
 bool HeapPointer(uint32_t v) { return v >= 0x40000000 && v < 0x80000000; }
 uint32_t Word(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
@@ -240,6 +248,8 @@ bool SetMark(uint8_t* base, uint32_t material, Mark& mark) {
     PutWord(base, fetch + 4, (mark.kept[i].w1 & 0xFFFu) | (g_physical[i] & 0xFFFFF000u));
   }
   PutWord(base, material + kContentHash, mark.content_hash ^ 0x47454D3Fu);  // "GEM?"
+  if (!g_picture) g_picture = rex::system::kernel_state()->memory()->SystemHeapAlloc(kTextureBytes, 128);
+  if (g_picture) std::memcpy(base + g_picture, base + textures[kColour], kTextureBytes);
   return true;
 }
 
@@ -312,6 +322,23 @@ REX_HOOK_RAW(sub_82860740) {
   for (uint32_t i = 0; i < kTexts; ++i) {
     if (g_text_key[i].load(std::memory_order_acquire) == key) ctx.r3.u64 = g_texts + i * kTextBytes;
   }
+}
+
+// A dialog (r3) puts its picture into its page: by the key at +144, into the item sub_8268E958 names for its kind (+4). The game
+// sets that item anew for every dialog, so ours is gone with the message.
+REX_HOOK_RAW(sub_8268EAD0) {
+  const uint32_t dialog = ctx.r3.u32, key = Word(base, dialog + 144);
+  __imp__sub_8268EAD0(ctx, base);
+  if (!key || key != g_text_key[kPicture].load(std::memory_order_acquire) || !g_picture) return;
+  const PPCContext saved = ctx;
+  ctx.r3.u64 = Word(base, dialog + 4);
+  sub_8268E958(ctx, base);
+  const uint32_t item = ctx.r3.u32;
+  ctx = saved;
+  ctx.fpscr.restoreGuestBits(saved.fpscr.csr);
+  if (!HeapPointer(item)) return;
+  PutWord(base, item + kItemTexture, g_picture);
+  REXLOG_INFO("Soul Gem mark: the message shows the question mark");
 }
 
 namespace ssarecomp {
