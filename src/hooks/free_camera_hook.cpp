@@ -148,6 +148,9 @@ REXCVAR_DEFINE_BOOL(free_camera_aim_by_facing, true, "Game",
                     "Skylander faces (up = straight ahead) instead of relative to the camera");
 REXCVAR_DEFINE_BOOL(free_camera_relative_movement, true, "Game",
                     "the left stick moves your Skylander relative to the turned camera");
+// Here and not in the library: the other games have no walls for the photo mode yet.
+REXCVAR_DEFINE_BOOL(photo_mode_walls, true, "Game",
+                    "Photo mode: the camera stays in front of walls and above the ground (off: it flies through everything)");
 
 namespace {
 
@@ -1450,6 +1453,7 @@ bool PhotoSceneBuild(PPCContext& ctx, uint8_t* base) {
     }
     return true;
   };
+  if (!REXCVAR_GET(photo_mode_walls)) walls = {};
   const skylanders::portal::PhotoPose pose = skylanders::PhotoCameraFrame(g_photo_first, ToPhoto(middle), walls);
   Camera ours{FromPhoto(pose.eye), FromPhoto(pose.right), FromPhoto(pose.up), FromPhoto(pose.forward)};
   // Into the transform, each axis as long and as signed as the game has it.
