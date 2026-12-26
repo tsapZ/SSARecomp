@@ -2122,3 +2122,14 @@ registers = ["r4"]
 address = 0x82631A74
 name = "FrameMemoryUsedHook"
 registers = ["r8"]
+
+# The question where to save (Core of Light #262, 2026-12-26; save_device_hook.cpp has the whole story). sub_82853428 asks for
+# the save device: 0x828534A8 stores state 1 ("asked") into the storage object in r31, a few instructions before the call that
+# marks its request at +860 as running. The main thread's look at it (sub_82853530, every frame) could fall in between, take
+# the old request's "done" for this one's and leave the game without a device, so without saves, for the session. Found by
+# reading every way the game's session code has to "Game progress will not be saved". Safe: the hook only writes the value
+# into the request that the call sets anyway, and the call always completes it.
+[[midasm_hook]]
+address = 0x828534A8
+name = "SaveDeviceAskedHook"
+registers = ["r31"]
