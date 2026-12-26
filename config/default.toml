@@ -500,6 +500,17 @@ address = 0x82768754
 name = "ChallengeTreasureHook"
 registers = ["r3", "r31"]
 
+# A Heroic Challenge that counts defeats got stuck (Chompy Chomp-Down at 88 of 100, a player's report 2026-12-25):
+# 0x827B83D8 is in lux::GroupDead's update (sub_827B82A8, slot 2 of vtable 0x820ACC64), in the branch that reports each defeat
+# (+96), where it calls sub_82209500 to leave the update list as soon as nobody of its group is alive. Enemies who come
+# later, out of barrels, were never counted then. Found by reading the function and the level's objects. Safe: only two
+# levels use this branch (Challenge_Level_000 and 015), and the jump goes where the function goes anyway while an enemy lives.
+[[midasm_hook]]
+address = 0x827B83D8
+name = "ChallengeCountGoesOn"
+registers = ["r28"]
+jump_address_on_true = 0x827B83FC
+
 # The magic item Hidden Treasure (SSARecomp #73): 0x8296289C is in sub_82962848, the item's start, right after
 # subf r30,r8,r10 made the number of the chest's place (a random number modulo the count) and before rlwinm r10,r30,3
 # turns it into the place's offset in the list at r11 (8 bytes each; the count is at 132(r1)). Found by reading the
@@ -2128,3 +2139,24 @@ registers = ["r4"]
 address = 0x82631A74
 name = "FrameMemoryUsedHook"
 registers = ["r8"]
+
+# The question where to save (Core of Light #262, 2026-12-26; save_device_hook.cpp has the whole story). sub_82853428 asks for
+# the save device: 0x828534A8 stores state 1 ("asked") into the storage object in r31, a few instructions before the call that
+# marks its request at +860 as running. The main thread's look at it (sub_82853530, every frame) could fall in between, take
+# the old request's "done" for this one's and leave the game without a device, so without saves, for the session. Found by
+# reading every way the game's session code has to "Game progress will not be saved". Safe: the hook only writes the value
+# into the request that the call sets anyway, and the call always completes it.
+[[midasm_hook]]
+address = 0x828534A8
+name = "SaveDeviceAskedHook"
+registers = ["r31"]
+
+# The sign-in screen that never closes (2026-12-26, save_device_hook.cpp). When somebody signed in, sub_82805CC8 empties the
+# game's queue of system notices (loop at 0x82805F4C) and keeps of a "screen closed" in there only the pause byte +5268, not
+# the "sign-in screen is open" byte +5142, which the title waits for without an end. Found by reading the way from Start on
+# the second controller. 0x82805F64 is reached for a "screen open/closed" notice only, its value is in r11 already, r27 is
+# the session object. Safe: the hook does what the game's normal case for the same notice does (0x82805FDC, stb 0).
+[[midasm_hook]]
+address = 0x82805F64
+name = "SigninScreenOffHook"
+registers = ["r11", "r27"]

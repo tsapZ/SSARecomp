@@ -96,6 +96,9 @@ set(SSARECOMP_SOURCES
     src/hooks/where_hook.cpp
     src/hooks/anim_race_guard_hook.cpp
     src/hooks/challenge_treasure_hook.cpp
+    src/hooks/challenge_count_hook.cpp
+    src/hooks/save_before_swap_hook.cpp
+    src/hooks/save_device_hook.cpp
     src/hooks/hidden_treasure_hook.cpp
     src/hooks/achievement_fix_hook.cpp
 )

@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <string>
 
+#include <rex/hook.h>
 #include <rex/logging.h>
 #include <rex/memory.h>
 #include <rex/memory/utils.h>
@@ -68,4 +69,23 @@ void HiddenTreasurePlaceHook(PPCRegister& r1, PPCRegister& r11, PPCRegister& r30
     r30.u64 = number;
     return;
   }
+}
+
+// The chest that rises in Darklight Crypt could never be opened (SSARecomp #73). When a player walks up, the chest's
+// trigger ball sends a name, and the chest's handler (sub_8293F280, the name is the message's first word) starts the
+// shaking only for CHEST_SHAKE_START and ends it only for CHEST_SHAKE_END. The places of that level send SHAKE_START
+// and SHAKE_END instead, a slip of its makers (read from the disc, seen in a running game): the chest comes up and
+// stays shut. Here it understands both. The message goes on to the object's other parts, so its own name comes back
+// afterwards.
+extern "C" void __imp__sub_8293F280(PPCContext& __restrict ctx, uint8_t* base);
+
+REX_HOOK_RAW(sub_8293F280) {
+  constexpr uint32_t kShakeStart = 0xFF4C04BC, kShakeEnd = 0xBA2A54C3;            // CRC-32 of SHAKE_START, SHAKE_END
+  constexpr uint32_t kChestShakeStart = 0x2B5FA002, kChestShakeEnd = 0x49A9626E;  // CHEST_SHAKE_START, CHEST_SHAKE_END
+  uint8_t* message = base + ctx.r4.u32;
+  const uint32_t name = rex::memory::load_and_swap<uint32_t>(message);
+  if (name != kShakeStart && name != kShakeEnd) return __imp__sub_8293F280(ctx, base);
+  rex::memory::store_and_swap<uint32_t>(message, name == kShakeStart ? kChestShakeStart : kChestShakeEnd);
+  __imp__sub_8293F280(ctx, base);
+  rex::memory::store_and_swap<uint32_t>(message, name);
 }
