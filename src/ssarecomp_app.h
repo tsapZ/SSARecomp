@@ -38,6 +38,7 @@
 #include "dev/gpu_diagnostics.h"
 #include "localization.h"
 #include "portal_rex/achievements_ui.h"
+#include "portal_rex/closing.h"
 #include "portal_rex/discord_presence.h"
 #include "portal_rex/extra_player_hud.h"
 #include "portal_rex/portal_menu.h"
@@ -101,6 +102,13 @@ class SsarecompApp : public rex::ReXApp {
     return skylanders::CreateAchievementToast(imgui_drawer(), immediate_drawer(), runtime());
   }
 
+  // The window's X, Alt+F4 and every other close of it: the SDK ends the program right after this, without OnShutdown.
+  bool OnWindowCloseRequested() override {
+    skylanders::FinishBeforeClosing("the window was closed");
+    return true;
+  }
+
+  // Only when the game ends by itself.
   void OnShutdown() override {
     ssarecomp::StopPortalPromptWatch();
     // The menu's textures belong to the immediate drawer, which goes away right after this.
@@ -449,6 +457,7 @@ class SsarecompApp : public rex::ReXApp {
     // code page, and this runs on every startup.
     // The build and the machine first: which version a report comes from (no names, no paths).
     REXLOG_INFO("{}", skylanders::xex::BuildAndSystemLine(SKYLANDERS_GAME_TITLE));
+    REXLOG_INFO("{}", skylanders::xex::OriginLine());
     REXLOG_INFO("Checking {} against the pinned SHA-256", skylanders::xex::Utf8(xex));
     const auto result = skylanders::xex::VerifyXex(xex, SKYLANDERS_XEX_SHA256);
     const auto problem = skylanders::xex::DescribeXexProblem(

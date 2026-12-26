@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +23,7 @@
 #include <vector>
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include <rex/hook.h>
@@ -194,8 +196,21 @@ std::vector<std::string> AllGems() {
   return out;
 }
 
+// Which gem of a level with two: "UPGRADE_Lv12" = 1 in the save's group for the whole game, the number the Skylander's
+// toy id (the names stand in the levels' files). In five finished saves the flag was missing for four gems the levels'
+// counts have: Lv08 twice (Level_046), Lv16 (Level_023) and Lv29 (Level_002); it was never there for a gem that isn't
+// counted. So the count stays what decides whether one was found, and in Level_002, the only one of these levels with two
+// gems, the flag isn't asked (GemsInSave).
+bool GemFlag(std::span<const uint8_t> slot, int toy) {
+  char name[16];
+  std::snprintf(name, sizeof(name), "UPGRADE_Lv%02d", toy);
+  return skylanders::portal::GroupItem(slot, skylanders::portal::NameCrc32("SpyroGlobalLevelGameDataSet"),
+                                       skylanders::portal::NameCrc32(name)) != 0;
+}
+
 // The Soul Gems a slot holds, with no side effects (Core of Light's cache, CoL #214): per level its count of the
-// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B", the save doesn't say which.
+// Soul Gem item (portal/save_medals.h). A level with two gems and one found: "A|B" when GemFlag can't say which, and
+// always in Level_002, where a flag was missing once.
 std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&, std::span<const uint8_t> slot) {
   using namespace skylanders::portal;
   std::vector<std::string> out;
@@ -211,7 +226,9 @@ std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&,
       out.push_back(a);
       out.push_back(b);
     } else {
-      out.push_back(a + "|" + b);
+      const bool has_a = GemFlag(slot, l.toys[0]), has_b = GemFlag(slot, l.toys[1]);
+      const bool unsure = has_a == has_b || std::string_view(l.level) == "Level_002";
+      out.push_back(unsure ? a + "|" + b : has_a ? a : b);
     }
   }
   return out;

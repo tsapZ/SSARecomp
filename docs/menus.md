@@ -46,17 +46,13 @@ takes them off. See [portal.md](portal.md#portal-check).
 
 `portal_rex/settings_menu.cpp` draws the menu; `src/settings_pages.cpp` describes its pages:
 
-- **Graphics:** preset (As on the console: 1x without sharpening, 30 FPS, #72; Performance: scale 1 + FSR, no native 3D picture; Quality: scale 2 + Automatic sharpening + native
-  3D picture; Best: scale 3, the same),
-  internal resolution (`resolution_scale`), the native 3D picture (`scene_size`, on), sharpening (`present_effect`, Automatic: CAS, FSR 1 when enlarging), texture filtering
-  (`anisotropic_override`), HD textures on or off (`hd_textures`, with a pack installed), extra edge smoothing (`swap_post_effect`), fullscreen, the screen it opens on (`monitor`), window size.
+- **Graphics:** preset (As on the console: 1x without sharpening, 30 FPS, #72; Performance: scale 1 + FSR, base resolution Original; Quality: scale 2 + Automatic sharpening + base resolution Full; Best: scale 3, the same),
+  resolution (`resolution_scale`), the base resolution (`scene_size`, Full), sharpening (`present_effect`, Automatic: CAS, FSR 1 when enlarging), distance sharpness (`anisotropic_override`), extra smooth edges (`swap_post_effect`), fullscreen, the screen it opens on (`monitor`), window size.
 - **Frame rate:** `frame_rate_limit` (0 = 30 FPS like the console; higher values let the game run
-  as fast as the PC allows, its speed stays the same), VSync, render path, graphics card, graphics
-  interface (D3D12 or Vulkan).
-- **Game:** language (automatic, English, German, French, Spanish, Italian), skip the logo movies,
-  skip the opening movie.
-- **Portal:** virtual / both / USB / none (`portal_mode`), the portal menu opening by itself, only
-  my figures.
+  as fast as the PC allows, its speed stays the same), VSync, graphics accuracy, graphics card, DirectX or Vulkan (`gpu_backend`).
+- **Game:** language (automatic, English, German, French, Spanish, Italian), skip logos,
+  skip intro movie.
+- **Portal:** virtual / both / USB / none (`portal_mode`), open menu automatically, show show only my figures.
 - **Controls:** the menu buttons, each with a few choices, keyboard and mouse, which player the
   keyboard is.
 - **Keyboard, Controller:** the keyboard's key for each controller button; what each controller

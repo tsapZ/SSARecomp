@@ -8,6 +8,7 @@
 AppId={{2B356600-5297-425A-A646-8498A7AAC307}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppPublisher=tsapZ
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -23,6 +24,9 @@ WizardStyle=modern
 [Files]
 Source: "staging\ssarecompiled.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "staging\*.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; The port's license and those of the code by others in it (just/game.just stages both).
+Source: "staging\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "staging\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "staging\ssarecomp_xexcheck.exe"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "settings_template.toml"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "extract-xiso.exe"; DestDir: "{tmp}"; Flags: dontcopy
@@ -561,7 +565,7 @@ begin
 
   ResolutionScaleLabel := TNewStaticText.Create(SettingsPage);
   ResolutionScaleLabel.Parent := SettingsPage.Surface;
-  ResolutionScaleLabel.Caption := 'Internal resolution, 1-8 (2 recommended, 1 = as on the console):';
+  ResolutionScaleLabel.Caption := 'Resolution, 1-8 (2 recommended, 1 = as on the console):';
   ResolutionScaleLabel.Top := ResolutionCombo.Top + ResolutionCombo.Height + 16;
 
   ResolutionScaleEdit := TNewEdit.Create(SettingsPage);

@@ -36,24 +36,17 @@ Setting PresetSetting() {
   s.en = "Preset";
   s.de = "Voreinstellung";
   s.help_en =
-      "Sets the internal resolution and sharpening together.\n"
-      "Performance: the game's own 720p picture, upscaled with FSR. For weaker PCs.\n"
-      "Quality (recommended): twice the resolution, sharpened. Sharp on a 1440p screen; on a 4K "
-      "screen FSR enlarges it, much faster than Best.\n"
-      "Best: three times the resolution, for 4K screens. Needs a strong graphics card.\n"
-      "\n"
-      "Each step up roughly halves the frame rate.";
+      "Sets the most important picture settings for you, all at once.\n"
+      "Performance: for weaker PCs.\n"
+      "Quality (recommended): for most gaming PCs. Sharp on screens up to 1440p, and much faster than Best on a 4K "
+      "screen.\n"
+      "Best: for 4K screens and a strong graphics card.";
   s.help_de =
-      "Stellt Aufl\xC3\xB6sung und Sch\xC3\xA4rfe zusammen ein.\n"
-      "Leistung: das 720p-Bild des Spiels, mit FSR hochgerechnet. F\xC3\xBCr schw\xC3\xA4" "chere "
-      "PCs.\n"
-      "Qualit\xC3\xA4t (empfohlen): doppelte Aufl\xC3\xB6sung, nachgesch\xC3\xA4rft. Scharf auf "
-      "einem 1440p-Bildschirm; auf einem 4K-Bildschirm vergr\xC3\xB6\xC3\x9F" "ert es FSR, viel "
-      "schneller als Beste.\n"
-      "Beste: dreifache Aufl\xC3\xB6sung, f\xC3\xBCr 4K-Bildschirme. Braucht eine starke "
-      "Grafikkarte.\n"
-      "\n"
-      "Jede Stufe h\xC3\xB6her halbiert ungef\xC3\xA4hr die Bildrate.";
+      "Stellt die wichtigsten Bild-Einstellungen auf einmal f\xC3\xBCr dich ein.\n"
+      "Leistung: f\xC3\xBCr schw\xC3\xA4" "chere PCs.\n"
+      "Qualit\xC3\xA4t (empfohlen): f\xC3\xBCr die meisten Gaming-PCs. Scharf auf Bildschirmen bis 1440p und auf "
+      "einem 4K-Bildschirm viel schneller als Beste.\n"
+      "Beste: f\xC3\xBCr 4K-Bildschirme und eine starke Grafikkarte.";
   s.options = {{"fastest", "Fastest", "Schnellste"},
                {"performance", "Performance", "Leistung"},
                {"quality", "Quality", "Qualit\xC3\xA4t"},
@@ -69,15 +62,21 @@ Setting PresetSetting() {
   };
   s.preset = [](const std::string& value) { return skylanders::SettingsOfPreset(value, kSmallScene); };
   // "As on the console" (Core of Light #72): the Xbox 360's picture, its 720p unsharpened without the
-  // native 3D picture, 30 FPS, no extra edge smoothing, glow and motion blur as in the game (motion
+  // full base resolution, 30 FPS, no extra edge smoothing, glow and motion blur as in the game (motion
   // blur where the game has the setting). Another preset after it puts the frame rate back to 60.
   // "Fastest": for graphics built into the processor (measured on an Iris Xe, 2026-12-23: about 1.4 times the frame rate of the
-  // Native 3D picture at 1x). The scene is a little smaller than the Xbox 360's 1120x704.
+  // full base resolution at 1x). The scene is a little smaller than the Xbox 360's 1120x704.
   s.help_en += "\nFastest: for laptops and PCs without a graphics card of their own. A bit softer than on the Xbox 360.";
   s.help_de += "\nSchnellste: f\xC3\xBCr Laptops und PCs ohne eigene Grafikkarte. Etwas weicher als auf der Xbox 360.";
   s.options.push_back({"console", "As on the console", "Wie auf der Konsole"});
-  s.help_en += "\nAs on the console: the Xbox 360's 720p picture without sharpening, at 30 FPS.";
-  s.help_de += "\nWie auf der Konsole: das 720p-Bild der Xbox 360 ohne Nachsch\xC3\xA4rfen, mit 30 FPS.";
+  s.help_en += "\n"
+               "As on the console: the picture of the Xbox 360, at 30 FPS.\n"
+               "\n"
+               "From Performance to Quality to Best, each step roughly halves the frame rate.";
+  s.help_de += "\n"
+               "Wie auf der Konsole: das Bild der Xbox 360, mit 30 FPS.\n"
+               "\n"
+               "Von Leistung zu Qualit\xC3\xA4t zu Beste halbiert jede Stufe ungef\xC3\xA4hr die Bildrate.";
   s.preset = [base = s.preset](const std::string& value) -> std::vector<std::pair<std::string, std::string>> {
     if (value == "console") {
       std::vector<std::pair<std::string, std::string>> look = base(value);
@@ -96,143 +95,143 @@ SettingsPage GraphicsPage() {
   SettingsPage page{"Graphics", "Grafik", {}};
   page.settings.push_back(PresetSetting());
   page.settings.push_back(
-      {"resolution_scale", "Internal resolution", "Interne Aufl\xC3\xB6sung",
-       "How finely the game draws its 3D scenes, as a multiple of its own 1280x720.\n"
-       "2x: right for a 1440p screen.\n"
-       "3x: right for a 4K screen.\n"
+      {"resolution_scale", "Resolution", "Aufl\xC3\xB6sung",
+       "How finely the game draws its picture. 1x is close to the console.\n"
+       "2x: sharp on screens up to 1440p.\n"
+       "3x: for 4K screens.\n"
        "\n"
-       "Higher is sharper but costs a lot: each step roughly halves the frame rate.",
-       "Wie fein das Spiel seine 3D-Szenen zeichnet, als Vielfaches seiner eigenen 1280x720.\n"
-       "2x: passt zu einem 1440p-Bildschirm.\n"
-       "3x: passt zu einem 4K-Bildschirm.\n"
+       "Higher is sharper but slower: each step roughly halves the frame rate.",
+       "Wie fein das Spiel sein Bild zeichnet. 1x ist fast wie auf der Konsole.\n"
+       "2x: scharf auf Bildschirmen bis 1440p.\n"
+       "3x: f\xC3\xBCr 4K-Bildschirme.\n"
        "\n"
-       "H\xC3\xB6her ist sch\xC3\xA4rfer, kostet aber viel: Jede Stufe halbiert ungef\xC3\xA4hr die "
-       "Bildrate.",
+       "H\xC3\xB6her ist sch\xC3\xA4rfer, aber langsamer: Jede Stufe halbiert ungef\xC3\xA4hr die Bildrate.",
        {{"1", "1x (720p)", "1x (720p)"},
         {"2", "2x (1440p)", "2x (1440p)"},
         {"3", "3x (4K)", "3x (4K)"},
         {"4", "4x", "4x"}}});
-  Setting scene{"scene_size", "Native 3D picture",
-                "Natives 3D-Bild",
-                "Draws the 3D scene at the screen's size instead of a smaller one.\n"
-                "Off: as on the Xbox 360, the scene at 1120x704 stretched to 720p, a bit soft.\n"
-                "Native: the scene at 1264x704, just under the 1280x720 screen. Sharper at every "
-                "internal resolution.\n"
+  Setting scene{"scene_size", "Base resolution",
+                "Grundaufl\xC3\xB6sung",
+                "How large the game draws its 3D world, before \"Resolution\" makes it larger.\n"
+                "Low: softer, for weak PCs.\n"
+                "Original: as on the Xbox 360, a bit soft.\n"
+                "Full: sharper at every step of \"Resolution\".\n"
                 "\n"
-                "At 2x it costs about 12 % of the frame rate, at 1x almost nothing. The Performance preset turns it off. Needs D3D12.",
-                "Zeichnet die 3D-Szene in Bildschirmgr\xC3\xB6\xC3\x9F" "e statt kleiner.\n"
-                "Aus: wie auf der Xbox 360, die Szene in 1120x704 auf 720p gestreckt, etwas weich.\n"
-                "Nativ: die Szene in 1264x704, knapp unter den 1280x720 des Bildschirms. "
-                "Sch\xC3\xA4rfer bei jeder internen Aufl\xC3\xB6sung.\n"
+                "Full costs about 12 % of the frame rate at 2x and almost nothing at 1x. Only works with DirectX 12.",
+                "Wie gro\xC3\x9F das Spiel seine 3D-Welt zeichnet, bevor \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C "
+                "sie vergr\xC3\xB6\xC3\x9F" "ert.\n"
+                "Niedrig: weicher, f\xC3\xBCr schwache PCs.\n"
+                "Original: wie auf der Xbox 360, etwas weich.\n"
+                "Voll: sch\xC3\xA4rfer, bei jeder ihrer Stufen.\n"
                 "\n"
-                "Kostet bei 2x etwa 12 % Bildrate, bei 1x fast nichts. Die Voreinstellung Leistung schaltet es aus. Braucht D3D12.",
-                {{"1024x576", "Small (1024x576)", "Klein (1024x576)"},
-                 {"", "Off (1120x704)", "Aus (1120x704)"},
-                 {"1280x720", "Native (720p)", "Nativ (720p)"}}};
+                "Voll kostet bei 2x etwa 12 % der Bildrate, bei 1x fast nichts. Geht nur mit DirectX 12.",
+                {{"1024x576", "Low (1024x576)", "Niedrig (1024x576)"},
+                 {"", "Original (1120x704)", "Original (1120x704)"},
+                 {"1280x720", "Full (720p)", "Voll (720p)"}}};
   scene.restart = true;
   page.settings.push_back(scene);
   page.settings.push_back(
-      {"present_effect", "Sharpening", "Sch\xC3\xA4rfe",
-       "How the finished picture is scaled to your window.\n"
-       "Soft: plain scaling, no sharpening.\n"
-       "Sharpened (CAS): best when the internal resolution fits your screen.\n"
-       "Automatic: sharpened like CAS when the picture fits the window, enlarged with FSR 1 "
-       "when the window is bigger (1x, or a 4K screen at 2x).\n"
+      {"present_effect", "Sharpening", "Nachsch\xC3\xA4rfen",
+       "Makes the finished picture crisper.\n"
+       "Off: a softer picture.\n"
+       "On: sharper.\n"
+       "Automatic (recommended): sharper too, and better than On when your screen is larger than the picture.\n"
        "\n"
-       "Costs almost nothing.",
-       "Wie das fertige Bild auf dein Fenster skaliert wird.\n"
-       "Weich: einfaches Skalieren ohne Sch\xC3\xA4rfen.\n"
-       "Gesch\xC3\xA4rft (CAS): am besten, wenn die interne Aufl\xC3\xB6sung zum Bildschirm passt.\n"
-       "Automatisch: gesch\xC3\xA4rft wie CAS, wenn das Bild ins Fenster passt, mit FSR 1 "
-       "vergr\xC3\xB6\xC3\x9F" "ert, wenn das Fenster gr\xC3\xB6\xC3\x9F" "er ist (1x oder 4K-Bildschirm bei 2x).\n"
+       "Costs almost nothing. The methods behind it are called CAS and FSR.",
+       "Macht das fertige Bild knackiger.\n"
+       "Aus: ein weicheres Bild.\n"
+       "An: sch\xC3\xA4rfer.\n"
+       "Automatisch (empfohlen): auch sch\xC3\xA4rfer, und besser als An, wenn dein Bildschirm "
+       "gr\xC3\xB6\xC3\x9F" "er ist als das Bild.\n"
        "\n"
-       "Kostet fast nichts.",
-       {{"bilinear", "Soft", "Weich"},
-        {"cas", "Sharpened (CAS)", "Gesch\xC3\xA4rft (CAS)"},
-        {"fsr", "Automatic (FSR 1 when enlarging)", "Automatisch (FSR 1 beim Vergr\xC3\xB6\xC3\x9F" "ern)"}}});
+       "Kostet fast nichts. Die Verfahren dahinter hei\xC3\x9F" "en CAS und FSR.",
+       {{"bilinear", "Off", "Aus"},
+        {"cas", "On", "An"},
+        {"fsr", "Automatic", "Automatisch"}}});
   // Two of the SDK's presenter settings the menu didn't offer (presenter.cpp): CAS's strength and
   // dithering the 10-bit picture down to the window's 8 bits.
-  Setting cas_strength{"present_cas_additional_sharpness", "Sharpening strength", "Sch\xC3\xA4rfe-St\xC3\xA4rke",
-                       "How strongly Sharpened (CAS) sharpens.\n"
+  Setting cas_strength{"present_cas_additional_sharpness", "Sharpening strength", "Sch\xC3\xA4rfegrad",
+                       "How strongly \"Sharpening\" works.\n"
                        "Normal: gentle.\n"
-                       "More: brings out texture detail and edges.\n"
-                       "Maximum: can look grainy.",
-                       "Wie stark \xE2\x80\x9EGesch\xC3\xA4rft (CAS)\xE2\x80\x9C sch\xC3\xA4rft.\n"
+                       "High: shows more fine detail.\n"
+                       "Maximum: can look grainy.\n"
+                       "\n"
+                       "Changes nothing while \"Sharpening\" is off, or while Automatic enlarges the picture (for "
+                       "example 2x on a 4K screen).",
+                       "Wie stark \xE2\x80\x9ENachsch\xC3\xA4rfen\xE2\x80\x9C wirkt.\n"
                        "Normal: sanft.\n"
-                       "Mehr: holt Details und Kanten heraus.\n"
-                       "Maximal: kann k\xC3\xB6rnig wirken.",
-                       {{"0", "Normal", "Normal"}, {"0.5", "More", "Mehr"}, {"1", "Maximum", "Maximal"}}};
+                       "Hoch: zeigt mehr feine Details.\n"
+                       "Maximal: kann k\xC3\xB6rnig wirken.\n"
+                       "\n"
+                       "\xC3\x84ndert nichts, solange \xE2\x80\x9ENachsch\xC3\xA4rfen\xE2\x80\x9C aus ist oder "
+                       "Automatisch das Bild vergr\xC3\xB6\xC3\x9F" "ert (zum Beispiel 2x auf einem 4K-Bildschirm).",
+                       {{"0", "Normal", "Normal"}, {"0.5", "High", "Hoch"}, {"1", "Maximum", "Maximal"}}};
   cas_strength.restart = true;
   page.settings.push_back(cas_strength);
-  Setting dither{"present_dither", "Smooth gradients (dithering)", "Farbverl\xC3\xA4ufe gl\xC3\xA4tten (Dithering)",
-                 "Hides colour bands in skies and fog.\n"
-                 "On: noise too fine to see smooths them out.\n"
-                 "Off: skies and fog can fall into visible bands.\n"
-                 "\n"
-                 "The game draws in 10 bits per colour, the window shows 8.",
-                 "Verdeckt Farbstreifen in Himmel und Nebel.\n"
-                 "An: unsichtbar feines Rauschen gl\xC3\xA4ttet sie.\n"
-                 "Aus: Himmel und Nebel k\xC3\xB6nnen in sichtbare Streifen zerfallen.\n"
-                 "\n"
-                 "Das Spiel rechnet mit 10 Bit pro Farbe, das Fenster zeigt 8."};
+  Setting dither{"present_dither", "Smooth sky and fog", "Himmel und Nebel gl\xC3\xA4tten",
+                 "The colours of skies and fog fade softly into each other.\n"
+                 "Off: you may see stripes in them.",
+                 "Die Farben von Himmel und Nebel gehen weich ineinander \xC3\xBC" "ber.\n"
+                 "Aus: Du siehst darin vielleicht Streifen."};
   dither.restart = true;
   page.settings.push_back(dither);
   page.settings.push_back(
-      {"anisotropic_override", "Texture filtering", "Texturfilter",
-       "Keeps floors and walls sharp when you look at them at a shallow angle.\n"
+      {"anisotropic_override", "Distance sharpness", "Sch\xC3\xA4rfe in der Ferne",
+       "Keeps floors and walls sharp, also far away from you.\n"
        "Off: they blur in the distance.\n"
-       "16x (recommended): sharp into the distance.\n"
+       "16x (recommended): sharp all the way.\n"
        "\n"
-       "Costs about 1 % of the frame rate.",
-       "H\xC3\xA4lt B\xC3\xB6" "den und W\xC3\xA4nde scharf, wenn man flach darauf schaut.\n"
+       "Costs about 1 % of the frame rate. Many games call this texture filtering.",
+       "H\xC3\xA4lt B\xC3\xB6" "den und W\xC3\xA4nde auch weit weg von dir scharf.\n"
        "Aus: Sie verschwimmen in der Ferne.\n"
-       "16x (empfohlen): scharf bis in die Ferne.\n"
+       "16x (empfohlen): scharf bis ganz hinten.\n"
        "\n"
-       "Kostet etwa 1 % Bildrate.",
+       "Kostet etwa 1 % der Bildrate. In vielen Spielen hei\xC3\x9Ft das Texturfilter.",
        {{"0", "Off", "Aus"}, {"3", "4x", "4x"}, {"4", "8x", "8x"}, {"5", "16x", "16x"}}});
-  page.settings.push_back(skylanders::HdTexturesSetting());  // the pack's on / off (all six games)
   page.settings.push_back(
-      {"swap_post_effect", "Extra edge smoothing", "Zus\xC3\xA4tzliche Kantengl\xC3\xA4ttung",
-       "A second edge smoothing over the whole picture, on top of the game's own.\n"
+      {"swap_post_effect", "Extra smooth edges", "Kanten extra gl\xC3\xA4tten",
+       "Smooths jagged edges once more, over the whole picture.\n"
        "Off (recommended).\n"
-       "FXAA, FXAA strong: smoother edges, but for now also a darker, paler picture (a known bug).",
-       "Eine zweite Kantengl\xC3\xA4ttung \xC3\xBC" "ber das ganze Bild, zus\xC3\xA4tzlich zu der "
-       "des Spiels.\n"
+       "On, Strong: smoother edges, but for now the picture also gets darker and paler (a known bug).",
+       "Gl\xC3\xA4ttet Treppenkanten noch einmal, \xC3\xBC" "ber das ganze Bild.\n"
        "Aus (empfohlen).\n"
-       "FXAA, FXAA stark: glattere Kanten, aber zurzeit auch ein dunkleres, blasseres Bild "
-       "(bekannter Fehler).",
-       {{"none", "Off", "Aus"}, {"fxaa", "FXAA", "FXAA"}, {"fxaa_extreme", "FXAA strong",
-                                                         "FXAA stark"}}});
+       "An, Stark: glattere Kanten, aber zurzeit wird das Bild auch dunkler und blasser (bekannter Fehler).",
+       {{"none", "Off", "Aus"}, {"fxaa", "On", "An"}, {"fxaa_extreme", "Strong", "Stark"}}});
   page.settings.push_back(
-      {"bloom_strength", "Glow (bloom)", "Leuchten (Bloom)",
-       "A soft glow around bright areas and lights.\n"
-       "Off: the original look (Spyro's Adventure has the effect but leaves it off).\n"
-       "Weak to Strong: the game's own glow switched on, a look it was never tuned for.\n"
+      {"bloom_strength", "Glow", "Leuchten",
+       "A soft shine around bright places and lights.\n"
+       "Off: as on the console. The game has this effect but never uses it.\n"
+       "Weak to Strong: the shine is on. The game was never tuned for it.\n"
        "\n"
-       "Costs nothing.",
+       "Costs nothing. Many games call this bloom.",
        "Ein weicher Schein um helle Stellen und Lichter.\n"
-       "Aus: der Original-Look (Spyro's Adventure hat den Effekt, l\xC3\xA4sst ihn aber aus).\n"
-       "Schwach bis Stark: der Schein des Spiels eingeschaltet, ein Look, auf den es nie abgestimmt "
-       "wurde.\n"
+       "Aus: wie auf der Konsole. Das Spiel hat diesen Effekt, benutzt ihn aber nie.\n"
+       "Schwach bis Stark: Der Schein ist an. Das Spiel wurde nie darauf abgestimmt.\n"
        "\n"
-       "Kostet nichts.",
-       {{"0", "Off (as in the game)", "Aus (wie im Spiel)"},
+       "Kostet nichts. In vielen Spielen hei\xC3\x9Ft das Bloom.",
+       {{"0", "Off (original)", "Aus (original)"},
         {"0.5", "Weak", "Schwach"},
         {"1", "Medium", "Mittel"},
         {"1.5", "Strong", "Stark"}}});
   Setting fullscreen{"fullscreen", "Fullscreen", "Vollbild",
-                     "Starts the game in fullscreen or in a window.",
-                     "Startet das Spiel im Vollbild oder im Fenster."};
+                     "The game fills the whole screen.\nOff: it runs in a window.",
+                     "Das Spiel f\xC3\xBCllt den ganzen Bildschirm.\n"
+                     "Aus: Es l\xC3\xA4uft in einem Fenster."};
   fullscreen.restart = true;
   page.settings.push_back(fullscreen);
   page.settings.push_back(skylanders::MonitorSetting());  // which screen (all six, Core of Light #75)
   page.settings.push_back(
       {"resolution", "Window size", "Fenstergr\xC3\xB6\xC3\x9F" "e",
-       "The window's size outside fullscreen, and the picture size the game works with.\n"
-       "Wider than 16:9 (ultrawide): shows more to the sides.",
-       "Die Gr\xC3\xB6\xC3\x9F" "e des Fensters au\xC3\x9F" "erhalb des Vollbilds, zugleich die "
-       "Bildgr\xC3\xB6\xC3\x9F" "e, mit der das Spiel arbeitet.\n"
-       "Breiter als 16:9 (Ultrawide): zeigt an den Seiten mehr.",
+       "How large the window is when fullscreen is off.\n"
+       "Automatic (recommended): in fullscreen the game takes the shape of your screen.\n"
+       "Wider than 16:9 (ultrawide): shows more to the sides, in fullscreen too.\n"
+       "\n"
+       "A larger window doesn't make the picture finer, \"Resolution\" does that.",
+       "Wie gro\xC3\x9F das Fenster ist, wenn Vollbild aus ist.\n"
+       "Automatisch (empfohlen): Im Vollbild richtet sich das Spiel nach der Form deines Bildschirms.\n"
+       "Breiter als 16:9 (Ultrawide): zeigt an den Seiten mehr, auch im Vollbild.\n"
+       "\n"
+       "Ein gr\xC3\xB6\xC3\x9F" "eres Fenster macht das Bild nicht feiner, das macht \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C.",
        {{"", "Automatic", "Automatisch"},
         {"1280x720", "1280x720", "1280x720"},
         {"1920x1080", "1920x1080", "1920x1080"},
@@ -243,55 +242,56 @@ SettingsPage GraphicsPage() {
         {"3840x2160", "3840x2160", "3840x2160"},
         {"5120x1440", "5120x1440 (32:9)", "5120x1440 (32:9)"}}});
   page.settings.push_back(
-      {"ultrawide_hud", "HUD on ultrawide", "HUD bei Ultrawide",
-       "For windows wider than 16:9 (ultrawide).\n"
-       "On: in the levels the HUD, the dialogue box and the pause menu sit in the middle 16:9 of "
-       "the window, in their own proportions (the title and the loading screens stay stretched).\n"
-       "Off: stretched to the window's width.",
-       "F\xC3\xBCr Fenster breiter als 16:9 (Ultrawide).\n"
-       "An: in den Levels sitzen HUD, Dialogfenster und Pausenmen\xC3\xBC in der Mitte des Fensters in "
-       "16:9, in ihren eigenen Proportionen (Titel und Ladebildschirme bleiben gestreckt).\n"
-       "Aus: auf die Fensterbreite gestreckt."});
+      {"ultrawide_hud", "Ultrawide: menus not stretched", "Ultrawide: Men\xC3\xBCs unverzerrt",
+       "Only for screens and windows wider than 16:9 (ultrawide).\n"
+       "On: in the levels, health bars, the dialogue box and the pause menu keep their normal shape, in the middle "
+       "of the picture. The title and the loading screens stay stretched.\n"
+       "Off: they are stretched to the full width.",
+       "Nur f\xC3\xBCr Bildschirme und Fenster, die breiter als 16:9 sind (Ultrawide).\n"
+       "An: In den Leveln behalten Lebensleisten, Dialogfenster und Pausenmen\xC3\xBC ihre normale Form, in der "
+       "Mitte des Bildes. Titel und Ladebildschirme bleiben gestreckt.\n"
+       "Aus: Sie werden auf die volle Breite gestreckt."});
   // For the few who need them: how the game is drawn, and on what.
   page.settings.push_back(
-      {"render_target_path_d3d12", "Render path", "Renderpfad",
-       "How the Xbox 360's graphics memory is emulated.\n"
-       "Automatic: Fast, but Exact on Intel graphics older than Arc (UHD, Iris), where Fast "
-       "draws wrong textures.\n"
-       "Fast (RTV): the most frames.\n"
-       "Exact (ROV): bit for bit, about a third fewer frames.",
-       "Wie der Grafikspeicher der Xbox 360 nachgebildet wird.\n"
-       "Automatisch: Schnell, aber Genau auf Intel-Grafik vor Arc (UHD, Iris), wo Schnell "
-       "falsche Texturen zeichnet.\n"
-       "Schnell (RTV): die meisten Bilder.\n"
-       "Genau (ROV): Bit f\xC3\xBCr Bit, rund ein Drittel weniger Bilder.",
+      {"render_target_path_d3d12", "Graphics accuracy", "Grafikgenauigkeit",
+       "How exactly your PC copies the graphics of the Xbox 360.\n"
+       "Automatic (recommended): picks what suits your graphics card.\n"
+       "Fast: the highest frame rate.\n"
+       "Exact: worth a try when surfaces look wrong. Costs about a third of the frame rate.\n"
+       "\n"
+       "Only works with DirectX 12.",
+       "Wie genau dein PC die Grafik der Xbox 360 nachbildet.\n"
+       "Automatisch (empfohlen): nimmt, was zu deiner Grafikkarte passt.\n"
+       "Schnell: die h\xC3\xB6" "chste Bildrate.\n"
+       "Genau: einen Versuch wert, wenn Oberfl\xC3\xA4" "chen falsch aussehen. Kostet rund ein Drittel der "
+       "Bildrate.\n"
+       "\n"
+       "Geht nur mit DirectX 12.",
        // "auto" (or nothing set): the SDK picks (render_target_cache.cpp); older settings files said "rtv"
        // and get "auto" once (skylanders-portal settings_schema.h: UpdateOldSettings, Core of Light #240).
        {{"auto", "Automatic", "Automatisch"},
-        {"rtv", "Fast (RTV)", "Schnell (RTV)"},
-        {"rov", "Exact (ROV)", "Genau (ROV)"}}});
+        {"rtv", "Fast", "Schnell"},
+        {"rov", "Exact", "Genau"}}});
   page.settings.push_back(
       {"d3d12_adapter", "Graphics card", "Grafikkarte",
        "Which graphics card draws the game, for PCs with more than one.",
        "Welche Grafikkarte das Spiel darstellt, f\xC3\xBCr PCs mit mehreren Grafikkarten.",
        {{"-1", "Automatic", "Automatisch"}, {"0", "GPU 1", "GPU 1"}, {"1", "GPU 2", "GPU 2"}}});
   page.settings.push_back(
-      {"gpu_backend", "Graphics interface", "Grafikschnittstelle",
-       "How the game talks to the graphics card.\n"
-       "D3D12: the tested one, and the only one with the render path above.\n"
-       "Vulkan: just as fast, to try if D3D12 causes trouble (crashes, graphics errors).\n"
-       "Native Vulkan (experimental): a different renderer, faster on weak graphics cards and "
-       "handhelds. Not every effect may be right yet, and it has no PlayStation button pictures.",
-       "Wie das Spiel mit der Grafikkarte spricht.\n"
-       "D3D12: getestet, und nur damit gibt es den Renderpfad von oben.\n"
-       "Vulkan: genauso schnell, zum Ausprobieren, falls D3D12 Probleme macht (Abst\xC3\xBCrze, "
-       "Grafikfehler).\n"
-       "Natives Vulkan (experimentell): ein anderer Renderer, schneller auf schwachen Grafikkarten "
-       "und Handhelds. Vielleicht stimmt noch nicht jeder Effekt, und PlayStation-Tastenbilder "
-       "gibt es damit nicht.",
-       {{"any", "Automatic (D3D12)", "Automatisch (D3D12)"}, {"d3d12", "D3D12", "D3D12"},
+      {"gpu_backend", "DirectX or Vulkan", "DirectX oder Vulkan",
+       "Two ways for the game to use your graphics card. If all is well, leave it on Automatic.\n"
+       "DirectX 12: tested the most.\n"
+       "Vulkan: just as fast. Worth a try when the game crashes or the picture looks wrong.\n"
+       "New Vulkan (experimental, was called Native Vulkan): faster on weak graphics cards and handhelds. Some "
+       "effects may look wrong, and there are no PlayStation button icons.",
+       "Zwei Wege, wie das Spiel deine Grafikkarte nutzt. L\xC3\xA4uft alles gut, lass es auf Automatisch.\n"
+       "DirectX 12: am meisten getestet.\n"
+       "Vulkan: genauso schnell. Einen Versuch wert, wenn das Spiel abst\xC3\xBCrzt oder das Bild falsch aussieht.\n"
+       "Neues Vulkan (experimentell, hie\xC3\x9F Natives Vulkan): schneller auf schwachen Grafikkarten und "
+       "Handhelds. Manche Effekte k\xC3\xB6nnen falsch aussehen, und PlayStation-Tastensymbole gibt es damit nicht.",
+       {{"any", "Automatic (DirectX 12)", "Automatisch (DirectX 12)"}, {"d3d12", "DirectX 12", "DirectX 12"},
         {"vulkan", "Vulkan", "Vulkan"},
-        {"native", "Native Vulkan (experimental)", "Natives Vulkan (experimentell)"}}});
+        {"native", "New Vulkan (experimental)", "Neues Vulkan (experimentell)"}}});
   return page;
 }
 
@@ -307,19 +307,20 @@ SettingsPage FrameRatePage() {
   // 60 is the default (app header).
   page.settings.push_back(
       {"frame_rate_limit", "Frame rate limit", "Bildraten-Limit",
-       "The game was made for 30 FPS and keeps its normal speed at higher rates.\n"
-       "Best: your screen's refresh rate. If your PC can't reach it, the game simply runs as "
-       "fast as it can.\n"
+       "How many pictures a second the game shows at most: more looks smoother. The game was made for 30 and keeps "
+       "its normal speed above that.\n"
+       "Best: as many as your screen can show (60, 144 ...). If your PC can't reach that, the game runs as fast as "
+       "it can.\n"
        "\n"
-       "A few effects (the shine over \"Press Start\", the portal screen's light) run faster "
-       "above 30.",
-       "Das Spiel ist f\xC3\xBCr 30 FPS gemacht und l\xC3\xA4uft auch mit mehr FPS normal schnell.\n"
-       "Am besten: die Bildwiederholrate deines Bildschirms. Schafft dein PC das nicht, l\xC3\xA4uft "
-       "das Spiel einfach so schnell, wie er kann.\n"
+       "A few effects run faster above 30: the shine over \"Press Start\" and the light on the portal screen.",
+       "Wie viele Bilder pro Sekunde das Spiel h\xC3\xB6" "chstens zeigt: Mehr wirkt fl\xC3\xBCssiger. Das Spiel ist "
+       "f\xC3\xBCr 30 gemacht und l\xC3\xA4uft auch dar\xC3\xBC" "ber normal schnell.\n"
+       "Am besten: so viele, wie dein Bildschirm zeigen kann (60, 144 ...). Schafft dein PC das nicht, l\xC3\xA4uft "
+       "das Spiel so schnell, wie er kann.\n"
        "\n"
-       "Einige Effekte (der Glanz \xC3\xBC" "ber \xE2\x80\x9E" "Dr\xC3\xBC" "cke Start\xE2\x80\x9C, das Licht am Portal-Bildschirm) laufen "
-       "\xC3\xBC" "ber 30 schneller.",
-       {{"30", "30 (as on the console)", "30 (wie auf der Konsole)"},
+       "Einige Effekte laufen \xC3\xBC" "ber 30 schneller: der Glanz \xC3\xBC" "ber \xE2\x80\x9E" "Dr\xC3\xBC" "cke "
+       "Start\xE2\x80\x9C und das Licht am Portal-Bildschirm.",
+       {{"30", "30 (original)", "30 (original)"},
         {"60", "60", "60"},
         {"120", "120", "120"},
         {"144", "144", "144"},
@@ -327,14 +328,14 @@ SettingsPage FrameRatePage() {
         {"200", "200", "200"},
         {"240", "240", "240"}}});
   page.settings.push_back({"vsync", "VSync", "VSync",
-                           "Waits for the screen before showing a frame.\n"
-                           "On: the picture never tears in two when the camera moves.\n"
-                           "Off: reacts a tiny bit faster but may tear; with a FreeSync or G-Sync screen it follows "
-                           "the game's frame rate instead.",
-                           "Wartet vor jedem Bild auf den Bildschirm.\n"
-                           "An: Das Bild rei\xC3\x9Ft bei Kamerabewegungen nie in zwei Teile.\n"
-                           "Aus: reagiert minimal schneller, kann aber rei\xC3\x9F" "en; mit einem FreeSync- "
-                           "oder G-Sync-Bildschirm folgt er dann der Bildrate des Spiels."});
+                           "Keeps the picture from tearing.\n"
+                           "On: the picture never splits in two when the camera moves.\n"
+                           "Off: reacts a tiny bit faster, but the picture can tear. Good with a FreeSync or G-Sync "
+                           "screen.",
+                           "Verhindert, dass das Bild zerrei\xC3\x9Ft.\n"
+                           "An: Das Bild teilt sich nie, wenn sich die Kamera bewegt.\n"
+                           "Aus: reagiert minimal schneller, aber das Bild kann zerrei\xC3\x9F" "en. Gut mit einem "
+                           "FreeSync- oder G-Sync-Bildschirm."});
   skylanders::AddFrameRateDisplay(page);
   return page;
 }
@@ -365,23 +366,23 @@ SettingsPage GamePage() {
   }
   language.restart = true;
   page.settings.push_back(language);
-  Setting intro{"skip_intro", "Skip logo movies", "Logo-Videos \xC3\xBC" "berspringen",
+  Setting intro{"skip_intro", "Skip logos", "Logos \xC3\xBC" "berspringen",
                 "Skips the Activision, XPEC and Toys for Bob logo videos and the legal notice at "
                 "start-up.",
                 "\xC3\x9C" "berspringt die Logo-Videos von Activision, XPEC und Toys for Bob und den "
                 "rechtlichen Hinweis beim Start."};
   intro.restart = true;
   page.settings.push_back(intro);
-  page.settings.push_back({"skip_opening_movie", "Skip the opening movie",
-                           "Er\xC3\xB6" "ffnungsfilm \xC3\xBC" "berspringen",
+  page.settings.push_back({"skip_opening_movie", "Skip intro movie",
+                           "Intro \xC3\xBC" "berspringen",
                            "Skips the movie at the start of a new game (Eon, about a minute).",
                            "\xC3\x9C" "berspringt den Film beim Start eines neuen Spiels (Eon, etwa "
                            "eine Minute)."});
   // hooks/skip_talks_hook.cpp: the levels' talks and cutscenes made skippable when a level loads.
-  page.settings.push_back({"skip_talks", "Let B skip every talk",
-                           "Gespr\xC3\xA4" "che mit B \xC3\xBC" "berspringbar",
-                           "B skips every talk and cutscene in the levels, also the ones the game "
-                           "doesn't let you skip. From the next level on.",
+  page.settings.push_back({"skip_talks", "Skip dialogue with B",
+                           "Dialoge mit B \xC3\xBC" "berspringen",
+                           "B skips all dialogue and cutscenes in the levels, even those the game "
+                           "doesn't let you skip. Takes effect from the next level on.",
                            "B \xC3\xBC" "berspringt jedes Gespr\xC3\xA4" "ch und jede Zwischensequenz in "
                            "den Leveln, auch die, die das Spiel sonst nicht \xC3\xBC" "berspringen "
                            "l\xC3\xA4" "sst. Ab dem n\xC3\xA4" "chsten Level."});
@@ -395,54 +396,54 @@ SettingsPage GamePage() {
 
 SettingsPage PortalPage() {
   SettingsPage page{"Portal", "Portal", {}};
-  Setting mode{"portal_mode", "Portal used", "Benutztes Portal",
+  Setting mode{"portal_mode", "Portal", "Portal",
                "Where the figures come from.\n"
-               "Automatic: the portal menu (Xbox button) puts figures on, and a real Portal of "
-               "Power works as soon as it's plugged in, for the figures you have and the ones you "
-               "don't.\n"
+               "Automatic: the portal menu (Xbox button) has every figure, and a real Portal of Power works too as "
+               "soon as it's plugged in.\n"
                "Virtual: only the menu; a real portal is ignored.\n"
-               "USB only: just the real portal.\n"
+               "Real portal only: no menu.\n"
                "None: no portal at all.\n"
                "\n"
                "Real figures are backed up in figures\\real before the game writes to them.",
                "Woher die Figuren kommen.\n"
-               "Automatisch: Das Portal-Men\xC3\xBC (Xbox-Taste) stellt Figuren auf, und ein echtes "
-               "Portal of Power geht, sobald es eingesteckt ist, f\xC3\xBCr die Figuren, die du hast, "
-               "und die, die du nicht hast.\n"
+               "Automatisch: Das Portal-Men\xC3\xBC (Xbox-Taste) stellt Figuren auf, und ein echtes Portal of Power "
+               "geht, sobald es eingesteckt ist, f\xC3\xBCr die Figuren, die du hast, und die, die du nicht hast.\n"
                "Virtuell: nur das Men\xC3\xBC; ein echtes Portal wird nicht benutzt.\n"
-               "Nur USB: nur das echte Portal.\n"
+               "Nur echtes Portal: ohne Men\xC3\xBC.\n"
                "Keins: gar kein Portal.\n"
                "\n"
                "Echte Figuren werden in figures\\real gesichert, bevor das Spiel auf sie schreibt.",
                {{"hybrid", "Automatic (menu + real portal)", "Automatisch (Men\xC3\xBC + echtes Portal)"},
                 {"software", "Virtual (menu only)", "Virtuell (nur Men\xC3\xBC)"},
-                {"usb", "Real USB portal only", "Nur echtes USB-Portal"},
+                {"usb", "Real portal only", "Nur echtes Portal"},
                 {"none", "None", "Keins"}}};
   mode.restart = true;
   page.settings.push_back(mode);
   page.settings.push_back(
-      {"portal_menu_auto_open", "Menu opens by itself", "Men\xC3\xBC \xC3\xB6" "ffnet sich selbst",
+      {"portal_menu_auto_open", "Open menu automatically", "Men\xC3\xBC automatisch \xC3\xB6" "ffnen",
        "When the game asks for a Skylander, the portal menu comes up for that player.",
        "Wenn das Spiel nach einem Skylander fragt, \xC3\xB6" "ffnet sich das Portal-Men\xC3\xBC "
        "f\xC3\xBCr diesen Spieler."});
   page.settings.push_back(
-      {"portal_menu_take_off", "Take the Skylander off", "Skylander abnehmen",
-       "What opening the portal menu during play does.\n"
+      {"portal_menu_take_off", "Menu takes Skylander off", "Men\xC3\xBC nimmt Skylander ab",
+       "What happens when you open the portal menu while playing.\n"
        "Off: your Skylander stays on and the game pauses.\n"
-       "On: your Skylander comes off, as if you lifted the toy, and the game shows its own portal screen. "
-       "Closing the menu puts it back on.",
-       "Was beim \xC3\x96" "ffnen des Portal-Men\xC3\xBCs im Spiel passiert.\n"
-       "Aus: Dein Skylander bleibt auf dem Portal und das Spiel pausiert.\n"
-       "Ein: Dein Skylander kommt herunter, als h\xC3\xA4ttest du die Figur abgenommen, und das Spiel zeigt "
-       "seinen eigenen Portal-Bildschirm. Beim Schlie\xC3\x9F" "en des Men\xC3\xBCs kommt er wieder drauf."});
+       "On: your Skylander comes off, as if you lifted the toy, and the game shows its own portal screen. Closing "
+       "the menu puts it back on.",
+       "Was passiert, wenn du das Portal-Men\xC3\xBC beim Spielen \xC3\xB6" "ffnest.\n"
+       "Aus: Dein Skylander bleibt auf dem Portal, und das Spiel pausiert.\n"
+       "An: Dein Skylander kommt herunter, als h\xC3\xA4ttest du die Figur weggenommen, und das Spiel zeigt seinen "
+       "eigenen Portal-Bildschirm. Schlie\xC3\x9Ft du das Men\xC3\xBC, kommt er wieder drauf."});
   page.settings.push_back(
       {"portal_menu_classic", "Classic menus", "Klassische Men\xC3\xBCs",
-       "How the portal menu, these settings and the other menus on F4 look.\n"
-       "Off: in the portal menu a column per element, and the chosen Skylander stands in a stone portal.\n"
+       "How the portal menu, these settings and the other menus look.\n"
+       "Off: the new look. The portal menu has a column per element, and the chosen Skylander stands in a stone "
+       "portal.\n"
        "On: the earlier look, framed cards with names, one element at a time.",
-       "Wie das Portal-Men\xC3\xBC, diese Einstellungen und die anderen Men\xC3\xBCs unter F4 aussehen.\n"
-       "Aus: im Portal-Men\xC3\xBC eine Spalte je Element, der gew\xC3\xA4hlte Skylander steht in einem Steinportal.\n"
-       "Ein: die fr\xC3\xBChere Ansicht, gerahmte Karten mit Namen, ein Element nach dem anderen."});
+       "Wie das Portal-Men\xC3\xBC, diese Einstellungen und die anderen Men\xC3\xBCs aussehen.\n"
+       "Aus: das neue Aussehen. Das Portal-Men\xC3\xBC hat eine Spalte je Element, und der gew\xC3\xA4hlte Skylander "
+       "steht in einem Steinportal.\n"
+       "An: das fr\xC3\xBChere Aussehen, gerahmte Karten mit Namen, ein Element nach dem anderen."});
   page.settings.push_back(
       {"portal_menu_animations", "Menu animations", "Men\xC3\xBC-Animationen",
        "The moving light of the portal in the portal menu.\n"
@@ -450,12 +451,12 @@ SettingsPage PortalPage() {
        "Das bewegte Licht des Portals im Portal-Men\xC3\xBC.\n"
        "Aus: Es steht still. Das Men\xC3\xBC kostet so oder so kaum Leistung."});
   page.settings.push_back(
-      {"portal_menu_owned_only", "Only my figures", "Nur eigene Figuren",
-       "The portal menu lists only the figures you have a figure file for, in "
-       "Documents\\Skylanders\\Figures (for example dumps of your own toys).\n"
+      {"portal_menu_owned_only", "Show only my figures", "Nur meine Figuren zeigen",
+       "The portal menu lists only the figures you have a figure file for, in Documents\\Skylanders\\Figures (for "
+       "example copies of your own toys).\n"
        "Off: every Skylander of the game.",
        "Das Portal-Men\xC3\xBC zeigt nur die Figuren, f\xC3\xBCr die du eine Figurendatei hast, in "
-       "Dokumente\\Skylanders\\Figures (zum Beispiel Dumps deiner eigenen Figuren).\n"
+       "Dokumente\\Skylanders\\Figures (zum Beispiel Kopien deiner eigenen Figuren).\n"
        "Aus: jeder Skylander des Spiels."});
   page.settings.push_back(
       {"portal_menu_ask_version", "Ask which version", "Nach der Version fragen",
@@ -464,11 +465,12 @@ SettingsPage PortalPage() {
        "Off: the one on the card goes on at once. That is the version you picked last, or else the highest series you have a "
        "figure file for. Y (P on the keyboard) opens the list.",
        "F\xC3\xBCr einen Skylander mit mehreren Versionen (Serie 2, LightCore und so weiter).\n"
-       "Ein: Das Portal-Men\xC3\xBC fragt, welche aufs Portal soll.\n"
-       "Aus: Die Version auf der Karte kommt sofort drauf. Das ist die zuletzt gew\xC3\xA4hlte, sonst die h\xC3\xB6" "chste Serie, "
-       "f\xC3\xBCr die du eine Figurendatei hast. Y (P auf der Tastatur) \xC3\xB6" "ffnet die Liste."});
+       "An: Das Portal-Men\xC3\xBC fragt, welche aufs Portal soll.\n"
+       "Aus: Die Version auf der Karte kommt sofort drauf. Das ist die zuletzt gew\xC3\xA4hlte, sonst die "
+       "h\xC3\xB6" "chste Serie, f\xC3\xBCr die du eine Figurendatei hast. Y (P auf der Tastatur) \xC3\xB6" "ffnet "
+       "die Liste."});
   page.settings.push_back(
-      {"portal_menu_later_versions", "Later games' figures", "Figuren sp\xC3\xA4terer Spiele",
+      {"portal_menu_later_versions", "Figures from later games", "Figuren aus sp\xC3\xA4teren Spielen",
        "Also shows the tabs of later games, with figures of the Skylanders this game knows.\n"
        "\n"
        "Those figures are among each Skylander's versions (Y) anyway; the game plays them as its "
@@ -567,7 +569,7 @@ SettingsPage ControlsPage() {
        "Play with the keyboard as a controller.", "Mit der Tastatur als Controller spielen."});
   Setting keyboard_player{
       "keyboard_player", "Keyboard plays as", "Tastatur spielt als",
-      "Which player the keyboard is. Controllers are assigned in the player menu (L3 + R3).",
+      "Which player the keyboard controls. Controllers are assigned in the player menu (L3 + R3).",
       "Welcher Spieler die Tastatur ist. Controller teilst du im Spieler-Men\xC3\xBC zu (L3 + R3).",
       {{"1", "Player 1", "Spieler 1"},
        {"2", "Player 2", "Spieler 2"}}};
@@ -607,19 +609,21 @@ SettingsPage CameraPage() {
   add("free_camera", "Free camera", "Freie Kamera",
       "Two more cameras besides the game's own: a third-person camera behind your Skylander and "
       "one you turn yourself. LT + R3 switches between the three; LT + right stick (or the right "
-      "mouse button) turns the camera. The game takes its camera back in talks and cutscenes.",
+      "mouse button) turns the camera. During dialogue and cutscenes the game uses its own camera.",
       "Zwei weitere Kameras neben der des Spiels: eine Verfolgerkamera hinter deinem Skylander und "
       "eine, die du selbst drehst. LT + R3 wechselt zwischen den dreien; LT + rechter Stick (oder "
       "die rechte Maustaste) dreht die Kamera. In Gespr\xC3\xA4" "chen und Zwischensequenzen \xC3\xBC" "bernimmt das "
       "Spiel seine Kamera wieder.");
   {
-    std::vector<SettingOption> fov{{"0", "As in the game", "Wie im Spiel"}};
+    std::vector<SettingOption> fov{{"0", "Original", "Original"}};
     for (auto& o : numbers({60, 70, 80, 90, 100, 110, 120, 130}, "\xC2\xB0")) fov.push_back(o);
     add("free_camera_fov", "Field of view", "Sichtfeld",
-        "The field of view of the third-person and turned cameras (horizontal). The game's own "
-        "camera keeps the game's.",
-        "Das Sichtfeld der Verfolger- und der gedrehten Kamera (waagerecht). Die Kamera des Spiels "
-        "beh\xC3\xA4lt das des Spiels.",
+        "How much you see at once with the third-person camera and the one you turn yourself. Higher shows more to "
+        "the sides.\n"
+        "The game's own camera stays as it is.",
+        "Wie viel du mit der Verfolgerkamera und der Kamera, die du selbst drehst, auf einmal siehst. H\xC3\xB6her "
+        "zeigt an den Seiten mehr.\n"
+        "Die Kamera des Spiels bleibt, wie sie ist.",
         fov);
   }
   add("free_camera_speed", "Turning speed", "Drehgeschwindigkeit",
@@ -632,13 +636,13 @@ SettingsPage CameraPage() {
       "Up on the right stick (or the mouse) turns the camera the other way.",
       "Oben am rechten Stick (oder der Maus) dreht die Kamera andersherum.");
   add("free_camera_mouse", "Mouse look", "Mit der Maus umsehen",
-      "Holding the right mouse button, the mouse turns the camera.",
+      "Hold the right mouse button and move the mouse to turn the camera.",
       "Mit gehaltener rechter Maustaste dreht die Maus die Kamera.");
-  add("free_camera_chase_distance", "Third person: distance", "Verfolger: Abstand",
+  add("free_camera_chase_distance", "Third person: distance", "Verfolgerkamera: Abstand",
       "How far the third-person camera stays behind your Skylander.",
       "Wie weit die Verfolgerkamera hinter deinem Skylander bleibt.",
       numbers({6, 8, 10, 12, 15, 20}, ""));
-  add("free_camera_chase_elevation", "Third person: angle down", "Verfolger: Blick nach unten",
+  add("free_camera_chase_elevation", "Third person: camera angle", "Verfolgerkamera: Winkel",
       "How far the third-person camera looks down at your Skylander, in degrees.",
       "Wie steil die Verfolgerkamera auf deinen Skylander herabblickt, in Grad.",
       numbers({0, 10, 15, 20, 25, 30, 40}, "\xC2\xB0"));
@@ -665,8 +669,8 @@ SettingsPage ExtrasPage() {
     // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
     auto fourth = decltype(page.settings)::value_type{"extra_players_four", "Fourth player (experimental)",
                            "Vierter Spieler (experimentell)",
-                           "A fourth Skylander on the portal plays as player 4, with the fourth controller. Only "
-                           "with Third player on; experimental like it. With four players the game has no room left "
+                           "A fourth Skylander on the portal plays as player 4, with the fourth controller. Needs "
+                           "\"Third player\" on, and is just as experimental. With four players the game has no room left "
                            "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
                            "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem vierten Controller. "
                            "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
@@ -681,13 +685,13 @@ SettingsPage ExtrasPage() {
   // Off: achievements unlock with cheats on too (on by default; Core of Light Discussion #79).
   page.settings.push_back(skylanders::CheatsPauseAchievementsSetting());
   page.settings.push_back(skylanders::CheatSetting(
-      {"cheat_no_health_loss", "No health loss", "Keine Lebenspunkte verlieren",
+      {"cheat_no_health_loss", "Invincible", "Unverwundbar",
        "Your Skylanders' health keeps refilling to full.",
        "Die Lebenspunkte deiner Skylander werden st\xC3\xA4ndig wieder aufgef\xC3\xBCllt."}));
   page.settings.push_back(skylanders::FullGoldCheatSetting());
   // CoL #48: src/hooks/attribute_cheats_hook.cpp, the players' damage rule.
   page.settings.push_back(skylanders::CheatSetting(
-      {"cheat_always_crit", "Always crit", "Immer kritisch",
+      {"cheat_always_crit", "Always critical hits", "Immer kritische Treffer",
        "Every hit of your Skylanders is a critical hit.",
        "Jeder Treffer deiner Skylander ist ein kritischer Treffer."}));
   page.settings.push_back(skylanders::CheatSetting(
@@ -699,9 +703,9 @@ SettingsPage ExtrasPage() {
   page.settings.push_back(skylanders::GoldMultiplierCheatSetting());
   page.settings.push_back(skylanders::XpMultiplierCheatSetting());
   // CoL #138: src/hooks/unused_lines_hook.cpp, Gill Grunt's hose start states. Not a cheat (achievements stay on).
-  page.settings.push_back({"unused_voice_lines", "Unused voice lines", "Ungenutzte Sprachzeilen",
-                           "Gill Grunt's hose starts with the animation, valve sound and voice line his files have "
-                           "for it, which the game never plays. From the next level on.",
+  page.settings.push_back({"unused_voice_lines", "Unused voice lines", "Ungenutzte Spr\xC3\xBC" "che",
+                           "Gill Grunt's hose starts with an animation, a valve sound and a voice line that are in the "
+                           "game's files but never used. Takes effect from the next level on.",
                            "Gill Grunts Wasserschlauch startet mit der Animation, dem Ventil und der Sprachzeile, "
                            "die seine Dateien daf\xC3\xBCr haben, die das Spiel aber nie abspielt. Ab dem "
                            "n\xC3\xA4" "chsten Level."});
@@ -716,12 +720,12 @@ std::vector<SettingsPage> BuildSettingsPages(std::function<void()> open_all_sett
   all.en = "All settings (for developers)";
   all.de = "Alle Einstellungen (f\xC3\xBCr Entwickler)";
   all.help_en =
-      "The SDK's full list of every setting (F11). Its \"Save to config\" button rewrites the "
-      "whole settings file and drops its comments; this menu saves only what you change.";
+      "The full list of every setting there is, made for developers (F11). Its \"Save to config\" button rewrites "
+      "the whole settings file and drops the comments in it; this menu saves only what you change.";
   all.help_de =
-      "Die vollst\xC3\xA4ndige Liste aller Einstellungen des SDK (F11). Sein \"Save to config\" "
-      "schreibt die ganze Einstellungsdatei neu und verwirft ihre Kommentare; dieses Men\xC3\xBC "
-      "speichert nur, was du \xC3\xA4nderst.";
+      "Die vollst\xC3\xA4ndige Liste aller Einstellungen, f\xC3\xBCr Entwickler gemacht (F11). Ihr Knopf "
+      "\xE2\x80\x9ESave to config\xE2\x80\x9C schreibt die ganze Einstellungsdatei neu und verwirft die Kommentare "
+      "darin; dieses Men\xC3\xBC speichert nur, was du \xC3\xA4nderst.";
   all.action = std::move(open_all_settings);
   advanced.settings.push_back(std::move(all));
   pages.push_back(std::move(advanced));

@@ -3474,15 +3474,14 @@ REX_HOOK_RAW(sub_827EF120) {
 //   record 8 hides in talks and cutscenes as the HUD does; +12 on is the record's own list heads).
 // - Record 8 draws player 3's page (HUDpage_P1, panel 0) and player 4's (HUDpage_P2, panel 1), each only while he is
 //   there or rests (18.: removed after his death animation, so the panel stays on its last frame, the bar at 0), moved
-//   up by kSecondHudRise with its page matrix during that draw; items below the screen stay out (the join prompt the
+//   to its place in the row (kRowIn) with its page matrix during that draw; items below the screen stay out (the join prompt the
 //   game parks there would slide into view).
 // - Record 8 stayed the same through kit runs over many level changes (2026-12-08, one build each run); should it ever
 //   change, the second HUD is dropped and the lib's panel comes back rather than writing into a freed record.
-// - The combo text of players 1 and 2 (items P1_Combo and P2_Combo, shown at x -250 / 250, y -90) has its place right
-//   above their panel, where player 3's and 4's are now: player 2's "Combo!" looked like player 4's (the owner,
-//   2026-12-16). While the panel above is shown it goes beside its own player's panel, towards the middle. The text's
-//   matrix has 2.0 as the position row's w (item +828; measured, the others' moves fit a 1.0), so a page's move counts
-//   twice for it: each move is divided by it, also for players 3 and 4's own text above their panels.
+// - The combo text (items P1_Combo and P2_Combo, shown at x -250 / 250, y -90) has its place right above its panel, where
+//   player 3's and 4's stood until the row (kRowOut): player 2's "Combo!" looked like player 4's (the owner, 2026-12-16).
+//   In the row every text has that place of its own. Its matrix has 2.0 as the position row's w (item +828; measured, the
+//   others' moves fit a 1.0), so a page's move counts twice for it: each move is divided by it.
 // - The join line (40.) is the HUD's own too. Each player page holds an item with the text "Press A to join"
 //   (P1_JoinMSG / P2_JoinMSG, text key PreesJoinMSG) and the plate behind it (HintsMessageBox03 / 02), parked below the
 //   screen; sub_82690F58(HUD, one, two) starts the
@@ -3505,10 +3504,17 @@ constexpr uint32_t kPageP1 = 0x7F5A7357u;   // crc32("HUDpage_P1"), a page's nam
 constexpr uint32_t kPageP2 = 0xE65322EDu;   // crc32("HUDpage_P2"): player 2's page, player 4's on the second HUD
 // An extra player whose page the second HUD draws: there, or resting (18.: his panel stays on its last frame).
 bool PageShown(int slot) { return g_extras[slot].present || g_extras[slot].resting; }
-constexpr float kSecondHudRise = 76.0f;     // layout units (480 high, y up): just above player 1's panel (120 left a gap)
+constexpr float kSecondHudRise = 76.0f;     // layout units (480 high, y up): the join line, just above player 1's panel
 constexpr uint32_t kComboItems[2] = {0x7517D038u, 0x44FFCAA5u};  // crc32("P1_Combo"), crc32("P2_Combo")
-constexpr float kComboAside = 150.0f;       // from above the panel to beside it: the bar ends at x -151 / 151
-constexpr float kComboDown = -52.0f;        // to the health bar's height (y -142)
+// All panels in one row at the bottom while player 3 or 4 is there (auraoflucario991's idea, the owner 2026-12-24),
+// instead of two stacked, whose "Combo!" had no place of its own: players 1 and 2 go outwards, 3 and 4 stand inside of
+// them. Layout units (853 wide at 16:9; a panel with its element sign is about 187 wide and starts 91 from the edge), so
+// 42 stay free at each edge and about 13 in the middle.
+constexpr float kRowOut = 49.0f, kRowIn = 142.0f;
+// The line that asks a player in: its page and the line itself both move, so it goes twice as far as a panel. Measured in
+// two runs at 1600x900: 142 laid it over player 3's panel (left edge at 555), 10 over player 2's (1048); the free place is
+// between 790 and 1175, the line is 365 wide.
+constexpr float kRowJoinIn = 76.0f;
 constexpr float kScreenBottom = -250.0f;    // below this an item is off the screen (the screen ends at -240)
 constexpr uint32_t kRecordFlags = 4, kRecordFlagCount = 5;  // a record's byte flags +4..+8
 constexpr uint32_t kExtraPage[kExtras] = {704, 708};  // a HUD's HUDpage_P1 / _P2: players 3 and 4's on the second one
@@ -3902,24 +3908,47 @@ void MovePage(uint8_t* base, uint32_t page, float dx, float dy) {
 }
 }  // namespace
 
-// A page of record 8: player 3's (HUDpage_P1) and player 4's (HUDpage_P2) while each is shown, its matrix moved up
-// for this draw and put back after.
+// A page of record 8: player 3's (HUDpage_P1) and player 4's (HUDpage_P2) while each is shown, its matrix moved to its
+// place in the row for this draw and put back after; players 1 and 2's own pages move outwards then. The line that asks
+// a player in who isn't there yet stands in his free place, above players 1 and 2's panels as long as there is no row.
+namespace {
+bool PanelRow() { return g_hud2 != 0 && (PageShown(0) || PageShown(1)); }
+float RowMove(bool second_hud, int panel) {
+  if (!PanelRow()) return 0.0f;
+  const float move = !second_hud ? -kRowOut : PageShown(panel) ? kRowIn : kRowJoinIn;
+  return panel == 0 ? move : -move;
+}
+}  // namespace
 extern "C" void __imp__sub_82680460(PPCContext& __restrict ctx, uint8_t* base);
 REX_HOOK_RAW(sub_82680460) {
-  if (!g_hud2_drawing) {
+  const uint32_t page = ctx.r3.u32;
+  if (!g_hud2_drawing && (!PanelRow() || !HeapPointer(page))) {
     __imp__sub_82680460(ctx, base);
     return;
   }
-  const uint32_t page = ctx.r3.u32;
   if (!HeapPointer(page)) return;
   const uint32_t name = Word(base, page + 0x20);
   const int slot = name == kPageP1 ? 0 : name == kPageP2 ? 1 : -1;
+  if (!g_hud2_drawing) {
+    if (slot < 0) {
+      __imp__sub_82680460(ctx, base);
+      return;
+    }
+    uint8_t own[65];
+    own[0] = base[page + 43];
+    std::memcpy(own + 1, base + page + 48, 64);
+    MovePage(base, page, RowMove(false, slot), 0.0f);
+    __imp__sub_82680460(ctx, base);
+    base[page + 43] = own[0];
+    std::memcpy(base + page + 48, own + 1, 64);
+    return;
+  }
   if (slot < 0 || (!PageShown(slot) && !JoinSignDrawn(slot))) return;
   g_hud2_only = PageShown(slot) ? nullptr : &g_join_shown[slot];  // not in: his page without his panel
   uint8_t saved[65];
   saved[0] = base[page + 43];
   std::memcpy(saved + 1, base + page + 48, 64);
-  MovePage(base, page, 0.0f, kSecondHudRise);
+  MovePage(base, page, RowMove(true, slot), PanelRow() ? 0.0f : kSecondHudRise);
   __imp__sub_82680460(ctx, base);
   g_hud2_only = nullptr;
   base[page + 43] = saved[0];
@@ -3951,20 +3980,19 @@ REX_HOOK_RAW(sub_82255C78) {
                     : ctx.r3.u32 == g_combo_items[hud][0] ? 0
                     : ctx.r3.u32 == g_combo_items[hud][1] ? 1
                                                           : -1;
-  if (panel < 0 || !g_hud2 || !PageShown(panel) || !HeapPointer(page)) {
+  if (panel < 0 || !PanelRow() || !HeapPointer(page)) {
     __imp__sub_82255C78(ctx, base);
     return;
   }
-  // A combo text with a panel above its player's, or on the second HUD, whose page is moved already (the move counts
-  // w times): the page's matrix for this one item, put back after.
+  // A combo text keeps its place above its own player's panel. Its page is moved already and that move counts w times
+  // for it: the difference on the page's matrix for this one item, put back after.
   const float w = rex::memory::load_and_swap<float>(base + ctx.r3.u32 + 828);
   const float scale = w > 0.1f ? 1.0f / w : 1.0f;
-  const float aside = hud ? 0.0f : (panel == 0 ? kComboAside : -kComboAside) * scale;
-  const float down = hud ? kSecondHudRise * (scale - 1.0f) : kComboDown * scale;
+  const float aside = RowMove(hud != 0, panel) * (scale - 1.0f);
   uint8_t saved[65];
   saved[0] = base[page + 43];
   std::memcpy(saved + 1, base + page + 48, 64);
-  MovePage(base, page, aside, down);
+  MovePage(base, page, aside, 0.0f);
   __imp__sub_82255C78(ctx, base);
   base[page + 43] = saved[0];
   std::memcpy(base + page + 48, saved + 1, 64);
