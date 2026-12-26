@@ -475,6 +475,13 @@ registers = ["r3"]
 # draw at the end of sub_827F62E8, which returns at once by itself when its object's byte +265 is 0. Both only while the
 # photo mode is open; without it the wrappers just call the game's functions.
 
+# Photo mode without the symbols over characters and things (src/hooks/photo_marks_hook.cpp, no entries here). sub_8278B6F0
+# is the update of lux::ActionButtonTrigger (vtable 0x820AE734 slot 2; its symbols at +164 and +172), sub_82789AB8 that of
+# lux::Button3DTrigger (vtable 0x820AE708 slot 2; its button at +80). Found from sub_827F9EC0, which makes these symbols, and
+# its callers. While the photo mode is open the wrappers hide the symbols with the game's own sub_82875BA8, as sub_8278B6F0
+# does in a cutscene, and show the same ones again at the first update after it. Safe: every object is only touched through
+# the game's own reference (sub_8223B830, 0 when it is gone), and a trigger whose level is gone has no update any more.
+
 # Free camera: 0x82854AEC is right after the game's pad read (bl 0x822de498, XamInputGetState; the
 # only caller), r3 = its result, the X_INPUT_STATE at r1+96. FreeCameraPadHook turns the sticks by the
 # turned camera's yaw (so up goes into the screen), aims the right stick by the player's facing, and
