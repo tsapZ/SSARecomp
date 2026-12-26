@@ -127,7 +127,7 @@ SettingsPage GraphicsPage() {
                 "sie vergr\xC3\xB6\xC3\x9F" "ert.\n"
                 "Niedrig: weicher, f\xC3\xBCr schwache PCs.\n"
                 "Original: wie auf der Xbox 360, etwas weich.\n"
-                "Voll: sch\xC3\xA4rfer, bei jeder ihrer Stufen.\n"
+                "Voll: sch\xC3\xA4rfer, bei jeder Stufe von \xE2\x80\x9E" "Aufl\xC3\xB6sung\xE2\x80\x9C.\n"
                 "\n"
                 "Voll kostet bei 2x etwa 12 % der Bildrate, bei 1x fast nichts. Geht nur mit DirectX 12.",
                 {{"1024x576", "Low (1024x576)", "Niedrig (1024x576)"},
@@ -411,8 +411,8 @@ SettingsPage PortalPage() {
                "\n"
                "Real figures are backed up in figures\\real before the game writes to them.",
                "Woher die Figuren kommen.\n"
-               "Automatisch: Das Portal-Men\xC3\xBC (Xbox-Taste) stellt Figuren auf, und ein echtes Portal of Power "
-               "geht, sobald es eingesteckt ist, f\xC3\xBCr die Figuren, die du hast, und die, die du nicht hast.\n"
+               "Automatisch: Das Portal-Men\xC3\xBC (Xbox-Taste) hat jede Figur, und ein echtes Portal of Power "
+               "funktioniert auch, sobald es eingesteckt ist.\n"
                "Virtuell: nur das Men\xC3\xBC; ein echtes Portal wird nicht benutzt.\n"
                "Nur echtes Portal: ohne Men\xC3\xBC.\n"
                "Keins: gar kein Portal.\n"
@@ -578,7 +578,7 @@ SettingsPage ControlsPage() {
   Setting keyboard_player{
       "keyboard_player", "Keyboard plays as", "Tastatur spielt als",
       "Which player the keyboard controls. Controllers are assigned in the player menu (L3 + R3).",
-      "Welcher Spieler die Tastatur ist. Controller teilst du im Spieler-Men\xC3\xBC zu (L3 + R3).",
+      "Welchen Spieler die Tastatur steuert. Controller teilst du im Spieler-Men\xC3\xBC zu (L3 + R3).",
       {{"1", "Player 1", "Spieler 1"},
        {"2", "Player 2", "Spieler 2"}}};
   keyboard_player.enabled_by = "mnk_mode";  // greyed while the keyboard is off
@@ -669,10 +669,10 @@ SettingsPage ExtrasPage() {
                            "players 1 and 2 are in. "
                            "Experimental: the parts made for two players (cannons, minigames) aren't all checked "
                            "yet.\nOff: a third figure is 'too many', as in the original.",
-                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller: Dort A "
-                           "dr\xC3\xBC" "cken, sobald Spieler 1 und 2 dabei sind. "
-                           "Experimentell: Die Stellen f\xC3\xBC" "r zwei Spieler (Kanonen, Minispiele) sind noch "
-                           "nicht alle gepr\xC3\xBC" "ft.\nAus: Eine dritte Figur ist 'zu viele', wie im Original."};
+                           "Ein dritter Skylander auf dem Portal spielt als Spieler 3, mit dem dritten Controller: "
+                           "Dr\xC3\xBC" "ck dort A, sobald Spieler 1 und 2 dabei sind. Experimentell: Die Stellen "
+                           "f\xC3\xBCr zwei Spieler (Kanonen, Minispiele) sind noch nicht alle gepr\xC3\xBC" "ft.\nAus: "
+                           "Eine dritte Figur ist \xE2\x80\x9Ezu viel\xE2\x80\x9C, wie im Original."};
     third.restart = true;
     page.settings.push_back(std::move(third));
     // extra_players_hook.cpp PlayableExtras(): a fourth figure plays as player 4 (read once at the start, as above).
@@ -682,9 +682,9 @@ SettingsPage ExtrasPage() {
                            "\"Third player\" on, and is just as experimental. With four players the game has no room left "
                            "for a magic item or an adventure pack.\nOff: a fourth figure is 'too many'.",
                            "Ein vierter Skylander auf dem Portal spielt als Spieler 4, mit dem vierten Controller. "
-                           "Nur mit Dritter Spieler; experimentell wie dieser. Mit vier Spielern hat das Spiel keinen "
-                           "Platz mehr f\xC3\xBCr einen magischen Gegenstand oder ein Abenteuer-Pack.\nAus: Eine "
-                           "vierte Figur ist 'zu viele'."};
+                           "Braucht \xE2\x80\x9E" "Dritter Spieler\xE2\x80\x9C und ist genauso experimentell. Mit vier "
+                           "Spielern hat das Spiel keinen Platz mehr f\xC3\xBCr ein magisches Objekt oder ein "
+                           "Abenteuer-Pack.\nAus: Eine vierte Figur ist \xE2\x80\x9Ezu viel\xE2\x80\x9C."};
     fourth.restart = true;
     fourth.shown_by = "extra_players";
     page.settings.push_back(std::move(fourth));
