@@ -19,7 +19,4 @@ void GemTaken(uint8_t* base, int toy);
 void GemMessageOver(uint8_t* base);
 // The picture of the message that opens next, by its texture's key: the question mark's while the message is ours.
 uint32_t GemPicture(uint32_t key);
-// The message's film gets its place in the page: the material's name for it, "questionmark" while the message is ours.
-uint32_t GemFilmPlace(uint8_t* base, uint32_t item, uint32_t material_name);
-
 }  // namespace ssarecomp

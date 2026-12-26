@@ -288,10 +288,6 @@ void SoulGemTakenHook(PPCRegister& r25) {
 
 // The key of the picture in the message about it (0x8276C9BC, config/default.toml).
 void SoulGemPictureHook(PPCRegister& r27) { r27.u64 = ssarecomp::GemPicture(r27.u32); }
-// The film's place in that message (0x826C12C4): r3 the page's item, r4 its material's name.
-void SoulGemFilmHook(PPCRegister& r3, PPCRegister& r4) {
-  r4.u64 = ssarecomp::GemFilmPlace(rex::system::kernel_state()->memory()->virtual_membase(), r3.u32, r4.u32);
-}
 
 // A level was finished (0x8276DA98, config/default.toml): r30 its name's hash. The Lair of Kaos' chapter has two parts,
 // Level_010 and Level_010b: the first one's end is only the way into the second, and the second counts as Level_010, as

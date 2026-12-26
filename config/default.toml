@@ -402,14 +402,6 @@ address = 0x8276C9BC
 name = "SoulGemPictureHook"
 registers = ["r27"]
 
-# 0x826C12C4 is bl 0x82679100 in sub_826C10B0, a dialog's opening: the page's item for the film (r3) gets the material named by r4,
-# always "pip". While a random Soul Gem's message is up the name is "questionmark", the pause menu's badge, which stays loaded. Found
-# statically 2026-12-26. Safe: r4 is only that function's argument, and the next dialog names "pip" again by itself.
-[[midasm_hook]]
-address = 0x826C12C4
-name = "SoulGemFilmHook"
-registers = ["r3", "r4"]
-
 # "Gotta buy them all" (Core of Light #222). 0x8274B1DC is cmplwi cr6,r30,511 in sub_8274B040, an upgrade's
 # purchase: r30 is the Skylander's "upgrades" field (CRC-32 E6DB5005) with the new upgrade's bit, and the achievement
 # (28) comes only when it is 0x1FF or 0x2FF (the next compare, 767). The game keeps an element-collection value
