@@ -17,6 +17,17 @@
 setjmp_address = 0x825FECA0
 longjmp_address = 0x825F8430
 
+# 0x826461B8 is in the step of the game's own portal driver (sub_82646190): fmuls f0,f1,f0 turns the seconds since the last
+# step (f1) into the microseconds all its waiting times count down with. Three commands without an answer in 0.3 s each and
+# it starts the portal over, every toy taken off ("Restarting command protocol." is the text beside it, which is how the
+# function was found). Spyro's Adventure runs the driver on a thread of its own, where only a stall is that long. The hook keeps one step at 50 ms or less, so
+# that a wait spans several frames and the answer is read before it ends (Core of Light #316, 8 FPS); shorter steps stay as
+# they are, and nothing but this driver reads the value. skylanders-portal: src/portal_rex/portal_driver_clock.cpp.
+[[midasm_hook]]
+address = 0x826461B8
+name = "PortalDriverClockHook"
+registers = ["f1"]
+
 # 0x829EC1CC is in BinkOpen (sub_829EBEF8, the Bink 1 SDK's: it names "Not a Bink file." at
 # 0x8207B08C), right after its read callback filled the 44-byte header at r1+112 and just before
 # the signature compares (BIKf..BIKi). Found from that error string's only reference.
@@ -471,6 +482,28 @@ registers = ["r1", "r3"]
 address = 0x82768754
 name = "ChallengeTreasureHook"
 registers = ["r3", "r31"]
+
+# A Heroic Challenge that counts defeats got stuck (Chompy Chomp-Down at 88 of 100, a player's report 2026-12-25):
+# 0x827B83D8 is in lux::GroupDead's update (sub_827B82A8, slot 2 of vtable 0x820ACC64), in the branch that reports each defeat
+# (+96), where it calls sub_82209500 to leave the update list as soon as nobody of its group is alive. Enemies who come
+# later, out of barrels, were never counted then. Found by reading the function and the level's objects. Safe: only two
+# levels use this branch (Challenge_Level_000 and 015), and the jump goes where the function goes anyway while an enemy lives.
+[[midasm_hook]]
+address = 0x827B83D8
+name = "ChallengeCountGoesOn"
+registers = ["r28"]
+jump_address_on_true = 0x827B83FC
+
+# The magic item Hidden Treasure (SSARecomp #73): 0x8296289C is in sub_82962848, the item's start, right after
+# subf r30,r8,r10 made the number of the chest's place (a random number modulo the count) and before rlwinm r10,r30,3
+# turns it into the place's offset in the list at r11 (8 bytes each; the count is at 132(r1)). Found by reading the
+# function; the places are the level's objects with a SpyroHiddenTreasure part. src/hooks/hidden_treasure_hook.cpp
+# moves on to the next place when a player can't reach the drawn one. Safe: only r30 changes, always to a number
+# below the count, and only for the few places on the hook's list.
+[[midasm_hook]]
+address = 0x8296289C
+name = "HiddenTreasurePlaceHook"
+registers = ["r1", "r11", "r30"]
 
 # ---- A third player (src/hooks/extra_players_hook.cpp, Core of Light #183; experimental, only with extra_players on) ----
 # The game keeps two players' (and the companion's) data in two- or three-wide tables; these hooks give player 3 places
@@ -1237,6 +1270,15 @@ name = "ExtraPlayersHatOffHash"
 registers = ["r30", "r10", "r11"]
 after_instruction = true
 
+# 828F63F4 (sub_828F6260, a bought upgrade's look put on or taken off a Skylander's model in the character window): r28 is
+# the Skylander's control user, final here, and from here on the player the model and his record are found by. Player 4's
+# model is under his index 4, not his user 2 (ExtraPlayersWindowPlayer, extra_players_hook.cpp). Found by comparing it with
+# sub_828F7CC0, which makes the model. Safe: only the number for the search changes, and only with a fourth player allowed.
+[[midasm_hook]]
+address = 0x828F63F4
+name = "ExtraPlayersWindowPlayer"
+registers = ["r28"]
+
 # 827F3C18 stwx r31,r26,r30 (sub_827F38F8: the character cleared).
 [[midasm_hook]]
 address = 0x827F3C18
@@ -1490,15 +1532,21 @@ address = 0x826D89D0
 name = "ExtraPlayersPausePads"
 registers = ["r10"]
 
-# Extra players 16 (#71, player 3's controller gone while his pause menu is open): sub_826D8448 opens the menu with the
-# mask 1 << owner (r5, the slw at 0x826D8C18; r11 = the owner's pad), and the menu pages read only the pads in the mask
-# (sub_8267FEC0, page +1324). Found by following the mask from the bl at 0x826D8C20 to its reader. Runs after the slw
-# and adds player 1's bit when pad 2 or 3 is the owner, which only the extra players can be. Safe: the game itself opens
-# this menu with the mask 15 (every pad) from its scripts; players 1 and 2's own menus stay as they were.
+# A menu listens to the player who opened it (menu_owner_hook.cpp has the whole story, CoL #183). When the box "More info"
+# on a Skylander's page is closed, its handlers sub_826A0B10 (MoreInfoMSG) and sub_82696528 (MoreInfoMSGP) set the mask
+# of the page below (+1324, the controllers sub_8267FEC0 reads) to r29 = 15, every controller, though the menu was
+# opened for one. 0x826A0D98 and 0x826966C4 are the compares after the li r29,15. Found by looking for every store to
+# +1324; the only other 15 is the message boxes' (sub_826C10B0), left alone. Safe: r29 only goes into those stores, and the
+# hook puts in the mask the game keeps from the menu's opening (+828 of sub_82204058()'s object).
 [[midasm_hook]]
-address = 0x826D8C1C
-name = "ExtraPlayersPauseMask"
-registers = ["r5", "r11"]
+address = 0x826A0D98
+name = "MenuListenersHook"
+registers = ["r29"]
+
+[[midasm_hook]]
+address = 0x826966C4
+name = "MenuListenersHook"
+registers = ["r29"]
 
 # Extra players 17 (CoL #183): the key lock lux::SpyroKeyReactor's update sub_82730B18 loops 'for r28 < 2' over the
 # player indices looking for one in range who carries its key (0x82730E2C addi r28,r28,1 / 0x82730E30 cmpwi cr6,r28,2 /
@@ -1986,6 +2034,36 @@ name = "ExtraPlayersWagglePush"
 registers = ["r31", "f31"]
 jump_address_on_true = 0x82987408
 
+# Who stands in front of a waggle (sub_82986D40, the lightning pylons of Level_026) and a flag (sub_8299D668): each notes
+# player 1 and player 2 and starts only with one of them. 0x82987108 and 0x8299D7DC are where player 2's block for somebody
+# who comes ends on every path, 0x82986EA4 and 0x8299D924 the same for somebody who leaves; the block runs again per extra
+# player, so player 3 or 4 alone takes player 2's place while it is free, and leaves it. Found by reading the callers of
+# sub_82821220 with a fixed index. Safe: the blocks keep r28, r29 and r30, r31 is set anew before its next use, and the
+# places are handles whose counter the game's own code in the block keeps right.
+[[midasm_hook]]
+address = 0x82987108
+name = "ExtraPlayersWaggleComes"
+registers = ["r29"]
+jump_address_on_true = 0x8298707C
+
+[[midasm_hook]]
+address = 0x82986EA4
+name = "ExtraPlayersWaggleLeaves"
+registers = ["r29", "r30"]
+jump_address_on_true = 0x82986E28
+
+[[midasm_hook]]
+address = 0x8299D7DC
+name = "ExtraPlayersFlagComes"
+registers = ["r29"]
+jump_address_on_true = 0x8299D750
+
+[[midasm_hook]]
+address = 0x8299D924
+name = "ExtraPlayersFlagLeaves"
+registers = ["r29", "r30"]
+jump_address_on_true = 0x8299D8A8
+
 # Extra players 47 (CoL #183, 2026-12-24): Persephone's upgrade scene moved and zapped player 2 when player 3 or 4 bought
 # the upgrade. The buy (sub_826D32B0) keeps the buyer's control user at 0x82C56E38 and starts the hub's scene with the
 # actor "Player2" for everybody but player 1. In lux::CinemaTrigger's sub_827C4DE8, 0x827C5C78 is where the player's
@@ -1996,7 +2074,27 @@ jump_address_on_true = 0x82987408
 [[midasm_hook]]
 address = 0x827C5C78
 name = "ExtraPlayersUpgradeActor"
-registers = ["r26"]
+registers = ["r26", "r24", "r30"]
+
+# Players 3 and 4 walk along in the game's scenes (2026-12-24; scene_players_hook.cpp has the whole story). In
+# lux::CinemaTrigger's sub_827C4DE8 the loop over a scene's actors ends each one at 0x827C6CA8 (lwz r11,184(r1), its counter)
+# and is through at 0x827C6CC8 (lbz r11,231(r23)). After a player's actor, and once at the end, the hook sends it back to
+# 0x827C5C78, the start of a player's actor, with an extra player's control user in r26. Found by reading the function.
+# Safe: the code from there makes everything anew (its handles at r1+232..412 are given back before 0x827C6CA8) and the
+# registers it reads besides are the loop's own constants, except r25 (the constants' address, loaded at 0x827C5C14, before
+# the way back; an actor who is no player overwrites it) and r24 and r30, which the hook puts back as the actor had
+# them; with no extra player the answer is always false.
+[[midasm_hook]]
+address = 0x827C6CA8
+name = "SceneActorDone"
+registers = ["r26", "r25", "r24", "r30"]
+jump_address_on_true = 0x827C5C78
+
+[[midasm_hook]]
+address = 0x827C6CC8
+name = "SceneActorsDone"
+registers = ["r26", "r25", "r24", "r30"]
+jump_address_on_true = 0x827C5C78
 
 # Extra players 22 (the owner, 2026-12-16): the combo text for players 3 and 4. An attack's state (sub_828BCB88, r31) with
 # its byte +565 set starts the text's animation on player 1's or player 2's panel, whichever's character r28 is (two
@@ -2024,3 +2122,24 @@ registers = ["r4"]
 address = 0x82631A74
 name = "FrameMemoryUsedHook"
 registers = ["r8"]
+
+# The question where to save (Core of Light #262, 2026-12-26; save_device_hook.cpp has the whole story). sub_82853428 asks for
+# the save device: 0x828534A8 stores state 1 ("asked") into the storage object in r31, a few instructions before the call that
+# marks its request at +860 as running. The main thread's look at it (sub_82853530, every frame) could fall in between, take
+# the old request's "done" for this one's and leave the game without a device, so without saves, for the session. Found by
+# reading every way the game's session code has to "Game progress will not be saved". Safe: the hook only writes the value
+# into the request that the call sets anyway, and the call always completes it.
+[[midasm_hook]]
+address = 0x828534A8
+name = "SaveDeviceAskedHook"
+registers = ["r31"]
+
+# The sign-in screen that never closes (2026-12-26, save_device_hook.cpp). When somebody signed in, sub_82805CC8 empties the
+# game's queue of system notices (loop at 0x82805F4C) and keeps of a "screen closed" in there only the pause byte +5268, not
+# the "sign-in screen is open" byte +5142, which the title waits for without an end. Found by reading the way from Start on
+# the second controller. 0x82805F64 is reached for a "screen open/closed" notice only, its value is in r11 already, r27 is
+# the session object. Safe: the hook does what the game's normal case for the same notice does (0x82805FDC, stb 0).
+[[midasm_hook]]
+address = 0x82805F64
+name = "SigninScreenOffHook"
+registers = ["r11", "r27"]

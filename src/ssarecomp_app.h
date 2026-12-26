@@ -461,7 +461,7 @@ class SsarecompApp : public rex::ReXApp {
     REXLOG_INFO("Checking {} against the pinned SHA-256", skylanders::xex::Utf8(xex));
     const auto result = skylanders::xex::VerifyXex(xex, SKYLANDERS_XEX_SHA256);
     const auto problem = skylanders::xex::DescribeXexProblem(
-        xex, result, SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE);
+        xex, result, SKYLANDERS_XEX_SHA256, SKYLANDERS_GAME_TITLE, skylanders::menu_draw::GermanText());
     if (!problem.empty()) Fatal(problem);
     REXLOG_INFO("default.xex verified");
     // The text and menus are in a folder per language (text\<language>\global.lxb,
@@ -469,7 +469,7 @@ class SsarecompApp : public rex::ReXApp {
     // on its title screen with no word why (CoL #64). Any language folder will do: the game picks one.
     const auto missing = skylanders::xex::MissingRomFile(game_data_root_, "text/*/global.lxb,ui/*/hudmenu.str");
     if (!missing.empty()) {
-      Fatal(skylanders::xex::DescribeMissingRomFile(game_data_root_, missing, SKYLANDERS_GAME_TITLE));
+      Fatal(skylanders::xex::DescribeMissingRomFile(game_data_root_, missing, SKYLANDERS_GAME_TITLE, skylanders::menu_draw::GermanText()));
     }
   }
 

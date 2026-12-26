@@ -71,17 +71,20 @@ set(SSARECOMP_SOURCES
     src/hooks/flip_the_script_hook.cpp
     src/hooks/cannon_seats_hook.cpp
     src/hooks/extra_seats.cpp
+    src/hooks/scene_players_hook.cpp
     src/hooks/rides_hook.cpp
     src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/last_accolade_hook.cpp
     src/hooks/level_star_hook.cpp
     src/hooks/lua_error_hook.cpp
+    src/hooks/menu_owner_hook.cpp
     src/hooks/multiplier_cheats_hook.cpp
     src/hooks/cull_guard_hook.cpp
     src/hooks/object_list_guard_hook.cpp
     src/hooks/post_effects_hook.cpp
     src/hooks/scene_size_hook.cpp
+    src/hooks/seller_hook.cpp
     src/hooks/skip_talks_hook.cpp
     src/hooks/text_bounds_hook.cpp
     src/hooks/unused_lines_hook.cpp
@@ -91,6 +94,10 @@ set(SSARECOMP_SOURCES
     src/hooks/where_hook.cpp
     src/hooks/anim_race_guard_hook.cpp
     src/hooks/challenge_treasure_hook.cpp
+    src/hooks/challenge_count_hook.cpp
+    src/hooks/save_before_swap_hook.cpp
+    src/hooks/save_device_hook.cpp
+    src/hooks/hidden_treasure_hook.cpp
     src/hooks/achievement_fix_hook.cpp
 )
 
