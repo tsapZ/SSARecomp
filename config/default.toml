@@ -1650,6 +1650,15 @@ address = 0x826C1B28
 name = "ExtraPlayersTalkButtons"
 registers = ["r24", "r25", "r31"]
 
+# Skip talks (CoL #321, 2026-12-26): B ends a talk with a text box when skip_talks is on. The box's update sub_826C1930
+# copies r19 to r11 at 0x826C20FC (clrlwi r11,r19,24) and closes the box without an answer when it isn't 0; r19 is 0 all
+# the way through in this version. Runs before 0x826C2100 (cmplwi cr6,r11,0; not a branch target) and sets r11 to 1 on B.
+# Found by reading the function. Safe: the close is the game's own (sound off, +12, the callback), as after the last page.
+[[midasm_hook]]
+address = 0x826C2100
+name = "SkipTalkBox"
+registers = ["r11", "r31"]
+
 # Extra players 25 (CoL #183, 2026-12-09): pickups fly to player 3. sub_82736280 picks the player a pickup (gold,
 # food) flies to: the nearest one within its radius, over sub_82821220(r30) for r30 = 0 and 1 (the control users of
 # players 1 and 2). Before 0x827363C0 (cmpwi cr6,r30,2) r30 goes on to the next extra player's control user (player
