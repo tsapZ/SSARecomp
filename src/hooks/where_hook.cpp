@@ -340,3 +340,26 @@ REX_HOOK_RAW(sub_8280A008) {
 #endif
   __imp__sub_8280A008(ctx, base);
 }
+
+// The same level once more, for what a run counts per level (dev::LevelStartedAgain).
+//
+// sub_82809E40 (r3 the level manager, 0x82CA3700) makes a level change that was asked for: only the per-frame state update
+// above calls it, once a change. The manager's +16 is the level asked for (sub_82808620 puts its hash there), +12 still the one
+// being left, so the same hash in both is the level started again (sub_826BCAD8 and sub_826BCC40 ask for the present level so).
+// BAC0AE75 is no level. A fall alone, a swap and a join ask for none: in 218 logs of the developer kit the game loaded the level
+// it was in only twice, both in long random walks. Found 2026-12-26 from the kit's level command. Only looks; it counts when the
+// old level is gone, so a fall of its last moment stays in it.
+extern "C" void __imp__sub_82809E40(PPCContext& __restrict ctx, uint8_t* base);
+
+REX_HOOK_RAW(sub_82809E40) {
+  constexpr uint32_t kNoLevel = 0xBAC0AE75;
+  const uint32_t now = Load32(base, ctx.r3.u32 + 12), next = Load32(base, ctx.r3.u32 + 16);
+  __imp__sub_82809E40(ctx, base);
+  if (next == kNoLevel) return;
+  const auto name = [](uint32_t hash) {
+    const auto it = g_names.find(hash);
+    return it != g_names.end() ? it->second : fmt::format("level {:08X}", hash);
+  };
+  REXLOG_INFO("Level start: {} asked for, the level was {}", name(next), name(now));
+  if (next == now) skylanders::dev::LevelStartedAgain("asked for once more");
+}
