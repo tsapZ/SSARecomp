@@ -2133,3 +2133,13 @@ registers = ["r8"]
 address = 0x828534A8
 name = "SaveDeviceAskedHook"
 registers = ["r31"]
+
+# The sign-in screen that never closes (2026-12-26, save_device_hook.cpp). When somebody signed in, sub_82805CC8 empties the
+# game's queue of system notices (loop at 0x82805F4C) and keeps of a "screen closed" in there only the pause byte +5268, not
+# the "sign-in screen is open" byte +5142, which the title waits for without an end. Found by reading the way from Start on
+# the second controller. 0x82805F64 is reached for a "screen open/closed" notice only, its value is in r11 already, r27 is
+# the session object. Safe: the hook does what the game's normal case for the same notice does (0x82805FDC, stb 0).
+[[midasm_hook]]
+address = 0x82805F64
+name = "SigninScreenOffHook"
+registers = ["r11", "r27"]

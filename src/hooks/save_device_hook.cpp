@@ -23,6 +23,7 @@ namespace {
 
 constexpr uint32_t kRequest = 860;    // the storage object's XOVERLAPPED; its first word is the result
 constexpr uint32_t kIoPending = 997;  // ERROR_IO_PENDING
+constexpr uint32_t kSigninOpen = 5142;  // the session object's "the sign-in screen is open"
 
 }  // namespace
 
@@ -30,4 +31,14 @@ constexpr uint32_t kIoPending = 997;  // ERROR_IO_PENDING
 void SaveDeviceAskedHook(PPCRegister& r31) {
   uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
   rex::memory::store_and_swap<uint32_t>(base + r31.u32 + kRequest, kIoPending);
+}
+
+// At 0x82805F64 in sub_82805CC8, the loop that empties the queue of system notices after somebody signed in; r11 is the
+// notice's value (0: the console's screen closed), r27 the session object. The game forgets here that the sign-in screen
+// closed, and its title would wait for that for ever. The SDK sends the two notices apart, a long stutter can still bring
+// them together.
+void SigninScreenOffHook(PPCRegister& r11, PPCRegister& r27) {
+  if (r11.u32 != 0) return;
+  uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
+  base[r27.u32 + kSigninOpen] = 0;
 }
