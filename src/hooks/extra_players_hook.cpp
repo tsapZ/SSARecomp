@@ -63,6 +63,7 @@
 #include "portal_rex/network_pad.h"
 #include "portal_rex/portal_menu.h"
 #include "portal_rex/portal_menu_input.h"
+#include "portal_rex/run_rules.h"
 #include "alchemy/xenos_dxt.h"
 #include "portal/player_ring.h"
 
@@ -4516,6 +4517,11 @@ bool SecondPlayersPartAgain(bool wanted) {
 }
 }  // namespace
 
+// With run_gates_open (a rule of a run or a Challenge) r27 is 1 once every player was asked: the gate takes the nearest one
+// whatever his element, the rest of its update stays the game's (how near he has to be, the opening, the save).
+namespace {
+const bool g_gates_offered = (skylanders::run::OfferOpenGates(), true);
+}
 bool ExtraPlayersElementGate(PPCRegister& r27, PPCRegister& f29) {
   thread_local double before = 0.0;
   if (t_again_user != 0 && f29.f64 < before && NewEvent(kGate, t_again_user)) {
@@ -4523,7 +4529,13 @@ bool ExtraPlayersElementGate(PPCRegister& r27, PPCRegister& f29) {
                 PlayerNumber(t_again_user), f29.f64, (r27.u32 & 0xFF) != 0 ? "yes" : "no");
   }
   before = f29.f64;
-  return SecondPlayersPartAgain(true);
+  if (SecondPlayersPartAgain(true)) return true;
+  if ((r27.u32 & 0xFF) == 0 && skylanders::run::GatesOpen()) {
+    r27.u64 = 1;
+    static bool logged = false;
+    if (!std::exchange(logged, true)) REXLOG_INFO("Elemental gates: open for a Skylander of another element");
+  }
+  return false;
 }
 
 // ---- 24. Player 3's buttons in a talk -----------------------------------------------------------------------------

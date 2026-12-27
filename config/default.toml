@@ -1632,7 +1632,8 @@ registers = ["r17", "f28", "f29", "f30", "f31"]
 # the gate's vtable (slot 2) and the functions that read +764. Since 2026-12-24 at this place: the hook before it, at
 # 0x82754F70, took the gate's position from the stack, where only player 1's and 2's blocks put it, and with both of
 # their figures off the portal the gate stayed shut. Safe: the block sets every register it uses but the ones that carry
-# the gate and the result (r26, r27, r29, r30, f29); with no extra player nothing changes.
+# the gate and the result (r26, r27, r29, r30, f29); with no extra player nothing changes. With run_gates_open (a rule of a
+# run) the hook sets r27 to 1 at the end, what one player of the right element would have done.
 [[midasm_hook]]
 address = 0x82754F6C
 name = "ExtraPlayersElementGate"
