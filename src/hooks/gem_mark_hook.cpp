@@ -25,7 +25,8 @@
 // and "UPGRADE_Lv<toy id>" ("for Camo"). Every text of the game is looked up with sub_82860740 (r3 one of the three text
 // tables at 0x82AA7018, r4 the key; returns the UTF-8 text or 0). From a random gem's pickup on, those three keys give the
 // first sentence alone, the name of who joins and an empty line. The heading's first sentence ends with its "!" in all ten
-// languages (rom/text/*/global.lxb, read 2026-12-24). The preview's question after it stays: its movie is that one's, and so
+// languages (rom/text/*/global.lxb, read 2026-12-24). The game's heading has two lines, the first tight under the frame's top
+// edge; ours alone stands in the second one's place, in the middle between the edge and the picture. The preview's question after it stays: its movie is that one's, and so
 // is the power the save gets. A gem taken with the switch off, or another level, gives the game's own texts back.
 // The heading stands in ui/eng/dialogmenu.lxb and got its text when that page was loaded (runs of 2026-12-26), so its item is
 // given the text again by its key (sub_8267B808), and once more when the message is the game's.
@@ -355,7 +356,7 @@ void GemTaken(uint8_t* base, int toy) {
                                              skylanders::portal::NameCrc32(kMarkName)};
   std::string heading = GameText(base, keys[kHeading]);
   const size_t end = heading.find('!');
-  if (end != std::string::npos) heading.resize(end + 1);
+  if (end != std::string::npos) heading = " \n" + heading.substr(0, end + 1);
   const std::array<std::string, kTexts> texts = {heading, joins, " ", kMarkName};
   if (!g_texts) {
     g_texts = rex::system::kernel_state()->memory()->SystemHeapAlloc(kTexts * kTextBytes);
