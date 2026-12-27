@@ -1026,3 +1026,7 @@ above and docs/roadmap.md.
 ## 2026-12-25: shared libraries
 
 - No old picture data after a level's memory is used again, Show cheats at once, Performance for new installs at 1x
+
+## 2026-12-27: shared libraries
+
+- Game mode switches with random Soul Gems and Adventure Packs, photo mode in all six games, safer figure saves
