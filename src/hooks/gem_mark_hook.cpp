@@ -139,6 +139,7 @@ constexpr Map kMap[kMaps] = {
 };
 
 uint32_t g_physical[kMaps] = {};  // our textures' physical addresses, 0: not made yet
+uint32_t g_message_physical = 0;  // the question mark for the message, not turned as the gem's is
 
 // One texture as the game had it.
 struct Kept {
@@ -152,7 +153,7 @@ struct Mark {
 };
 std::array<Mark, std::size(kGems)> g_marks;
 
-uint32_t g_picture = 0;  // our copy of a marked gem's colour texture object, for the message; game thread only
+uint32_t g_picture = 0;  // a marked gem's colour texture object with the message's picture; game thread only
 
 bool HeapPointer(uint32_t v) { return v >= 0x40000000 && v < 0x80000000; }
 uint32_t Word(uint8_t* base, uint32_t address) { return rex::memory::load_and_swap<uint32_t>(base + address); }
@@ -164,9 +165,10 @@ void PutWord(uint8_t* base, uint32_t address, uint32_t value) {
 bool MakeTextures() {
   if (g_physical[kColour]) return true;
   const std::vector<uint8_t> mark = ssarecomp::QuestionMarkTexels();
-  if (mark.size() < kMap[kColour].bytes) return false;
+  const std::vector<uint8_t> turned = ssarecomp::MirroredTexels(mark);  // both faces of a gem show it mirrored
+  if (mark.size() < kMap[kColour].bytes || turned.size() != kMap[kColour].bytes) return false;
   auto* memory = rex::system::kernel_state()->memory();
-  uint32_t total = 0;
+  uint32_t total = kMap[kColour].bytes;  // the message's
   for (const Map& map : kMap) total += map.bytes;
   const uint32_t block = memory->SystemHeapAlloc(total, 4096, rex::memory::kSystemHeapPhysical);
   if (!block) return false;
@@ -176,9 +178,10 @@ bool MakeTextures() {
     memory->SystemHeapFree(block);
     return false;
   }
-  static_assert(kMap[kColour].bytes % 4096 == 0 && kMap[kNormal].bytes % 4096 == 0);
+  static_assert(kMap[kColour].bytes % 4096 == 0 && kMap[kNormal].bytes % 4096 == 0 &&
+                kMap[kSpecular].bytes % 4096 == 0);
   uint8_t* out = memory->TranslatePhysical(physical);
-  std::memcpy(out, mark.data(), kMap[kColour].bytes);
+  std::memcpy(out, turned.data(), kMap[kColour].bytes);
   // DXT1 with both colours the same and every index 0. Flat: (132, 134, 255), the background of the gems' own normal
   // maps, 0x843F in 565; no highlight: black. Big-endian words, as the disc's.
   uint8_t* normal = out + kMap[kColour].bytes;
@@ -186,13 +189,16 @@ bool MakeTextures() {
     static constexpr uint8_t kFlat[8] = {0x84, 0x3F, 0x84, 0x3F, 0, 0, 0, 0};
     std::memcpy(normal + i, kFlat, sizeof(kFlat));
   }
-  std::memset(normal + kMap[kNormal].bytes, 0, kMap[kSpecular].bytes);
+  uint8_t* specular = normal + kMap[kNormal].bytes;
+  std::memset(specular, 0, kMap[kSpecular].bytes);
+  std::memcpy(specular + kMap[kSpecular].bytes, mark.data(), kMap[kColour].bytes);
   // The renderer may still have an older texture's bytes of this place (memory the game freed) and doesn't see a write
   // through TranslatePhysical: told as xfile.cpp does after reading a file.
   memory->TriggerPhysicalMemoryCallbacks(rex::thread::global_critical_region::AcquireDirect(), block, total, true,
                                          true);
   g_physical[kNormal] = physical + kMap[kColour].bytes;
   g_physical[kSpecular] = g_physical[kNormal] + kMap[kNormal].bytes;
+  g_message_physical = g_physical[kSpecular] + kMap[kSpecular].bytes;
   g_physical[kColour] = physical;
   return true;
 }
@@ -250,7 +256,11 @@ bool SetMark(uint8_t* base, uint32_t material, Mark& mark) {
   }
   PutWord(base, material + kContentHash, mark.content_hash ^ 0x47454D3Fu);  // "GEM?"
   if (!g_picture) g_picture = rex::system::kernel_state()->memory()->SystemHeapAlloc(kTextureBytes, 128);
-  if (g_picture) std::memcpy(base + g_picture, base + textures[kColour], kTextureBytes);
+  if (g_picture) {
+    std::memcpy(base + g_picture, base + textures[kColour], kTextureBytes);
+    const uint32_t fetch = g_picture + kFetch;
+    PutWord(base, fetch + 4, (Word(base, fetch + 4) & 0xFFFu) | (g_message_physical & 0xFFFFF000u));
+  }
   return true;
 }
 

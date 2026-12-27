@@ -21,6 +21,10 @@ void InstallUiImages(const std::filesystem::path& archive);
 // texture in guest memory (gem_mark_hook.cpp). Empty while the archive loads or without it.
 std::vector<uint8_t> QuestionMarkTexels();
 
+// Such a texture (tiled 128x128 DXT5, 16-bit words big-endian) turned left to right: the Soul Gems show their portraits
+// mirrored on both faces. Empty when it is too short.
+std::vector<uint8_t> MirroredTexels(const std::vector<uint8_t>& texels);
+
 // The controls page's controller picture (the start menu's pad, served as "controller:xbox360")
 // and the buttons on it, for skylanders::SetControllerPicture.
 skylanders::ControllerPicture ControllerPictureLayout();
