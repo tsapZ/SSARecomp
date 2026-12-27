@@ -57,18 +57,22 @@ bool PlayerHeld(const uint8_t* base) {
 // Before 0x826C2100: r11 = the talk box closes without an answer, r31 = the box. +4 is its kind: 2, 4 and 5 are
 // questions, which read B themselves. +65 / +66 leave pad 0 / pad 1 out of the talk (as the game does for A).
 void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
-  if (r11.u32 || !REXCVAR_GET(skip_talks)) return;
+  if (!REXCVAR_GET(skip_talks)) return;
   const uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
   const uint8_t* talk = base + r31.u32;
   const uint32_t kind = Word(talk + 4);
-  if (kind == 2 || kind == 4 || kind == 5) return;
   constexpr uint32_t kPads = 0x82BC8DE8, kPadSize = 252, kPressed = 148, kB = 0x2000;
   uint32_t pressed = 0;
   if (!talk[65]) pressed |= Word(base + kPads + kPressed);
   if (!talk[66]) pressed |= Word(base + kPads + kPadSize + kPressed);
   // Players 3 and 4 (extra_players_hook.cpp): their pads are polled only while they play.
   if (!talk[65] && !talk[66]) pressed |= Word(base + kPads + 2 * kPadSize + kPressed) | Word(base + kPads + 3 * kPadSize + kPressed);
-  if (!(pressed & kB) || !PlayerHeld(base)) return;
+  if (!(pressed & kB)) return;
+  const bool question = kind == 2 || kind == 4 || kind == 5, held = PlayerHeld(base);
+  if (r11.u32 || question || !held) {
+    REXLOG_INFO("Skip talks: B left to a text box (kind {}, held {}, closing {})", kind, held, r11.u32);
+    return;
+  }
   REXLOG_INFO("Skip talks: a text box closed with B (kind {})", kind);
   r11.u64 = 1;
 }
