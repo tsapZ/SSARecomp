@@ -38,24 +38,13 @@ uint32_t Word(const uint8_t* at) {
   return uint32_t(at[0]) << 24 | uint32_t(at[1]) << 16 | uint32_t(at[2]) << 8 | at[3];
 }
 
-bool HeapPointer(uint32_t pointer) {
-  return pointer >= 0x40000000 && pointer < 0x80000000;
-}
-
-// Whether the game holds player 1's controls (+0x114 names what holds him, free_camera_hook.cpp), as it does in a talk.
-// A hint in the middle of a level's play holds nobody, and there B is a move.
-bool PlayerHeld(const uint8_t* base) {
-  constexpr uint32_t kPlayers = 0x82AB9C94;  // where_hook.cpp
-  const uint32_t node = Word(base + kPlayers + 4);
-  if (node == kPlayers || !HeapPointer(node)) return false;
-  const uint32_t player = Word(base + node + 8);
-  return HeapPointer(player) && Word(base + player + 0x114) != 0;
-}
-
 }  // namespace
 
 // Before 0x826C2100: r11 = the talk box closes without an answer, r31 = the box. +4 is its kind: 2, 4 and 5 are
-// questions, which read B themselves. +65 / +66 leave pad 0 / pad 1 out of the talk (as the game does for A).
+// questions, which read B themselves. +65 / +66 leave pad 0 / pad 1 out of the talk (as the game does for A). +63 says
+// whether the box takes presses at all (the function reads the pads' pressed buttons only then): a hint in the middle of a
+// level's play goes on by itself, and there B is a move. (Until 2026-12-27 this asked whether player 1 is held, +0x114,
+// which isn't so while Flynn talks in the hub.)
 void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
   if (!REXCVAR_GET(skip_talks)) return;
   const uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
@@ -68,9 +57,9 @@ void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
   // Players 3 and 4 (extra_players_hook.cpp): their pads are polled only while they play.
   if (!talk[65] && !talk[66]) pressed |= Word(base + kPads + 2 * kPadSize + kPressed) | Word(base + kPads + 3 * kPadSize + kPressed);
   if (!(pressed & kB)) return;
-  const bool question = kind == 2 || kind == 4 || kind == 5, held = PlayerHeld(base);
-  if (r11.u32 || question || !held) {
-    REXLOG_INFO("Skip talks: B left to a text box (kind {}, held {}, closing {})", kind, held, r11.u32);
+  const bool question = kind == 2 || kind == 4 || kind == 5, presses = talk[63] != 0;
+  if (r11.u32 || question || !presses) {
+    REXLOG_INFO("Skip talks: B left to a text box (kind {}, takes presses {}, closing {})", kind, presses, r11.u32);
     return;
   }
   REXLOG_INFO("Skip talks: a text box closed with B (kind {})", kind);
