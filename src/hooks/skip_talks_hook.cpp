@@ -38,13 +38,21 @@ uint32_t Word(const uint8_t* at) {
   return uint32_t(at[0]) << 24 | uint32_t(at[1]) << 16 | uint32_t(at[2]) << 8 | at[3];
 }
 
+// What sub_8220FB98 answers: the weak pointer to the cutscene that runs now {object, count block} still has its object.
+// Set where a cutscene starts (sub_827C3338). The count block's +4 is the number of owners.
+bool CutsceneRuns(const uint8_t* base) {
+  constexpr uint32_t kCutscene = 0x82C4DE64;
+  const uint32_t object = Word(base + kCutscene), counts = Word(base + kCutscene + 4);
+  return object && counts && int32_t(Word(base + counts + 4)) > 0;
+}
+
 }  // namespace
 
 // Before 0x826C2100: r11 = the talk box closes without an answer, r31 = the box. +4 is its kind: 2, 4 and 5 are
-// questions, which read B themselves. +65 / +66 leave pad 0 / pad 1 out of the talk (as the game does for A). +63 says
-// whether the box takes presses at all (the function reads the pads' pressed buttons only then): a hint in the middle of a
-// level's play goes on by itself, and there B is a move. (Until 2026-12-27 this asked whether player 1 is held, +0x114,
-// which isn't so while Flynn talks in the hub.)
+// questions, which read B themselves. +65 / +66 leave pad 0 / pad 1 out of the talk (as the game does for A). +63: the box
+// waits for a press. The others go on by themselves when their voice ends, Flynn's in the hub too, and a held A hurries
+// them unless a cutscene runs (0x826C1D78, 0x826C1FBC ask sub_8220FB98); B closes them in the same cases. In a cutscene B
+// skips the whole of it, which is the game's own.
 void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
   if (!REXCVAR_GET(skip_talks)) return;
   const uint8_t* base = rex::system::kernel_state()->memory()->virtual_membase();
@@ -57,9 +65,9 @@ void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
   // Players 3 and 4 (extra_players_hook.cpp): their pads are polled only while they play.
   if (!talk[65] && !talk[66]) pressed |= Word(base + kPads + 2 * kPadSize + kPressed) | Word(base + kPads + 3 * kPadSize + kPressed);
   if (!(pressed & kB)) return;
-  const bool question = kind == 2 || kind == 4 || kind == 5, presses = talk[63] != 0;
-  if (r11.u32 || question || !presses) {
-    REXLOG_INFO("Skip talks: B left to a text box (kind {}, takes presses {}, closing {})", kind, presses, r11.u32);
+  const bool question = kind == 2 || kind == 4 || kind == 5, waits = talk[63] != 0;
+  if (r11.u32 || question || (!waits && CutsceneRuns(base))) {
+    REXLOG_INFO("Skip talks: B left to a text box (kind {}, waits for a press {}, closing {})", kind, waits, r11.u32);
     return;
   }
   REXLOG_INFO("Skip talks: a text box closed with B (kind {})", kind);
