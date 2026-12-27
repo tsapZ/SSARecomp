@@ -467,6 +467,13 @@ registers = ["r3"]
 # Free camera: sub_828578E8, the main scene's per-frame build (r4 = the game camera's transform, r5 + 148
 # its field of view), is wrapped with REX_HOOK_RAW in src/hooks/free_camera_hook.cpp (no entry here).
 
+# SSARecomp #85, a low rail that stops a character above 72 FPS (src/hooks/low_sill_hook.cpp, REX_HOOK_RAW, no entry here).
+# sub_82839378 files a new contact of the physics (r3 = the world, r6 = the contact, r7 and r8 = the two objects) and marks one at
+# a character's foot as a step (contact +60), but only on StaticGround, not on a StaticObj such as the rail of an opened door.
+# Found from the walking code (sub_826EBB78, lux::Character +408) over the character's drive (sub_82840558), which takes a contact
+# without the mark for a wall. The wrapper sets that same mark for a contact at most 0.15 above the foot, against the side of
+# something without a body; at 60 FPS and below it returns at once, so the game stays as it was.
+
 # Photo mode (F1, F4 > Camera; src/hooks/free_camera_hook.cpp, no entries here either). Its camera goes in at the same
 # wrapper of sub_828578E8. The game's time stops with the word at 0x82C7CDB4 (+148 of the engine object 0x82C7CD20, which
 # sub_82856AA8 returns): the frame's update sub_827F6850 and about 70 other functions take a step of 0 while it isn't 0.
