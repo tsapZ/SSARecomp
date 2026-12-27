@@ -30,7 +30,7 @@ REXCVAR_DEFINE_BOOL(low_sill_step, true, "Extras", "Test: false leaves a low rai
 namespace {
 
 constexpr float kLowest = 0.15f;    // the rail is 0.06 to 0.07 high; one frame at 30 FPS is about 0.17 at a run
-constexpr float kSide = 0.5f;       // the tip's cone gives 0.45 at an edge; what points up more is a slope
+constexpr float kSide = 0.7072f;    // the game walks up to 45 degrees by itself; the tip at the rail's edge gives 0.69, a wall by a hair
 constexpr float kFastStep = 1.2f;   // 72 FPS
 constexpr uint32_t kStepRate = 0x2819C;  // world: (1 / step) / 60, written by sub_8283F310 before it looks for contacts
 
