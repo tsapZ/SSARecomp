@@ -1,10 +1,9 @@
 This installer does not include Skylanders: Spyro's Adventure or any of its data.
 
-You will need your own legal copy of the Xbox 360 disc, either as an ISO file or an
-already-extracted folder. Only the European (PAL) release is supported -- the next step
-checks this automatically.
+You need your own Xbox 360 disc of the game, as an ISO file or an unpacked folder. The next
+steps check whether yours works. The game's page on GitHub lists the ones that do.
 
-This is an alpha build and may contain bugs, crashes, or other issues.
+This is a test version and may contain bugs.
 
 This is an unofficial fan project. It is not affiliated with, endorsed by, or connected to 
 Activision, Toys for Bob, or the owners of Skylanders. Skylanders and related names are 
