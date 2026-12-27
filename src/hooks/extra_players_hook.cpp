@@ -968,7 +968,7 @@ REX_HOOK_RAW(sub_826340A0) {
   const bool extra = On() && AnyExtra();
   static thread_local uint32_t checks = 0;
   static thread_local bool wheel = false;
-  if (checks++ % 256 == 0) wheel = !REXCVAR_GET(portal_swap_wheel_buttons).empty();
+  if (checks++ % 256 == 0) wheel = !REXCVAR_GET(portal_swap_wheel_buttons).empty() || !REXCVAR_GET(portal_swap_wheel_beside_buttons).empty();
   if (!(extra || wheel) || !HeapPointer(state) || Word(base, state + kSceneNameOffset) != kMainSceneName) return;
   float m[16];
   for (uint32_t k = 0; k < 16; ++k) m[k] = WordFloat(base, state + kViewProjection + 4 * k);
