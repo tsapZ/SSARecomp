@@ -39,6 +39,7 @@
 
 #include "game/ui_images.h"
 #include "portal/run_logic.h"
+#include "portal/run_way_text.h"
 #include "portal_rex/menu_draw.h"
 #include "portal_rex/menu_parts.h"
 #include "portal_rex/run_rules.h"
@@ -149,17 +150,14 @@ std::string With(std::string text, std::string_view mark, std::string_view value
 
 void Deal(uint8_t* base) {
   const bool german = menu_draw::GermanText();
-  const std::string price = std::to_string(skylanders::portal::run::kShopPrice);
   g_cards.clear();
   for (const run::SellerWare& ware : run::SellerWares()) {
     if (g_cards.size() == kCards) break;
     const auto* sky = menu_draw::FigureOfCharacter(ware.skylander);
     Card card;
     card.skylander = ware.skylander;
-    card.text = german ? "Element %e. Schlie\xC3\x9Ft sich f\xC3\xBCr %c M\xC3\xBCnzen deinem Durchlauf an."
-                       : "%e Skylander. Joins your run for %c coins.";
-    card.text = With(card.text, "%e", sky ? menu_draw::ElementWord(skylanders::portal::FigureElement(*sky)) : "?");
-    card.text = With(card.text, "%c", price);
+    card.text = skylanders::run_way_text::WareText(sky ? menu_draw::ElementWord(skylanders::portal::FigureElement(*sky)) : "?",
+                                                   skylanders::portal::run::kShopPrice, german);
     card.picture = sky ? ssarecomp::PortraitTexture(sky->id) : std::string();
     const uint32_t at = RecordAt(uint32_t(g_cards.size()));
     std::memset(base + at, 0, kRecord);
@@ -339,8 +337,7 @@ REX_HOOK_RAW(sub_826D32B0) {
   if (bought) {
     g_says = With(german ? "%s ist jetzt dabei." : "%s joins your run.", "%s", name);
   } else if (!enough) {
-    g_says = With(german ? "Zu wenig M\xC3\xBCnzen: Es fehlen noch %u." : "Not enough coins: %u more needed.", "%u",
-                  std::to_string(price - coins));
+    g_says = skylanders::run_way_text::ShardsMissingText(price - coins, german);
   }
   run::SellerUsed(g_player, g_visit);
   Deal(base);
