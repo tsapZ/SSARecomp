@@ -130,7 +130,7 @@ std::vector<std::filesystem::path> SlotFiles() {
   return out;
 }
 
-// The story levels (the Level_NNN of the game's level table but the hub and the adventure packs), for
+// The story levels (the 22 chapters, without the adventure packs), for
 // the run's first-finish rewards: the run spreads the locked Skylanders over these.
 std::vector<std::string> g_story_levels;  // set before the game runs
 // The adventure packs (game_text.cpp's level ids 300-303: Dragon's Peak, Empire of Ice, Pirate Seas,
@@ -260,10 +260,12 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
   REXLOG_INFO("Level names for the Where lines: {}", g_names.size());
   skylanders::WatchSoulGems(&SoulGemOf);
   g_user_data = user_data_root;
-  for (const auto& [hash, level] : g_names) {
-    if (level.size() != 9 || level.rfind("Level_", 0) != 0 || level == "Level_Hub") continue;
+  // The 22 chapters: the levels with a Soul Gem, without the adventure packs. gamedata.lxb names 14 more that nobody can
+  // finish (Level_004, 005, 007 and so on), and a story with those in it never ends.
+  for (const GemLevel& gem : kGemLevels) {
+    const std::string level(gem.level);
     if (std::find(kAdventurePacks.begin(), kAdventurePacks.end(), level) != kAdventurePacks.end()) continue;
-    g_story_levels.push_back(level);
+    if (std::find(g_story_levels.begin(), g_story_levels.end(), level) == g_story_levels.end()) g_story_levels.push_back(level);
   }
   std::sort(g_story_levels.begin(), g_story_levels.end());
   skylanders::run::SetStoryLevels(g_story_levels);
