@@ -17,6 +17,10 @@ void InstallWhere(const std::filesystem::path& game_data_root, const std::filesy
 // title and the menus before it count as the level "FrontEnd").
 bool InLevel(uint8_t* base);
 
+// The window is closed (UI thread): a level that has its result and wasn't left yet counts for the run now. The save has
+// it already, so no later session would tell the run. Before FinishBeforeClosing.
+void CountLevelAtClosing();
+
 }  // namespace ssarecomp
 
 #if defined(SKYLANDERS_DEVKIT)

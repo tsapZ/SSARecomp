@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <regex>
 #include <span>
 #include <vector>
@@ -144,6 +145,7 @@ const std::vector<std::string> kAdventurePacks = {"Level_046", "Level_003", "Lev
 std::atomic<uint32_t> g_ended_level{0};  // its name's hash
 // Some levels note their result while there is still a way to go: Stormy Stronghold when the pylons are down, before the
 // Air Source is taken (a player's report, 2026-12-26). So it counts when the level is left. Game thread.
+std::mutex g_level_done_mutex;  // the game's thread and, at the end, the window's
 std::string g_level_done;  // ended, and still in it; "": none
 
 bool Finishable(const std::string& level) {
@@ -244,6 +246,17 @@ std::optional<std::vector<std::string>> GemsInSave(const std::filesystem::path&,
 
 namespace ssarecomp {
 
+void CountLevelAtClosing() {
+  std::string level;
+  {
+    std::lock_guard lock(g_level_done_mutex);
+    level.swap(g_level_done);
+  }
+  if (level.empty()) return;
+  REXLOG_INFO("Level finished: {}, the game is closed in it", level);
+  skylanders::LevelFinished(level);
+}
+
 bool InLevel(uint8_t* base) {
   static const uint32_t front_end = Crc32("FrontEnd");
   return Load32(base, kGameState) == 2 && Load32(base, kCurrentLevel) != front_end;
@@ -309,6 +322,7 @@ void LevelEndedHook(PPCRegister& r30) {
   if (!Finishable(level)) return;
   g_ended_level = Crc32(level);
   REXLOG_INFO("Level finished: {}, counts when it is left", level);
+  std::lock_guard lock(g_level_done_mutex);
   g_level_done = level;
 }
 
@@ -371,6 +385,7 @@ REX_HOOK_RAW(sub_82809E40) {
   REXLOG_INFO("Level start: {} asked for, the level was {}", name(next), name(now));
   if (next == now) skylanders::dev::LevelStartedAgain("asked for once more");
   // Started again from the pause menu after its result: that end doesn't count, the next one does.
+  std::lock_guard lock(g_level_done_mutex);
   if (!g_level_done.empty() && next != now) {
     REXLOG_INFO("Level finished: {} is left", g_level_done);
     skylanders::LevelFinished(g_level_done);

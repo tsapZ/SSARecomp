@@ -105,6 +105,7 @@ class SsarecompApp : public rex::ReXApp {
 
   // The window's X, Alt+F4 and every other close of it: the SDK ends the program right after this, without OnShutdown.
   bool OnWindowCloseRequested() override {
+    ssarecomp::CountLevelAtClosing();
     skylanders::FinishBeforeClosing("the window was closed");
     return true;
   }
