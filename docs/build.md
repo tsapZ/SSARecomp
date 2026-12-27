@@ -60,8 +60,7 @@ patch the submodule on `main`; use a clearly named branch.
 ## Testing
 
 - `just test-debug` / `test-release` run ctest over the build directory.
-- `tests/` holds this project's tests: XEX verification and the check tool's command line.
-- `thirdparty/skylanders-portal` brings its own tests (figure encode/decode, catalog scanner,
+- `thirdparty/skylanders-portal` brings the tests (figure encode/decode, catalog scanner,
   `SoftwarePortal` protocol state machine, Xbox frame conversion). They need neither ReXGlue nor the
   game.
 - Anything that needs the real game, a real figure or real USB hardware is tested by hand, and the
