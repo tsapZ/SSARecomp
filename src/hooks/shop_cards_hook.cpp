@@ -40,6 +40,7 @@
 #include "game/ui_images.h"
 #include "portal/run_logic.h"
 #include "portal/run_way_text.h"
+#include "portal/texts.h"
 #include "portal_rex/menu_draw.h"
 #include "portal_rex/menu_parts.h"
 #include "portal_rex/run_rules.h"
@@ -135,7 +136,8 @@ bool g_fresh = false;
 uint32_t RecordAt(uint32_t card) { return g_block + card * kRecord; }
 
 // A line for one of the game's functions that takes a text (it copies it).
-uint32_t Line(uint8_t* base, std::string_view text) {
+uint32_t Line(uint8_t* base, std::string_view ours) {
+  const std::string text = skylanders::texts::PlainSpaces(std::string(ours));
   const uint32_t at = g_block + kCards * kRecord;
   const size_t size = std::min<size_t>(text.size(), kText - 1);
   std::memcpy(base + at, text.data(), size);
@@ -335,7 +337,7 @@ REX_HOOK_RAW(sub_826D32B0) {
   const bool enough = coins >= price, bought = enough && run::Buy(name);
   REXLOG_INFO("Shop: player {} {} {}", g_player + 1, bought ? "bought" : enough ? "couldn't buy" : "has too few coins for", name);
   if (bought) {
-    g_says = With(german ? "%s ist jetzt dabei." : "%s joins your run.", "%s", name);
+    g_says = With(skylanders::texts::Pick(german, "%s joins your run.", "%s ist jetzt dabei."), "%s", name);
   } else if (!enough) {
     g_says = skylanders::run_way_text::ShardsMissingText(price - coins, german);
   }
@@ -385,7 +387,8 @@ REX_HOOK_RAW(sub_826D5D38) {
     if (g_title) call(__imp__sub_8267B808, g_title + 432, 0);  // with a key it would show the key's text
     if (!g_title) g_title = 1;                                 // not there: not looked for again
   }
-  const char* const shop = menu_draw::GermanText() ? "Shop im Seelenstein-Durchlauf" : "Soul Gem Run Shop";
+  const char* const shop =
+      skylanders::texts::Pick(menu_draw::GermanText(), "Soul Gem Run Shop", "Shop im Seelenstein-Durchlauf");
   SetText(call, base, g_title, g_says.empty() ? std::string_view(shop) : std::string_view(g_says));
 }
 
