@@ -153,6 +153,14 @@ bool Finishable(const std::string& level) {
          std::find(kAdventurePacks.begin(), kAdventurePacks.end(), level) != kAdventurePacks.end();
 }
 
+// Whether the game is in the level with that name's hash right now (the lib's watcher thread; it only reads a word).
+bool StillIn(uint32_t level) {
+  auto* kernel = rex::system::kernel_state();
+  if (!kernel) return false;
+  uint8_t* base = kernel->memory()->virtual_membase();
+  return Load32(base, kGameState) == 2 && Load32(base, kCurrentLevel) == level;
+}
+
 // The Skylanders whose Soul Gem the newer save has and the older hasn't (portal/save_medals.h): a level's
 // "champion upgrade medal" going up. A level with two gems and one new medal: the save doesn't say which, so the
 // one the game has just handed out (SoulGemTakenHook), else the first of the two not found yet in this session.
@@ -166,6 +174,12 @@ std::vector<std::string> GemFinds(std::span<const uint8_t> before, std::span<con
   for (const std::string& level : finishable) {
     const uint32_t key = NameCrc32(level);
     if (g_ended_level != key && GroupItem(after, key, kCleared) > GroupItem(before, key, kCleared)) {
+      if (StillIn(key) || StillIn(NameCrc32(level + "b"))) {  // a chapter of two parts counts as the first
+        REXLOG_INFO("Level finished (the save): {}, counts when it is left", level);
+        std::lock_guard lock(g_level_done_mutex);
+        g_level_done = level;
+        continue;
+      }
       REXLOG_INFO("Level finished (the save): {}", level);
       skylanders::LevelFinished(level);
     }
