@@ -596,10 +596,10 @@ SettingsPage ControlsPage() {
   // menu, nor its Erfolge or Spiel beenden.
   page.settings.push_back(
       {"mnk_mode", "Keyboard and mouse", "Tastatur und Maus",
-       "Play with keyboard and mouse as a controller. The left mouse button is X, the right one "
-       "Y (the attacks).",
-       "Mit Tastatur und Maus als Controller spielen. Die linke Maustaste ist X, die rechte Y "
-       "(die Angriffe)."});
+       "Play with keyboard and mouse as a controller. "
+       "A left click is the first attack, a right click the second.",
+       "Mit Tastatur und Maus als Controller spielen. "
+       "Linksklick ist der erste Angriff, Rechtsklick der zweite."});
   Setting keyboard_player{
       "keyboard_player", "Keyboard plays as", "Tastatur spielt als",
       "Which player the keyboard controls. Controllers are assigned in the player menu (L3 + R3).",
