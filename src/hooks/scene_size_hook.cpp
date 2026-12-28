@@ -36,7 +36,9 @@
 #include <rex/cvar.h>
 #include <rex/graphics/edram_layout.h>
 #include <rex/logging.h>
+#include <rex/memory.h>
 #include <rex/ppc/context.h>
+#include <rex/system/kernel_state.h>
 
 REXCVAR_DEFINE_STRING(scene_size, "1280x720", "Graphics",
                       "Draw the 3D scene at this size instead of the Xbox 360's "
@@ -181,6 +183,25 @@ void SceneGridSplitHook(PPCRegister& r4, PPCRegister& r5) {
 // grid's rows.
 void SceneGridSplitRestHook(PPCRegister& r8, PPCRegister& r10) {
   r8.u64 = uint64_t(r10.s32 - FirstWorkerRows(r10.s32));
+}
+
+// Before 0x82892800 (stw r9,80(r30) in sub_82892798): r9 is the address of the depth picture the two workers above read. The
+// game's targets lie in memory by their sizes, so this one moves with scene_size, and only a resolve to an address in
+// readback_resolve_addresses comes back to the CPU. The app's list had the places of 1120x704 and 1264x704 only; at any other
+// size (Base resolution Low, 1024x576) the workers read a picture nobody had filled, and tiles at a shadow's edge stayed unlit
+// (#87, as in #30 and #38). Now the game itself says where it is, at any size and with every renderer.
+// The renderer reads the setting on its own thread without a lock. The app's value and this one have the same ten letters, and
+// a std::string that short holds them inside itself: setting it frees nothing, at worst one resolve isn't recognised.
+// A value the player set stays (SetFlagAsProgramDefault).
+void SunDepthAddressHook(PPCRegister& r9) {
+  const uint32_t physical = rex::system::kernel_state()->memory()->GetPhysicalAddress(r9.u32);
+  if (!r9.u32 || physical == UINT32_MAX) return;
+  static std::atomic<uint32_t> last{0};
+  if (last.exchange(physical) == physical) return;
+  char text[16];
+  std::snprintf(text, sizeof(text), "0x%08x", physical);
+  const bool set = rex::cvar::SetFlagAsProgramDefault("readback_resolve_addresses", text);
+  REXLOG_INFO("Scene size: the sun's depth picture is at {}{}", text, set ? "" : ", but readback_resolve_addresses was set by hand");
 }
 
 // Before 0x828924E0 (stw r10,492(r31)): r8 is the grid's rows (22) and r10 the height.
