@@ -144,8 +144,8 @@ REXCVAR_DEFINE_BOOL(free_camera_mouse, true, "Game",
                     "hold the right mouse button and move the mouse to turn the camera");
 REXCVAR_DEFINE_DOUBLE(free_camera_mouse_sensitivity, 1.0, "Game", "mouse look sensitivity");
 REXCVAR_DEFINE_BOOL(free_camera_aim_by_facing, true, "Game",
-                    "the right stick's aimed actions (bombs) go relative to where your "
-                    "Skylander faces (up = straight ahead) instead of relative to the camera");
+                    "while the third-person or the turned camera is on, the right stick's aimed actions (bombs) go relative to where your "
+                    "Skylander faces (up = straight ahead) instead of by the screen; with the game's own camera they always go by the screen");
 REXCVAR_DEFINE_BOOL(free_camera_relative_movement, true, "Game",
                     "the left stick moves your Skylander relative to the turned camera");
 
