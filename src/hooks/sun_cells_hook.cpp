@@ -33,6 +33,9 @@
 REXCVAR_DEFINE_BOOL(shadow_cells_follow_camera, true, "Graphics",
                     "Shadows don't end in square blocks while the camera moves (#87). Off: the game's own "
                     "sorting, which reads a depth picture that is a frame old here");
+REXCVAR_DEFINE_BOOL(shadow_cells_both_maps, false, "Graphics",
+                    "With shadow_cells_follow_camera: while the camera moves every cell gets the program that "
+                    "reads both shadow maps, right for any pixel, instead of only those something can have moved into");
 
 namespace {
 
@@ -108,6 +111,12 @@ void SunCellsSortedHook(PPCRegister& r31) {
     if (std::memcmp(&older[i], &inverse, sizeof(inverse))) older_to_now[moved++] = sun_cells::Multiply(older[i], camera);
   }
   sorter.moves.assign(cells, {});
+  if (moved && REXCVAR_GET(shadow_cells_both_maps)) {
+    // Something near that comes in from outside, or ground a near thing uncovers, can't be known from the older pictures.
+    std::memset(classes, sun_cells::kBothMaps, first);
+    std::memset(classes + second, sun_cells::kBothMaps, cells - first);
+    return;
+  }
   if (moved) {
     const uint8_t* depth = memory->TranslateVirtual<const uint8_t*>(depth_address);
     for (int cell = 0; cell < cells; ++cell) {
