@@ -15,6 +15,12 @@
 // switch counts at once and not only from the next level (a player on Discord, 2026-12-28). Only at the beginning:
 // the end of a holding talk (sub_82798DC0) reads canSkip again to take the right lock back (512 or 1).
 //
+// A small camera scene inside a level (a new enemy, a key, a gate that opens: lux::CameraAttachTrigger, the heroic missions
+// have about 140 of them; a player on Discord, 2026-12-28) has the way too: its update sub_827D1278 lets the skip button end it
+// after its first second when +90 is set. But its loader sub_827CF600 sets +90 to 0 for every scene and never looks at the
+// level's own playerSkip. The update gets +90 from the switch; the scene then ends as after its hold time (sub_827D3CC8, the
+// camera goes back, trigFinish is sent). +68 is the camera of the scene that runs, 0 when none does.
+//
 // A talk with a text box (Flynn and the others in the hub, Core of Light #321, 2026-12-26) has no such flag: the box's
 // update sub_826C1930 reads A only (it fills the page, held it types faster), and B only as the "no" of a question.
 // The function has its own way to close a box without an answer: r19, 0 all the way through in this version, is looked
@@ -80,6 +86,7 @@ extern "C" void __imp__sub_8278F7C0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_827C1BD0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_82798E58(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_827C3338(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __imp__sub_827D1278(PPCContext& __restrict ctx, uint8_t* base);
 
 REX_HOOK_RAW(sub_8278F7C0) {
   const uint32_t talk = ctx.r3.u32;
@@ -108,6 +115,17 @@ REX_HOOK_RAW(sub_82798E58) {
     base[talk + 70] = 1;
   }
   __imp__sub_82798E58(ctx, base);
+}
+
+// Every frame of a small camera scene's trigger (r3).
+REX_HOOK_RAW(sub_827D1278) {
+  uint8_t* trigger = base + ctx.r3.u32;
+  const bool skip = REXCVAR_GET(skip_talks);
+  if (Word(trigger + 68) && (trigger[90] != 0) != skip) {
+    if (skip) REXLOG_INFO("Skip talks: camera scene {:08X} made skippable", ctx.r3.u32);
+    trigger[90] = skip ? 1 : 0;
+  }
+  __imp__sub_827D1278(ctx, base);
 }
 
 // A scene begins (r3 as in its loader); it reads both flags first.
