@@ -75,6 +75,7 @@ set(SSARECOMP_SOURCES
     src/hooks/extra_seats.cpp
     src/hooks/scene_players_hook.cpp
     src/hooks/rides_hook.cpp
+    src/hooks/rumble_time_hook.cpp
     src/hooks/frame_memory_hook.cpp
     src/hooks/intro_skip_hook.cpp
     src/hooks/last_accolade_hook.cpp
