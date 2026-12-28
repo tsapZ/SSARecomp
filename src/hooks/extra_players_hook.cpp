@@ -2801,10 +2801,9 @@ REX_HOOK_RAW(sub_8264A2D0) {
     REXLOG_INFO("Extra players: player {}'s figure left the portal; player {} leaves", number, number);
     // 21.: still joined: his next figure comes in without A, or B leaves.
     if (extra.joined) {
-      const std::string en = fmt::format("Player {}: put a Skylander on the portal, or press B to leave.", number);
-      const std::string de = fmt::format("Spieler {}: Setze einen Skylander auf das Portal oder dr\xC3\xBC"
-                                         "cke B zum Verlassen.", number);
-      skylanders::PostPortalToast(en.c_str(), de.c_str());
+      skylanders::PostPortalToast("Player {}: put a Skylander on the portal, or press B to leave.",
+                                  "Spieler {}: Setze einen Skylander auf das Portal oder dr\xC3\xBC"
+                                  "cke B zum Verlassen.", {std::to_string(number)});
     }
   };
   uint32_t objects[kExtras] = {};  // each extra player's object this frame, 0 while he isn't in the world
@@ -2865,9 +2864,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
         (guest_gone || now < extra.leaves_until || (extra.presses & rex::input::X_INPUT_GAMEPAD_B) != 0)) {
       extra.joined = false;
       extra.leaves_until = HandClock::time_point{};
-      const std::string en = fmt::format("Player {} left the game.", number);
-      const std::string de = fmt::format("Spieler {} hat das Spiel verlassen.", number);
-      skylanders::PostPortalToast(en.c_str(), de.c_str());
+      skylanders::PostPortalToast("Player {} left the game.", "Spieler {} hat das Spiel verlassen.",
+                                  {std::to_string(number)});
       REXLOG_INFO("Extra players: player {} {} with no figure of his on the portal; he left the game", number,
                   guest_gone ? "is a co-op guest who is gone," : "pressed B");
     }
@@ -2973,10 +2971,8 @@ REX_HOOK_RAW(sub_8264A2D0) {
       }
       if (!pressed) {
         if (now - extra.join_hint_at > std::chrono::seconds(6)) {
-          const std::string en = fmt::format("Player {}: press A to join.", number);
-          const std::string de = fmt::format("Spieler {}: Dr\xC3\xBC"
-                                             "cke A zum Mitspielen.", number);
-          skylanders::PostPortalToast(en.c_str(), de.c_str());
+          skylanders::PostPortalToast("Player {}: press A to join.", "Spieler {}: Dr\xC3\xBC"
+                                      "cke A zum Mitspielen.", {std::to_string(number)});
           extra.join_hint_at = now;
         }
         continue;
@@ -3090,11 +3086,9 @@ REX_HOOK_RAW(sub_827E8D08) {
   REXLOG_INFO("Extra players: player {}'s Skylander is out of health; he rests until his figure leaves the portal",
               kExtraPlayer[slot]);
   // He gets no screen of the game's, so a word of ours: without it his Skylander was simply gone.
-  const std::string en = fmt::format("Player {}: your Skylander needs a rest. Put another one on the portal.",
-                                     kExtraPlayer[slot]);
-  const std::string de = fmt::format("Spieler {}: Dein Skylander braucht eine Pause. Stell einen anderen aufs "
-                                     "Portal.", kExtraPlayer[slot]);
-  skylanders::PostPortalToast(en.c_str(), de.c_str(), 6.0f);
+  skylanders::PostPortalToast("Player {}: your Skylander needs a rest. Put another one on the portal.",
+                              "Spieler {}: Dein Skylander braucht eine Pause. Stell einen anderen aufs Portal.",
+                              {std::to_string(kExtraPlayer[slot])}, 6.0f);
 }
 
 // ---- 12. The session's full reset -----------------------------------------------------------------------------------
