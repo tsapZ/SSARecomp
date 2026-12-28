@@ -80,17 +80,6 @@ address = 0x82892800
 name = "SunDepthAddressHook"
 registers = ["r9"]
 
-# 0x82891A00 is stw r25,380(r31) in sub_828919A0, the thread that waits for both sun workers (bl 0x822dcf68 just before) and
-# then lets the graphics chip go on (bl 0x822a0dd0 at 0x82891A18): the workers' cell classes are complete and nobody has used
-# them yet. SunCellsSortedHook (src/hooks/sun_cells_hook.cpp) widens them by the camera's movement, because the depth picture
-# they were sorted from is a frame old here (SSARecomp #87: shadows that end in squares while the camera moves). Found by
-# following the sun's object (0x82BC07D0) from its workers. Safe: it changes no register and writes only the classes, each one
-# of the game's own four values.
-[[midasm_hook]]
-address = 0x82891A00
-name = "SunCellsSortedHook"
-registers = ["r31"]
-
 # 0x82892528 and 0x82892550 are stw r4,252(r31) and stw r8,304(r31) in the same function: the sun
 # grid's rows split between its two worker threads (rows / 2 in r4, the rest in r8; r5 / r10 hold the
 # rows). With the 40-column grid the hooks give each worker a multiple of 16 cells (10 / 12 rows): a
