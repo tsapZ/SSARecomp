@@ -41,6 +41,7 @@
 #include <unordered_map>
 
 #include "game/game_text.h"
+#include "portal/texts.h"
 #include "portal_rex/menu_draw.h"
 #include "portal_rex/portal_menu.h"
 
@@ -86,6 +87,7 @@ std::string Clean(const std::string& s) {
     const char* en;
     const char* de;
   };
+  // texts: 1 with 2
   static const Icon kIcons[] = {
       {"&ICON(0,ICON_ENTER)", "Attack 1", "Angriff 1"},
       {"&ICON(0,ICON_HATK)", "Attack 2", "Angriff 2"},
@@ -97,7 +99,7 @@ std::string Clean(const std::string& s) {
     for (const Icon& icon : kIcons) {
       const std::string_view tag(icon.tag);
       if (s.compare(i, tag.size(), tag) == 0) {
-        out += german ? icon.de : icon.en;
+        out += skylanders::texts::Pick(german, icon.en, icon.de);
         i += tag.size();
         matched = true;
         break;
