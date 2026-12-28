@@ -679,8 +679,10 @@ void ApplyFreeAngles(uint8_t* base, V3 eye, V3 fwd) {
   const float elevation = std::asin(std::clamp(-fwd.z, -1.0f, 1.0f));
   const auto now = Clock::now();
   // The right stick by the player's facing: turned by the facing's heading minus the game camera's
-  // (the game maps the stick through its camera: up goes along its heading).
-  if (g_step_valid) {
+  // (the game maps the stick through its camera: up goes along its heading). Not while the game's own
+  // camera is on: with the free camera switched on but not used, every bomb flew by the way of the last
+  // step instead of where the stick points on the screen (#84).
+  if (g_step_valid && g_mode != Mode::kGame) {
     g_aim_turn.store(std::remainder(g_step_heading - heading, 2 * kPi));
     g_aim_at.store(now.time_since_epoch().count());
   }
@@ -1796,11 +1798,23 @@ void FreeCameraPadHook(PPCRegister& r1, PPCRegister& r3) {
   };
   const auto now = NowTicks();
   // The right stick aims (bombs): by the player's facing (chosen in testing, 2026-11-21: up =
-  // straight ahead of the player, with any camera); while the left trigger turns the camera it is
+  // straight ahead of the player, with either of our cameras); while the left trigger turns the camera it is
   // 0 above. Only while the game builds its scene (not in menus or loading screens).
   bool right_done = false;
   if (REXCVAR_GET(free_camera_aim_by_facing) && !g_held.load() &&
       Clock::duration(now - g_aim_at.load()) < std::chrono::milliseconds(250)) {
+#if defined(SKYLANDERS_DEVKIT)
+    // For the test of #84: a line for each push of the stick that gets turned.
+    static bool pushed = false;
+    const float x = float(int16_t(rex::memory::load_and_swap<uint16_t>(base + pad + 8)));
+    const float y = float(int16_t(rex::memory::load_and_swap<uint16_t>(base + pad + 10)));
+    const bool push = std::hypot(x, y) > 0.85f * 32767;  // where the game throws (sub_8272FC80)
+    if (push && !pushed) {
+      REXLOG_INFO("Free camera: right stick {:.0f} {:.0f} turned by the facing, {:.0f} degrees", x, y,
+                  g_aim_turn.load() * 180.0f / kPi);
+    }
+    pushed = push;
+#endif
     turn_stick(pad + 8, g_aim_turn.load());
     right_done = true;
   }
