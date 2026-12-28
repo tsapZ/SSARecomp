@@ -574,6 +574,7 @@ SettingsPage ControlsPage() {
        {"", "Off", "Aus"}}));
   // The player menu from here too (its buttons can be switched off).
   page.settings.push_back(skylanders::PlayerMenuSetting());
+  page.settings.push_back(skylanders::PhotoModeButtonsSetting());
   // hooks/gather_hook.cpp (Core of Light #183): listed only with a third player, the only time it acts.
   {
     Setting gather = ButtonSetting(
