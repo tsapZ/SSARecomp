@@ -477,6 +477,11 @@ registers = ["r3"]
 # Free camera: sub_828578E8, the main scene's per-frame build (r4 = the game camera's transform, r5 + 148
 # its field of view), is wrapped with REX_HOOK_RAW in src/hooks/free_camera_hook.cpp (no entry here).
 
+# SSARecomp #88, a Blade Witch pushed out of the arena (src/hooks/blade_witch_hook.cpp, REX_HOOK_RAW, no entry here).
+# sub_826F6370 and sub_826F63E0 are AIBehaviorAttackRanged's rating and start of an attack (vtable 0x820B2D64), sub_8282AB90 is
+# lux::Character's constructor. Found from the witch's fields in a running game: she attacks only whom she sees, and her shield is
+# down only then. The wrapper keeps her place at each attack and puts her back there after 10 s without one, when she was moved.
+
 # SSARecomp #85, a low rail that stops a character above 72 FPS (src/hooks/low_sill_hook.cpp, REX_HOOK_RAW, no entry here).
 # sub_82839378 files a new contact of the physics (r3 = the world, r6 = the contact, r7 and r8 = the two objects) and marks one at
 # a character's foot as a step (contact +60), but only on StaticGround, not on a StaticObj such as the rail of an opened door.
