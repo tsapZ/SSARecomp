@@ -1,5 +1,8 @@
 # Roadmap
 
+This is the plan the port started with, from October 2026. What is being worked on now is on the
+[board](https://github.com/users/tsapZ/projects/1), how far the game is in the [README](../README.md#how-far-it-is).
+
 Where the project stands, what is done, what comes next. Details of every session are in
 [STATUS.md](STATUS.md); each phase is a GitHub milestone. A step only counts as done when it was
 observed in a real build or a real play test, not inferred.
@@ -8,11 +11,11 @@ observed in a real build or a real play test, not inferred.
 
 | Phase | State | Issues | What is left |
 |---|---|---|---|
-| 0 Repository and scaffold | ✅ done | 2/2 | – |
-| 1 Recompile and boot | ✅ done | 3/3 | – |
-| 2 In-game | 🟡 Chapter 1 | 3/5 | the levels after Chapter 1 (#9), the owner's play test (#24) |
-| 3 Portal | 🟡 almost | 4/6 | the real USB portal (#13), two players with two pads (#14) |
-| 4 Menus and polish | 🟡 in progress | 4/8 | upgrades in the details view (#20), adventure packs (#21), ultrawide (#22), installer (#23) |
+| 0 Repository and scaffold | done | 2/2 | – |
+| 1 Recompile and boot | done | 3/3 | – |
+| 2 In-game | so far: Chapter 1 | 3/5 | the levels after Chapter 1 (#9), the owner's play test (#24) |
+| 3 Portal | almost | 4/6 | the real USB portal (#13), two players with two pads (#14) |
+| 4 Menus and polish | in progress | 4/8 | upgrades in the details view (#20), adventure packs (#21), ultrawide (#22), installer (#23) |
 
 **Where we are:** Chapter 1 plays with voices and cutscenes, the emulated portal and the portal
 menu work, the menu opens by itself at the game's portal screens and shows the game's own
@@ -29,12 +32,12 @@ frame rate limit.
 | Then | Play further (#9), ultrawide (#22), installer (#23) | me |
 | After all games | The hub, [Skylanders: Core of Light](https://github.com/tsapZ/SkylandersCoreOfLight) | both |
 
-## Phase 0: repository and scaffold ✅
+## Phase 0: repository and scaffold (done)
 
 - [x] Disc extracted, `default.xex` hash pinned: title `415608AB`, v0.0.0.2 (#1)
 - [x] Scaffold from SwapForceRecomp, same SDK and portal fork branches (#2)
 
-## Phase 1: recompile and boot ✅
+## Phase 1: recompile and boot (done)
 
 - [x] Codegen and build, no config entries needed (#3)
 - [x] Black screen on boot fixed in the SDK (`fix/ring-buffer-reinit`) (#4)
@@ -42,7 +45,7 @@ frame rate limit.
 
 **Done when:** the title screen and the menus come up. Observed 2026-10-20.
 
-## Phase 2: in-game 🟡
+## Phase 2: in-game (in progress)
 
 - [x] Voiced lines no longer stall their cutscene, fixed in the SDK (`fix/xma-stream-end`) (#5)
 - [x] German and the other languages, `auto` by default (#7)
@@ -52,7 +55,7 @@ frame rate limit.
 
 **Done when:** the first levels are played through with a controller.
 
-## Phase 3: portal 🟡
+## Phase 3: portal (in progress)
 
 - [x] Emulated portal: figures read, swapped during play, progress written back (#10)
 - [x] The portal menu opens by itself at "Bitte setze einen Skylander", for player 1 and 2 (#11)
@@ -63,7 +66,7 @@ frame rate limit.
 
 **Done when:** both portals work and two players can play.
 
-## Phase 4: menus and polish 🟡
+## Phase 4: menus and polish (in progress)
 
 - [x] The game's portraits and element symbols in the portal menu (#16)
 - [x] The game's names for magic items and adventure packs (#17)

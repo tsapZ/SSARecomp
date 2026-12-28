@@ -9,13 +9,13 @@ Updated at the end of every session. Only record what a build actually did.
 | Repository | scaffolded from SwapForceRecomp: build, app, portal (emulated, USB, hybrid), portal / player / settings menus, input scripts and test tools; none of its game hooks or archive readers |
 | Game data | disc extracted into `rom/` (1,142 files), `default.xex` hash pinned |
 | Codegen | works: 323 files, no analysis errors, no `config/default.toml` entries needed so far |
-| Boot | ✅ title screen, main menu, save slots, new game, intro movies |
-| In-game | ✅ Chapter 1 (Shattered Island): the opening cutscenes play through with their voices, then the player has control: walking, camera, attacks, mission messages; 30 FPS like the console |
+| Boot | title screen, main menu, save slots, new game, intro movies |
+| In-game | Chapter 1 (Shattered Island): the opening cutscenes play through with their voices, then the player has control: walking, camera, attacks, mission messages; 30 FPS like the console |
 | Picture | the 3D scene is 1120x704 on the 360, stretched to 720p; F4 > Grafik > "Natives 3D-Bild" draws it at 1264x704 (experimental, off by default; 86.0 instead of 86.7 FPS in Chapter 1) |
 | Frame rate | 30 FPS by default as on the console; `frame_rate_limit` (F4 > Bildrate) lets it run as fast as the PC allows (50-91 FPS in Chapter 1 at 1080p, scale 2); cutscenes and walking keep their speed |
 | Audio | works; the game mixes stereo only: center and LFE silent, the rear channels below 1 % in the title, intro and Chapter 1 (measured 2026-10-20 with a temporary per-channel peak log of the guest's 6-channel render frames), so a 5.1 device gets the front pair, as from the console |
-| Portal | ✅ emulated portal: figures are read, shown with their portal card and swapped during play (Spyro for Eruptor); the game writes their progress back to the figure file |
-| Portal menu | ✅ opens by itself on the game's "place a Skylander" screen for player 1 and 2 (or with Guide), lists this game's figures by element with the game's portraits, item names and hats; the portal check on "zu viele Skylander" and "zu viele Spielzeuge"; German with the game |
+| Portal | emulated portal: figures are read, shown with their portal card and swapped during play (Spyro for Eruptor); the game writes their progress back to the figure file |
+| Portal menu | opens by itself on the game's "place a Skylander" screen for player 1 and 2 (or with Guide), lists this game's figures by element with the game's portraits, item names and hats; the portal check on "zu viele Skylander" and "zu viele Spielzeuge"; German with the game |
 | SDK | our fork `tsapZ/rexglue-sdk`, branch `skylanders` (shared with SwapForceRecomp and later games): the rexglue-sdk commit SwapForceRecomp uses plus two fixes, each also on its own branch (`fix/ring-buffer-reinit`, `fix/xma-stream-end`) |
 
 ## 2026-10-20: session log
