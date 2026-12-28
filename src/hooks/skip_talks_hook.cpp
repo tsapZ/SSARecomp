@@ -5,14 +5,14 @@
 // keys of the levels' mission.str strings, matched to the lis/ori constants in the generated code):
 //   sub_8278F7C0  lux::LockCtrl, a talk that holds the player: lockAI, lockPlayer (+69), canSkip (+70),
 //                 ForceIdleWhenUnlock
-//   sub_827C1BD0  a cinematic: ..., neverSkip (+497), alwaysSkip (+498), ...; sub_827C3338, which decides
-//                 whether B skips it, reads both first
+//   sub_827C1BD0  a cinematic (lux::CinemaTrigger): ..., neverSkip (+497), alwaysSkip (+498), ...; its update
+//                 sub_827C79A0 reads both when B is pressed
 // With skip_talks on, each loader runs as it is and then its object is made skippable: canSkip = 1, and
 // neverSkip = 0 / alwaysSkip = 1. Both functions take the object in r3. In Level_027 the option made three
 // talks skippable that weren't (2026-11-16, skip_test.ps1); the opening talk with Hugo already ends on one B.
 // Safe: only flags the game sets per object itself change, to values other objects of the same kind
-// have. The same flags are set again where a scene (sub_827C3338) or a holding talk (sub_82798E58) begins, so the
-// switch counts at once and not only from the next level (a player on Discord, 2026-12-28). Only at the beginning:
+// have. The same flags are set again where a scene (sub_827C6EE0, from its begin sub_827C74B8 or, when it had to
+// wait, from its update) or a holding talk (sub_82798E58) begins, so the switch counts at once and not only from the next level (a player on Discord, 2026-12-28). Only at the beginning:
 // the end of a holding talk (sub_82798DC0) reads canSkip again to take the right lock back (512 or 1).
 //
 // A small camera scene inside a level (a new enemy, a key, a gate that opens: lux::CameraAttachTrigger, the heroic missions
@@ -20,6 +20,8 @@
 // after its first second when +90 is set. But its loader sub_827CF600 sets +90 to 0 for every scene and never looks at the
 // level's own playerSkip. The update gets +90 from the switch; the scene then ends as after its hold time (sub_827D3CC8, the
 // camera goes back, trigFinish is sent). +68 is the camera of the scene that runs, 0 when none does.
+// Not in Level_010b, the last fight: KillBoss_01 to 04 start a camera scene of 6 s and switch three enemy makers on after 2, 3
+// and 4 s, and the scene's end takes them away again. Ended before that, the enemies would come after it and stay.
 //
 // A talk with a text box (Flynn and the others in the hub, Core of Light #321, 2026-12-26) has no such flag: the box's
 // update sub_826C1930 reads A only (it fills the page, held it types faster), and B only as the "no" of a question.
@@ -47,11 +49,17 @@ uint32_t Word(const uint8_t* at) {
 }
 
 // What sub_8220FB98 answers: the weak pointer to the cutscene that runs now {object, count block} still has its object.
-// Set where a cutscene starts (sub_827C3338). The count block's +4 is the number of owners.
+// Set where a cutscene starts. The count block's +4 is the number of owners.
 bool CutsceneRuns(const uint8_t* base) {
   constexpr uint32_t kCutscene = 0x82C4DE64;
   const uint32_t object = Word(base + kCutscene), counts = Word(base + kCutscene + 4);
   return object && counts && int32_t(Word(base + counts + 4)) > 0;
+}
+
+// The last fight (above). The level's name as CRC-32, where_hook.cpp.
+bool InLastFight(const uint8_t* base) {
+  constexpr uint32_t kCurrentLevel = 0x82CA3700 + 12, kLevel010b = 0xAE44665C;
+  return Word(base + kCurrentLevel) == kLevel010b;
 }
 
 }  // namespace
@@ -85,7 +93,7 @@ void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
 extern "C" void __imp__sub_8278F7C0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_827C1BD0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_82798E58(PPCContext& __restrict ctx, uint8_t* base);
-extern "C" void __imp__sub_827C3338(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __imp__sub_827C6EE0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_827D1278(PPCContext& __restrict ctx, uint8_t* base);
 
 REX_HOOK_RAW(sub_8278F7C0) {
@@ -120,7 +128,7 @@ REX_HOOK_RAW(sub_82798E58) {
 // Every frame of a small camera scene's trigger (r3).
 REX_HOOK_RAW(sub_827D1278) {
   uint8_t* trigger = base + ctx.r3.u32;
-  const bool skip = REXCVAR_GET(skip_talks);
+  const bool skip = REXCVAR_GET(skip_talks) && !InLastFight(base);
   if (Word(trigger + 68) && (trigger[90] != 0) != skip) {
     if (skip) REXLOG_INFO("Skip talks: camera scene {:08X} made skippable", ctx.r3.u32);
     trigger[90] = skip ? 1 : 0;
@@ -128,13 +136,13 @@ REX_HOOK_RAW(sub_827D1278) {
   __imp__sub_827D1278(ctx, base);
 }
 
-// A scene begins (r3 as in its loader); it reads both flags first.
-REX_HOOK_RAW(sub_827C3338) {
+// A scene begins (r3 as in its loader).
+REX_HOOK_RAW(sub_827C6EE0) {
   const uint32_t scene = ctx.r3.u32;
   if (REXCVAR_GET(skip_talks) && scene && (base[scene + 497] != 0 || base[scene + 498] == 0)) {
     REXLOG_INFO("Skip talks: scene {:08X} made skippable as it begins", scene);
     base[scene + 497] = 0;
     base[scene + 498] = 1;
   }
-  __imp__sub_827C3338(ctx, base);
+  __imp__sub_827C6EE0(ctx, base);
 }

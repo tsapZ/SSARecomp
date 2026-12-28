@@ -140,6 +140,14 @@ REX_HOOK_RAW(sub_829A8880) {
     // The modifier isn't updated any more now: player 2's slow motion has to end here.
     if (base[modifier + kOn]) call(sub_829A8548, modifier);
   }
+  if (!base[modifier + kBroken]) return;
+  // And the extra players' too, whoever was bitten.
+  for (int s = 0; s < ssarecomp::kExtraSlots; ++s) {
+    if (!shark->extra[s].on) continue;
+    GuestCalls call(ctx, base);
+    AsExtra as(base, modifier, shark->extra[s], s);
+    call(sub_829A8548, modifier);
+  }
 }
 
 REX_HOOK_RAW(sub_829A8718) {
