@@ -2097,6 +2097,16 @@ name = "ExtraPlayersWaggleComes"
 registers = ["r29"]
 jump_address_on_true = 0x8298707C
 
+# 0x8264A5FC in sub_8264A2D0 (the portal manager's update): a Skylander that waits (its word 32) gets the free player
+# slot r29; r25 points at the high byte of its toy number. Found by reading the update (2026-12-28). Safe: true goes to
+# 0x8264A6A0, where the game itself goes with both slots taken; nothing was written yet, and the toy goes on waiting.
+# Only true for a real toy whose owner is player 3 or 4 (extra_players_hook.cpp 51.).
+[[midasm_hook]]
+address = 0x8264A5FC
+name = "ExtraPlayersOwnToy"
+registers = ["r25"]
+jump_address_on_true = 0x8264A6A0
+
 [[midasm_hook]]
 address = 0x82986EA4
 name = "ExtraPlayersWaggleLeaves"

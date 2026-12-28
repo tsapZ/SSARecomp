@@ -274,6 +274,8 @@ class SsarecompApp : public rex::ReXApp {
     ssarecomp::StartPortalPromptWatch(runtime()->memory());
     // Items go on and off the portal only once the player's Skylander is back in the game.
     skylanders::SetGameBusyProvider([] { return ssarecomp::PortalPromptActive(); });
+    // The box "place a Skylander on the Portal of Power": lines 108 to 360 of 1080 (pictures of 2026-12-28).
+    skylanders::SetPromptBox(ssarecomp::PortalPromptActive, 360.0f);
     // Pictures for the portal menu from the game's own UI archive: HUD portraits, element symbols.
     ssarecomp::InstallUiImages(game_data_root_ / "uigameimage.str");
     // Names of magic items and adventure packs from the game's text, in its language.

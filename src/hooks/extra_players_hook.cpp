@@ -2729,6 +2729,28 @@ REX_HOOK_RAW(sub_826454E0) {
   }
 }
 
+// ---- 51. A real toy that is player 3's or 4's ----------------------------------------------------------------------
+// The manager's update gives a Skylander that arrives to the first of its two player slots that is free, whoever put
+// it on: while the game asked player 2 for one, the toy player 4 had asked for from the guest's menu became player 2's
+// (laptop run figwishssa_2, 2026-12-28). At the place where it takes the slot (0x8264A5FC) such a toy is left alone:
+// it stays marked as waiting (32), as with both slots taken, and the hand-over (8.) gives it to its owner. Only for
+// an extra player who joined and has no figure now, and never where the hand-over doesn't run (arenas, main menu).
+namespace {
+int RealToySlot(uint32_t toy) {
+  const std::optional<uint32_t> owner = skylanders::RealToyOwner(uint16_t(toy));
+  for (int s = 0; owner && s < PlayableExtras(); ++s) {
+    if (kExtraUser[s] == *owner) return g_extras[s].joined && ExtraRecord(s) == 0 ? s : -1;
+  }
+  return -1;
+}
+}  // namespace
+bool ExtraPlayersOwnToy(PPCRegister& toy_high) {
+  uint8_t* const base = Base();
+  if (!On() || InArena(base) || InFrontEnd(base)) return false;
+  const uint32_t toy = (uint32_t(base[toy_high.u32]) << 8) | base[toy_high.u32 - 1];
+  return RealToySlot(toy) >= 0;
+}
+
 REX_HOOK_RAW(sub_8264A2D0) {
   const uint32_t mgr = ctx.r3.u32;
   FifthToyBefore(ctx, base, mgr);  // 50.
@@ -2896,6 +2918,7 @@ REX_HOOK_RAW(sub_8264A2D0) {
     // review 2026-12-09: it went to player 3's free slot and waited for his A), else the first one with no figure of
     // his (player 3 first). With every extra player given one it stays "too many" as in the game.
     int slot = g_given[n] ? g_given_slot[n] : -1;
+    if (slot < 0) slot = RealToySlot((uint32_t(base[mgr + 373 + 32 * n]) << 8) | base[mgr + 372 + 32 * n]);  // 51.
     for (int s = 0; s < playable && slot < 0; ++s) {
       if (ExtraRecord(s) == 0 && g_extras[s].joined) slot = s;
     }
