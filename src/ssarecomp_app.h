@@ -203,6 +203,12 @@ class SsarecompApp : public rex::ReXApp {
     // pictures (2026-11-09). The SDK's switch (Xenia Canary's draw_resolution_scale_threshold,
     // D3D12 only); only when nothing set it.
     SetDefaultIfUnset("draw_resolution_scale_threshold", "640");
+    // The mouse attacks as in the other games. There X is the first attack and Y the second, here it is A and X
+    // (tried 2026-12-28 with Spyro: A the fireball, X the charge, Y nothing), so a left click only charged and a right
+    // click did nothing (Core of Light #344). Only while nothing set these keys (F4 > Keyboard).
+    SetDefaultIfUnset("keybind_a", "Semicolon,Space,LMB");
+    SetDefaultIfUnset("keybind_x", "L,RMB");
+    SetDefaultIfUnset("keybind_y", "P");
     // Spyro's Adventure knows only its own figures (later games' figures of the same characters
     // carry their own toy ids too).
     SetDefault("portal_menu_games", "Spyro's Adventure");
