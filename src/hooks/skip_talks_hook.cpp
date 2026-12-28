@@ -11,7 +11,9 @@
 // neverSkip = 0 / alwaysSkip = 1. Both functions take the object in r3. In Level_027 the option made three
 // talks skippable that weren't (2026-11-16, skip_test.ps1); the opening talk with Hugo already ends on one B.
 // Safe: only flags the game sets per object itself change, to values other objects of the same kind
-// have; read when a level loads, so the setting takes effect from the next level.
+// have. The same flags are set again where a scene (sub_827C3338) or a holding talk (sub_82798E58) begins, so the
+// switch counts at once and not only from the next level (a player on Discord, 2026-12-28). Only at the beginning:
+// the end of a holding talk (sub_82798DC0) reads canSkip again to take the right lock back (512 or 1).
 //
 // A talk with a text box (Flynn and the others in the hub, Core of Light #321, 2026-12-26) has no such flag: the box's
 // update sub_826C1930 reads A only (it fills the page, held it types faster), and B only as the "no" of a question.
@@ -29,7 +31,7 @@
 
 REXCVAR_DEFINE_BOOL(skip_talks, false, "Game",
                     "Talks and cutscenes in the levels can always be skipped (the game lets you skip "
-                    "only some); from the next level on")
+                    "only some)")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 
 namespace {
@@ -76,6 +78,8 @@ void SkipTalkBox(PPCRegister& r11, PPCRegister& r31) {
 
 extern "C" void __imp__sub_8278F7C0(PPCContext& __restrict ctx, uint8_t* base);
 extern "C" void __imp__sub_827C1BD0(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __imp__sub_82798E58(PPCContext& __restrict ctx, uint8_t* base);
+extern "C" void __imp__sub_827C3338(PPCContext& __restrict ctx, uint8_t* base);
 
 REX_HOOK_RAW(sub_8278F7C0) {
   const uint32_t talk = ctx.r3.u32;
@@ -94,4 +98,25 @@ REX_HOOK_RAW(sub_827C1BD0) {
     base[scene + 497] = 0;
     base[scene + 498] = 1;
   }
+}
+
+// A holding talk begins (r3 as in its loader).
+REX_HOOK_RAW(sub_82798E58) {
+  const uint32_t talk = ctx.r3.u32;
+  if (REXCVAR_GET(skip_talks) && talk && base[talk + 69] != 0 && base[talk + 70] == 0) {
+    REXLOG_INFO("Skip talks: talk {:08X} made skippable as it begins", talk);
+    base[talk + 70] = 1;
+  }
+  __imp__sub_82798E58(ctx, base);
+}
+
+// A scene begins (r3 as in its loader); it reads both flags first.
+REX_HOOK_RAW(sub_827C3338) {
+  const uint32_t scene = ctx.r3.u32;
+  if (REXCVAR_GET(skip_talks) && scene && (base[scene + 497] != 0 || base[scene + 498] == 0)) {
+    REXLOG_INFO("Skip talks: scene {:08X} made skippable as it begins", scene);
+    base[scene + 497] = 0;
+    base[scene + 498] = 1;
+  }
+  __imp__sub_827C3338(ctx, base);
 }
