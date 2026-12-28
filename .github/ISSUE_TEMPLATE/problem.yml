@@ -59,7 +59,10 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: Report file
+      label: Report file (without it I can't look for the cause)
       description: >-
         This helps the most: it says where you were and which PC and settings you have. In the game press F12 where it
         happens, then F4 > Game > Report a problem. Drag the Skylanders-problem-report .txt file from your desktop here.
+        You can't make one, for example because nothing starts? Write that here instead.
+    validations:
+      required: true
