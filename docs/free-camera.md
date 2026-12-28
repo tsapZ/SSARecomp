@@ -31,7 +31,8 @@ switches to the turned camera. Going back to the game's camera is immediate; the
   along (lower going uphill, higher going downhill).
 - Third person only: widen the view at speed (sprinting, flying).
 - Turn the sticks with the camera, so up goes into the screen; aimed right stick actions (bombs) go
-  by where the player faces.
+  by where the player faces. With the game's own camera they go where the stick points on the screen, as
+  in the game.
 - Give the camera back to the game in talks, cutscenes, mini-games that hold the player, and on
   level changes (third person comes back by itself afterwards), and lean over to the game's own
   shots, such as an enemy's introduction.
