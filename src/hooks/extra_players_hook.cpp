@@ -2734,8 +2734,18 @@ REX_HOOK_RAW(sub_826454E0) {
 // it on: while the game asked player 2 for one, the toy player 4 had asked for from the guest's menu became player 2's
 // (laptop run figwishssa_2, 2026-12-28). At the place where it takes the slot (0x8264A5FC) such a toy is left alone:
 // it stays marked as waiting (32), as with both slots taken, and the hand-over (8.) gives it to its owner. Only for
-// an extra player who joined and has no figure now, and never where the hand-over doesn't run (arenas, main menu).
+// an extra player who joined and has no figure now, and never where the hand-over doesn't run (arenas, main menu). The
+// hand-over also waits for player 1 and player 2 to have a figure. When one of them doesn't come (he left the game), the toy
+// waits kToyWaits and then takes the free place, as without this: the wrong player's, but nobody waits for ever.
 namespace {
+constexpr std::chrono::seconds kToyWaits{20};
+struct WaitingToy {
+  uint32_t toy = 0;
+  HandClock::time_point since{}, last{};
+  bool gone_on = false;
+};
+WaitingToy g_waiting_toy;
+
 int RealToySlot(uint32_t toy) {
   const std::optional<uint32_t> owner = skylanders::RealToyOwner(uint16_t(toy));
   for (int s = 0; owner && s < PlayableExtras(); ++s) {
@@ -2748,7 +2758,19 @@ bool ExtraPlayersOwnToy(PPCRegister& toy_high) {
   uint8_t* const base = Base();
   if (!On() || InArena(base) || InFrontEnd(base)) return false;
   const uint32_t toy = (uint32_t(base[toy_high.u32]) << 8) | base[toy_high.u32 - 1];
-  return RealToySlot(toy) >= 0;
+  if (RealToySlot(toy) < 0) return false;
+  WaitingToy& w = g_waiting_toy;
+  const HandClock::time_point now = HandClock::now();
+  // Asked every frame while it waits with a place free; a pause in that is a new wait.
+  if (w.toy != toy || now - w.last > std::chrono::seconds(1)) w = {toy, now, now, false};
+  w.last = now;
+  if (now - w.since < kToyWaits) return true;
+  if (!w.gone_on) {
+    w.gone_on = true;
+    REXLOG_INFO("Extra players: the real toy {} waited {} s for player 1 or 2; it takes their free place", toy,
+                kToyWaits.count());
+  }
+  return false;
 }
 
 REX_HOOK_RAW(sub_8264A2D0) {

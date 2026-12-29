@@ -47,7 +47,8 @@ using namespace ssarecomp::guest;  // Load, Store, LoadF, StoreF
 constexpr uint32_t kEntity = 12, kAttributes = 284, kNameText = 20, kPlace = 52;
 constexpr double kStuck = 10.0;      // two attacks missed; a player saw her come back by herself after 10 to 20 seconds
 constexpr float kMoved = 3.0f;       // about her own width: turning and small pushes on the spot don't count
-constexpr float kStill = 0.05f;      // per look
+constexpr double kLook = 0.5;         // standing still is seen over half a second, the same at every frame rate
+constexpr float kStill = 0.25f;      // in that time
 constexpr float kAboveFloor = 0.5f;  // she falls the rest, as after a push
 
 struct Place {
@@ -55,7 +56,7 @@ struct Place {
 };
 struct Witch {
   Place attacked, last;
-  double waited = 0;
+  double waited = 0, looked = 0;  // without an attack; since `last` was taken
   std::chrono::steady_clock::time_point seen;
 };
 // By the character's address, from its first attack until another character is made there. The AI's updates and the
@@ -86,7 +87,7 @@ REX_HOOK_RAW(sub_826F63E0) {
     if (const uint32_t entity = Load(base, character + kEntity)) {
       Witch& witch = g_witches[character];
       witch.attacked = witch.last = PlaceOf(base, entity);
-      witch.waited = 0;
+      witch.waited = witch.looked = 0;
       witch.seen = std::chrono::steady_clock::now();
     }
   }
@@ -104,11 +105,16 @@ REX_HOOK_RAW(sub_826F6370) {
   if (!entity) return;
   const auto now = std::chrono::steady_clock::now();
   // The pause menu and a loading screen don't count.
-  witch.waited += std::min(std::chrono::duration<double>(now - witch.seen).count(), 0.25);
+  const double passed = std::min(std::chrono::duration<double>(now - witch.seen).count(), 0.25);
+  witch.waited += passed;
+  witch.looked += passed;
   witch.seen = now;
   const Place here = PlaceOf(base, entity);
-  if (Apart(here, witch.last) > kStill) witch.waited = 0;
-  witch.last = here;
+  if (witch.looked >= kLook) {
+    if (Apart(here, witch.last) > kStill) witch.waited = 0;
+    witch.last = here;
+    witch.looked = 0;
+  }
   if (witch.waited < kStuck || Apart(here, witch.attacked) < kMoved) return;
 #if defined(SKYLANDERS_DEVKIT)
   if (!REXCVAR_GET(blade_witch_back)) return;

@@ -37,6 +37,7 @@
 #include "game/ui_images.h"
 #include "dev/gpu_diagnostics.h"
 #include "localization.h"
+#include "portal/key_binds.h"
 #include "portal_rex/achievements_ui.h"
 #include "portal_rex/closing.h"
 #include "portal_rex/discord_presence.h"
@@ -205,10 +206,23 @@ class SsarecompApp : public rex::ReXApp {
     SetDefaultIfUnset("draw_resolution_scale_threshold", "640");
     // The mouse attacks as in the other games. There X is the first attack and Y the second, here it is A and X
     // (tried 2026-12-28 with Spyro: A the fireball, X the charge, Y nothing), so a left click only charged and a right
-    // click did nothing (Core of Light #344). Only while nothing set these keys (F4 > Keyboard).
-    SetDefaultIfUnset("keybind_a", "Semicolon,Space,LMB");
-    SetDefaultIfUnset("keybind_x", "L,RMB");
-    SetDefaultIfUnset("keybind_y", "P");
+    // click did nothing (Core of Light #344). Rows the settings file names stay; the others get no click twice.
+    {
+      namespace binds = skylanders::portal::key_binds;
+      const auto from_file = [](const char* row) -> std::optional<std::string> {
+        if (rex::cvar::GetFlagSource(row) == rex::cvar::Source::kDefault) return std::nullopt;
+        return rex::cvar::GetFlagByName(row);
+      };
+      const binds::AttackRows rows =
+          binds::SpyroRows({from_file("keybind_a"), from_file("keybind_x"), from_file("keybind_y")});
+      SetDefaultIfUnset("keybind_a", *rows.a);
+      SetDefaultIfUnset("keybind_x", *rows.x);
+      SetDefaultIfUnset("keybind_y", *rows.y);
+      // Delete and "Reset all keys" on that page, and the launcher's list of settings.
+      skylanders::SetKeyDefault("keybind_a", std::string(binds::kSpyroA));
+      skylanders::SetKeyDefault("keybind_x", std::string(binds::kSpyroX));
+      skylanders::SetKeyDefault("keybind_y", std::string(binds::kSpyroY));
+    }
     // Spyro's Adventure knows only its own figures (later games' figures of the same characters
     // carry their own toy ids too).
     SetDefault("portal_menu_games", "Spyro's Adventure");
