@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing! The report from Core of Light helps most: **LB** (the launcher's settings) > **Report a problem**, or the question after a crash. It is one text file on your desktop, with your Windows user name taken out. Drag it into the last field.
+        Thanks for testing! A report helps most. In the game: F4 > Game > **Report a problem** puts one ZIP on your desktop, with the logs, your settings and pictures of the last 20 seconds. If the game doesn't start any more: Core of Light, **LB** (the launcher's settings) > **Updates and help** > **Report a problem**, or the question after a crash, makes a text file. Your Windows user name is taken out of the texts. Drag the file into the last field as it is.
   - type: dropdown
     id: game
     attributes:
@@ -62,7 +62,7 @@ body:
       label: Report file (without it I can't look for the cause)
       description: >-
         This helps the most: it says where you were and which PC and settings you have. In the game press F12 where it
-        happens, then F4 > Game > Report a problem. Drag the Skylanders-problem-report .txt file from your desktop here.
+        happens, then F4 > Game > Report a problem. Drag the ZIP from your desktop here (or Core of Light's Skylanders-problem-report .txt file).
         You can't make one, for example because nothing starts? Write that here instead.
     validations:
       required: true
