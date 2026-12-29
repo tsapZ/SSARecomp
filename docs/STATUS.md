@@ -1030,3 +1030,7 @@ above and docs/roadmap.md.
 ## 2026-12-27: shared libraries
 
 - Game mode switches with random Soul Gems and Adventure Packs, photo mode in all six games, safer figure saves
+
+## 2026-12-28: rumble above 60 FPS
+
+- The controller rumbles as long at 120 or 240 FPS as at 60 (rumble_time_hook.cpp). The game counted every frame as a 60th of a second.

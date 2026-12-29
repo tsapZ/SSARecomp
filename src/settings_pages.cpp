@@ -386,6 +386,7 @@ SettingsPage GamePage() {
   }
   language.restart = true;
   page.settings.push_back(language);
+  page.settings.push_back(skylanders::MenuLanguageSetting());  // our menus in French also without a French disc
   Setting intro{"skip_intro", "Skip logos", "Logos \xC3\xBC" "berspringen",
                 "Skips the Activision, XPEC and Toys for Bob logo videos and the legal notice at "
                 "start-up.",
@@ -402,10 +403,10 @@ SettingsPage GamePage() {
   page.settings.push_back({"skip_talks", "Skip dialogue with B",
                            "Dialoge mit B \xC3\xBC" "berspringen",
                            "B skips all dialogue and cutscenes in the levels, even those the game "
-                           "doesn't let you skip. Takes effect from the next level on.",
+                           "doesn't let you skip.",
                            "B \xC3\xBC" "berspringt jedes Gespr\xC3\xA4" "ch und jede Zwischensequenz in "
                            "den Leveln, auch die, die das Spiel sonst nicht \xC3\xBC" "berspringen "
-                           "l\xC3\xA4" "sst. Ab dem n\xC3\xA4" "chsten Level."});
+                           "l\xC3\xA4" "sst."});
   page.settings.push_back(skylanders::MovieSkipSetting());
   page.settings.push_back(skylanders::AchievementsSetting());
   page.settings.push_back(skylanders::DiscordPresenceSetting());

@@ -70,6 +70,16 @@ address = 0x828924E0
 name = "SceneGridRowsHook"
 registers = ["r8", "r10"]
 
+# 0x82892800 is stw r9,80(r30) in sub_82892798, which gives the sun's object (0x82BC07D0) the depth picture its two workers
+# read: r9 is the picture's address, just locked. The workers need that picture back from the graphics card, and its place in
+# memory moves with the scene's size (0x19bc0000 at 1120x704, 0x19a80000 at 1264x704; SSARecomp #87: shadows that end in
+# squares at 1024x576). SunDepthAddressHook (src/hooks/scene_size_hook.cpp) hands the address to readback_resolve_addresses.
+# Found by following the pointer sub_828917F8 gives the workers. Safe: it only reads r9.
+[[midasm_hook]]
+address = 0x82892800
+name = "SunDepthAddressHook"
+registers = ["r9"]
+
 # 0x82892528 and 0x82892550 are stw r4,252(r31) and stw r8,304(r31) in the same function: the sun
 # grid's rows split between its two worker threads (rows / 2 in r4, the rest in r8; r5 / r10 hold the
 # rows). With the 40-column grid the hooks give each worker a multiple of 16 cells (10 / 12 rows): a
@@ -2174,6 +2184,14 @@ registers = ["r8"]
 address = 0x828534A8
 name = "SaveDeviceAskedHook"
 registers = ["r31"]
+
+# The rumble's length (2026-12-28, rumble_time_hook.cpp has the whole story). sub_82853F40 is called once per frame for a pad
+# that rumbles (r31) and adds 1/60 s to its time: 0x82854038 is that fadds, f0 the 1/60 s loaded two instructions before. Found by
+# looking up every use of the constant 1/60. Safe: f0 is used by this one instruction only, and the hook only makes it smaller.
+[[midasm_hook]]
+address = 0x82854038
+name = "RumbleStepHook"
+registers = ["f0", "r31"]
 
 # The sign-in screen that never closes (2026-12-26, save_device_hook.cpp). When somebody signed in, sub_82805CC8 empties the
 # game's queue of system notices (loop at 0x82805F4C) and keeps of a "screen closed" in there only the pause byte +5268, not
