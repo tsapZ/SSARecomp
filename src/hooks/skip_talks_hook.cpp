@@ -19,7 +19,9 @@
 // have about 140 of them; a player on Discord, 2026-12-28) has the way too: its update sub_827D1278 lets the skip button end it
 // after its first second when +90 is set. But its loader sub_827CF600 sets +90 to 0 for every scene and never looks at the
 // level's own playerSkip. The update gets +90 from the switch; the scene then ends as after its hold time (sub_827D3CC8, the
-// camera goes back, trigFinish is sent). +68 is the camera of the scene that runs, 0 when none does.
+// camera goes back, trigFinish is sent). +68 is the camera of the scene that runs, 0 when none does. Its first second is the
+// camera on its way there, a press in it was lost (the same player, 2026-12-29): kSceneWait leaves 0.3 s of it. sub_827D3CC8 takes
+// a camera that is still on its way (+140 = 0) as well as one that has arrived (2), and sends it back from where it is.
 // Not in Level_010b, the last fight: KillBoss_01 to 04 start a camera scene of 6 s and switch three enemy makers on after 2, 3
 // and 4 s, and the scene's end takes them away again. Ended before that, the enemies would come after it and stay.
 //
@@ -29,6 +31,7 @@
 // at before the end (0x826C20FC: not 0 = no answer, +12 = 1, the box closes, its sound stops and its callback runs as
 // after A on the last page). SkipTalkBox answers there for B pressed; see config/default.toml.
 
+#include <bit>
 #include <cstdint>
 
 #include <rex/cvar.h>
@@ -55,6 +58,17 @@ bool CutsceneRuns(const uint8_t* base) {
   const uint32_t object = Word(base + kCutscene), counts = Word(base + kCutscene + 4);
   return object && counts && int32_t(Word(base + counts + 4)) > 0;
 }
+
+float Number(const uint8_t* at) { return std::bit_cast<float>(Word(at)); }
+
+void PutNumber(uint8_t* at, float value) {
+  const uint32_t word = std::bit_cast<uint32_t>(value);
+  for (int i = 0; i < 4; ++i) at[i] = uint8_t(word >> (24 - 8 * i));
+}
+
+// A small camera scene listens to the button once its clock (+128, 0 when none runs) is past 1 s. It starts here instead, so
+// 0.3 s are left: an attack with B in the moment a scene begins does not end it.
+constexpr float kSceneWait = 0.7f;
 
 // The last fight (above). The level's name as CRC-32, where_hook.cpp.
 bool InLastFight(const uint8_t* base) {
@@ -133,6 +147,7 @@ REX_HOOK_RAW(sub_827D1278) {
     if (skip) REXLOG_INFO("Skip talks: camera scene {:08X} made skippable", ctx.r3.u32);
     trigger[90] = skip ? 1 : 0;
   }
+  if (skip && Word(trigger + 68) && Number(trigger + 128) < kSceneWait) PutNumber(trigger + 128, kSceneWait);
   __imp__sub_827D1278(ctx, base);
 }
 
