@@ -24,6 +24,8 @@
 #include <rex/memory/utils.h>
 #include <rex/ppc/context.h>
 
+#include "hooks/sound_end_hook.h"
+
 #if defined(SKYLANDERS_DEVKIT)
 REXCVAR_DEFINE_INT32(loop_sound_lose, 0, "Extras", "Test: every n-th stop of a looping sound is lost");
 #endif
@@ -144,6 +146,7 @@ REX_HOOK_RAW(sub_828657E0) {
     std::lock_guard lock(g_mutex);
     g_live.erase(id);
   }
+  if (ssarecomp::SoundBlockGone(base, ctx.r3.u32, ctx.r4.u32)) return;
   __imp__sub_828657E0(ctx, base);
 }
 
