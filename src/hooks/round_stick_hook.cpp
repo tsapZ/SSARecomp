@@ -9,7 +9,8 @@
 //
 // So the left stick's two values get the length the stick was really pushed by: 0.25 is still nothing, all the way is 1.
 // Safe: only the length changes, never the direction, only upwards and never above 1. A push along one axis, and a pad (or the
-// keyboard) that already gives 1 on both axes, stay as they are.
+// keyboard) that already gives 1 on both axes, stay as they are. In between it grows with the smaller of the two axes: a jump
+// where that axis leaves its 0.25 (0.87 to 0.95 at once) would have had Boomer change between walking and running there.
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +30,7 @@ namespace {
 constexpr uint32_t kLeftX = 156, kLeftY = 160;  // the pad object's left stick after sub_82898940, -1 to 1
 constexpr float kDeadzone = 0.25f;              // the game's own, per axis (sub_82854210 sets it)
 constexpr float kFull = 0.97f;                  // sticks rarely reach the very end all the way round
+constexpr float kWhole = 0.25f;                 // the smaller axis (after the deadzone) from which on it counts whole
 
 float Float(uint8_t* base, uint32_t a) { return rex::memory::load_and_swap<float>(base + a); }
 
@@ -39,7 +41,9 @@ void MakeRound(uint8_t* base, uint32_t pad) {
   if (!(length > 0.0f && length < 1.0f)) return;
   const auto raw = [](float v) { return std::fabs(v) * (1.0f - kDeadzone) + kDeadzone; };
   const float pushed = std::hypot(raw(x), raw(y));
-  const float want = std::min((pushed - kDeadzone) / (kFull - kDeadzone), 1.0f);
+  const float round = std::min((pushed - kDeadzone) / (kFull - kDeadzone), 1.0f);
+  const float share = std::min(std::min(std::fabs(x), std::fabs(y)) / kWhole, 1.0f);
+  const float want = length + (round - length) * share;
   if (!(want > length)) return;
   rex::memory::store_and_swap<float>(base + pad + kLeftX, x * want / length);
   rex::memory::store_and_swap<float>(base + pad + kLeftY, y * want / length);
