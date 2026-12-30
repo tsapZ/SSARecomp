@@ -77,6 +77,7 @@ set(SSARECOMP_SOURCES
     src/hooks/extra_seats.cpp
     src/hooks/scene_players_hook.cpp
     src/hooks/rides_hook.cpp
+    src/hooks/round_stick_hook.cpp
     src/hooks/rumble_time_hook.cpp
     src/hooks/drill_rocks_hook.cpp
     src/hooks/shark_heal_hook.cpp
