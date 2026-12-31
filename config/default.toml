@@ -489,6 +489,11 @@ registers = ["r3"]
 # without the mark for a wall. The wrapper sets that same mark for a contact at most 0.15 above the foot, against the side of
 # something without a body; at 60 FPS and below it returns at once, so the game stays as it was.
 
+# SSARecomp #97, a leaping attack throws the Skylander up at rocks and stairs (src/hooks/leap_flight_hook.cpp, REX_HOOK_RAW, no
+# entry here). sub_82840558 gives a character's body its speed for a physics step (r3 = its physics object: +12 the entity, +164 the
+# body, +484 its contacts). Found from the walking code as above and by logging each step of a leap. The wrapper takes a player's
+# speed up away in the step in which it leaves a slope, only when that slope alone can have given it.
+
 # Photo mode (F1, F4 > Camera; src/hooks/free_camera_hook.cpp, no entries here either). Its camera goes in at the same
 # wrapper of sub_828578E8. The game's time stops with the word at 0x82C7CDB4 (+148 of the engine object 0x82C7CD20, which
 # sub_82856AA8 returns): the frame's update sub_827F6850 and about 70 other functions take a step of 0 while it isn't 0.
