@@ -70,7 +70,9 @@ set(SSARECOMP_SOURCES
     src/hooks/extra_players_hook.cpp
     src/hooks/flip_the_script_hook.cpp
     src/hooks/loop_sound_hook.cpp
+    src/hooks/homing_time_hook.cpp
     src/hooks/low_sill_hook.cpp
+    src/hooks/step_share_hook.cpp
     src/hooks/blade_witch_hook.cpp
     src/hooks/sound_end_hook.cpp
     src/hooks/cannon_seats_hook.cpp

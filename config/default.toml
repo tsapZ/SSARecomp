@@ -513,6 +513,26 @@ address = 0x827ED220
 name = "CameraMemberHook"
 registers = ["r9", "r11"]
 
+# The three kinds of guidance in sub_8266F2B8 that steer per step and not per second: 0x8266FA20 is right after lfs f29,20(r27),
+# the weapon's turnRate taken as degrees per step; 0x826704F0 and 0x826706C4 are right after lfs f1,108(r10), the constant 4.0 as
+# the speed added towards the target. f26 holds the step's seconds in all three (fmr f26,f1 at the function's start; the kinds
+# branch off before anything else uses it). Found while reading the function for SSARecomp #93. src/hooks/homing_time_hook.cpp
+# scales the value by the step's length against 1/30 s. Safe: the same value at 30 FPS, never a larger one.
+[[midasm_hook]]
+address = 0x8266FA20
+name = "HomingTurnStepHook"
+registers = ["f29", "f26"]
+
+[[midasm_hook]]
+address = 0x826704F0
+name = "HomingPullStepHook"
+registers = ["f1", "f26"]
+
+[[midasm_hook]]
+address = 0x826706C4
+name = "HomingPullStepHook"
+registers = ["f1", "f26"]
+
 # SSARecomp #85, a low rail that stops a character above 72 FPS (src/hooks/low_sill_hook.cpp, REX_HOOK_RAW, no entry here).
 # sub_82839378 files a new contact of the physics (r3 = the world, r6 = the contact, r7 and r8 = the two objects) and marks one at
 # a character's foot as a step (contact +60), but only on StaticGround, not on a StaticObj such as the rail of an opened door.
@@ -2248,3 +2268,18 @@ registers = ["f0", "r31"]
 address = 0x82805F64
 name = "SigninScreenOffHook"
 registers = ["r11", "r27"]
+
+# Shares per step, src/hooks/step_share_hook.cpp. 0x826ED2B4 is fmuls f13,f29,f0 in sub_826EC840 (the walking code): with the stick let go
+# the pull between two players too far apart (f29, +912) gets x 0.85 (f0) in each step; f24 = the step's seconds. 0x8274FD8C comes
+# right after sub_8274FB38 has loaded 0.1 (f23) and 0.9 (f21), its parts of the new and the old place of what follows the player;
+# f19 = the step's seconds. Found by reading the code for steps without seconds. Safe: the registers hold these constants for
+# nothing else, and at 30 FPS they stay as they are.
+[[midasm_hook]]
+address = 0x826ED2B4
+name = "TetherPullHook"
+registers = ["f0", "f24"]
+
+[[midasm_hook]]
+address = 0x8274FD8C
+name = "FollowPlayerHook"
+registers = ["f21", "f23", "f19"]
