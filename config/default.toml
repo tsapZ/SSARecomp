@@ -482,12 +482,77 @@ registers = ["r3"]
 # lux::Character's constructor. Found from the witch's fields in a running game: she attacks only whom she sees, and her shield is
 # down only then. The wrapper keeps her place at each attack and puts her back there after 10 s without one, when she was moved.
 
+# 0x8266FD28 is fmuls f27,f0,f26 in sub_8266F2B8, a projectile's guidance (lux::Projectile, vtable 0x820B8B7C, from its update
+# sub_826728E8): f0 is the weapon's turnRate in degrees per second, f26 the seconds since the last step, f27 the largest turn now.
+# Found from the guidance records in global.str, whose kinds this function compares. The hook gives Drill Sergeant's five small
+# rockets a rate they can reach a target with (3 on the disc, the other weapons of this kind have 48 to 128). Safe: only that
+# one value changes, and no other weapon has it. SSARecomp #93, src/hooks/drill_rockets_hook.cpp.
+[[midasm_hook]]
+address = 0x8266FD28
+name = "DrillRocketTurnHook"
+registers = ["f0"]
+
+# SSARecomp #94, the camera stays with Stealth Elf while her decoy is out (src/hooks/camera_decoy_hook.cpp). sub_827ED4A8 adds up
+# the places of the members of lux::PlayerCentroid, which the camera looks at. 0x827ED64C is right after rlwinm r9,r10,1,31,31,
+# the top bit of the word +96 of the member's entity (r11): set, the member is neither added nor counted. Found by reading the
+# members from memory while the decoy stood (two members, the middle between them). The same question stands in the function's second
+# loop (0x827ED8E4, the one the hub takes) and in its sister sub_827ED170 (0x827ED220). Safe: the hook only sets that answer for a
+# member that is no player's and has the name of a player's Skylander, the way the game leaves a member out itself.
+[[midasm_hook]]
+address = 0x827ED64C
+name = "CameraMemberHook"
+registers = ["r9", "r11"]
+
+[[midasm_hook]]
+address = 0x827ED8E4
+name = "CameraMemberHook"
+registers = ["r9", "r11"]
+
+[[midasm_hook]]
+address = 0x827ED220
+name = "CameraMemberHook"
+registers = ["r9", "r11"]
+
+# The three kinds of guidance in sub_8266F2B8 that steer per step and not per second: 0x8266FA20 is right after lfs f29,20(r27),
+# the weapon's turnRate taken as degrees per step; 0x826704F0 and 0x826706C4 are right after lfs f1,108(r10), the constant 4.0 as
+# the speed added towards the target. f26 holds the step's seconds in all three (fmr f26,f1 at the function's start; the kinds
+# branch off before anything else uses it). Found while reading the function for SSARecomp #93. src/hooks/homing_time_hook.cpp
+# scales the value by the step's length against 1/30 s. Safe: the same value at 30 FPS, never a larger one.
+[[midasm_hook]]
+address = 0x8266FA20
+name = "HomingTurnStepHook"
+registers = ["f29", "f26"]
+
+[[midasm_hook]]
+address = 0x826704F0
+name = "HomingPullStepHook"
+registers = ["f1", "f26"]
+
+[[midasm_hook]]
+address = 0x826706C4
+name = "HomingPullStepHook"
+registers = ["f1", "f26"]
+
+# SSARecomp #98, every teleporter dead after a level was left while a giant spider's silk pulled. 0x828CB378 is the destructor of
+# lux::SpyroSpiderPullSilk (table 0x820B1218), 0x828CB390 the instruction after mr r31,r3: r31 the component, all of it still
+# there. Found from what lux::SpyroTeleportTrigger's sub_829491E0 asks before it does anything: the byte 0x82BB4D29, which only
+# this class writes. src/hooks/spider_silk_hook.cpp takes it back when a pull was going. Safe: reads one word, writes one byte.
+[[midasm_hook]]
+address = 0x828CB390
+name = "SpiderSilkGoneHook"
+registers = ["r31"]
+
 # SSARecomp #85, a low rail that stops a character above 72 FPS (src/hooks/low_sill_hook.cpp, REX_HOOK_RAW, no entry here).
 # sub_82839378 files a new contact of the physics (r3 = the world, r6 = the contact, r7 and r8 = the two objects) and marks one at
 # a character's foot as a step (contact +60), but only on StaticGround, not on a StaticObj such as the rail of an opened door.
 # Found from the walking code (sub_826EBB78, lux::Character +408) over the character's drive (sub_82840558), which takes a contact
 # without the mark for a wall. The wrapper sets that same mark for a contact at most 0.15 above the foot, against the side of
 # something without a body; at 60 FPS and below it returns at once, so the game stays as it was.
+
+# SSARecomp #97, a leaping attack throws the Skylander up at rocks and stairs (src/hooks/leap_flight_hook.cpp, REX_HOOK_RAW, no
+# entry here). sub_82840558 gives a character's body its speed for a physics step (r3 = its physics object: +12 the entity, +164 the
+# body, +484 its contacts). Found from the walking code as above and by logging each step of a leap. The wrapper takes a player's
+# speed up away in the step in which it leaves a slope, only when that slope alone can have given it.
 
 # Photo mode (F1, F4 > Camera; src/hooks/free_camera_hook.cpp, no entries here either). Its camera goes in at the same
 # wrapper of sub_828578E8. The game's time stops with the word at 0x82C7CDB4 (+148 of the engine object 0x82C7CD20, which
