@@ -492,6 +492,16 @@ address = 0x8266FD28
 name = "DrillRocketTurnHook"
 registers = ["f0"]
 
+# SSARecomp #94, the camera stays with Stealth Elf while her decoy is out (src/hooks/camera_decoy_hook.cpp). sub_827ED4A8 adds up
+# the places of the members of lux::PlayerCentroid, which the camera looks at. 0x827ED64C is right after rlwinm r9,r10,1,31,31,
+# the top bit of the word +96 of the member's entity (r11): set, the member is neither added nor counted. Found by reading the
+# members from memory while the decoy stood (two members, the middle between them). Safe: the hook only sets that answer for a
+# member that is no player's and has the name of a player's Skylander, the way the game leaves a member out itself.
+[[midasm_hook]]
+address = 0x827ED64C
+name = "CameraMemberHook"
+registers = ["r9", "r11"]
+
 # SSARecomp #85, a low rail that stops a character above 72 FPS (src/hooks/low_sill_hook.cpp, REX_HOOK_RAW, no entry here).
 # sub_82839378 files a new contact of the physics (r3 = the world, r6 = the contact, r7 and r8 = the two objects) and marks one at
 # a character's foot as a step (contact +60), but only on StaticGround, not on a StaticObj such as the rail of an opened door.
