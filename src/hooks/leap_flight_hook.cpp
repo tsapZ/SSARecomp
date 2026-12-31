@@ -9,8 +9,10 @@
 // So when the ground ends, a player's Skylander loses the speed up that a slope gave it, and falls from there. sub_82840558 gives a
 // character's body its speed for each physics step (r3 = the character's physics object: +12 the entity, +164 the body, whose first
 // word leads to the speed at +160, +164, +168, as sub_82146918 reads and sub_82146E08 writes it; +484 its contact pairs). Safe: only
-// for a speed up that fits the steepest slope it touched on this climb (the last touch is often a rock's level edge). A bounce pad, an updraught or an enemy's blow gives more than
-// a flat floor could, so those stay as they are.
+// for a speed up that fits the steepest slope it touched on this climb (the last touch is often a rock's level edge).
+// A bounce pad, an updraught or an enemy's blow gives more than a flat floor could, so those stay as they are. The slope's share
+// is reckoned with the speed along the ground after the step, which has lost some to the climb: at 30 FPS 13.8 up were seen
+// where 10.6 came out (at 240 at most 1.1 times), so half as much again still counts as the slope's.
 
 #include <algorithm>
 #include <cmath>
@@ -85,7 +87,7 @@ REX_HOOK_RAW(sub_82840558) {
     float most = 0;
     if (Touches(base, object, LoadF(base, speed), LoadF(base, speed + 4), most)) {
       climb.slope = std::max(up > kLeast ? climb.slope : 0.0f, most);
-      climb.rising = up > kLeast && up < 1.2f * climb.slope + 1.0f;
+      climb.rising = up > kLeast && up < 1.5f * climb.slope + 1.0f;
     } else {
       if (climb.rising && up > 0) StoreF(base, speed + 8, 0.0f);
 #if defined(SKYLANDERS_DEVKIT)
