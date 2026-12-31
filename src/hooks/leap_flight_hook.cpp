@@ -9,8 +9,10 @@
 // So when the ground ends, a player's Skylander loses the speed up that a slope gave it, and falls from there. sub_82840558 gives a
 // character's body its speed for each physics step (r3 = the character's physics object: +12 the entity, +164 the body, whose first
 // word leads to the speed at +160, +164, +168, as sub_82146918 reads and sub_82146E08 writes it; +484 its contact pairs). Safe: only
-// for a speed up that fits the slope it touched in the step before. A bounce pad, an updraught or an enemy's blow gives more than
-// a flat floor could, so those stay as they are.
+// for a speed up that fits the steepest slope it touched on this climb (the last touch is often a rock's level edge).
+// A bounce pad, an updraught or an enemy's blow gives more than a flat floor could, so those stay as they are. The slope's share
+// is reckoned with the speed along the ground after the step, which has lost some to the climb: at 30 FPS 13.8 up were seen
+// where 10.6 came out (at 240 at most 1.1 times), so half as much again still counts as the slope's.
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +20,7 @@
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
+#include <rex/logging.h>
 #include <rex/ppc/context.h>
 
 #include "hooks/extra_seats.h"
@@ -35,6 +38,7 @@ constexpr float kLeast = 3.0f;             // units a second: walking up a stair
 
 struct Climb {
   uint32_t object;  // the physics object
+  float slope;      // the most speed up the slopes could give it since it last went up less than kLeast
   bool rising;      // its last step went up along something it touched
 };
 Climb g_climbs[4] = {};
@@ -77,15 +81,20 @@ REX_HOOK_RAW(sub_82840558) {
   const int player = body && entity && REXCVAR_GET(leap_stays_down) ? PlayerOf(base, entity) : -1;
   if (player >= 0) {
     Climb& climb = g_climbs[player];
-    if (climb.object != object) climb = {object, false};
+    if (climb.object != object) climb = {object, 0, false};
     const uint32_t speed = Load(base, body) + 160;
     const float up = LoadF(base, speed + 8);
     float most = 0;
     if (Touches(base, object, LoadF(base, speed), LoadF(base, speed + 4), most)) {
-      climb.rising = up > kLeast && up < 1.2f * most + 1.0f;
-    } else if (climb.rising) {
-      if (up > 0) StoreF(base, speed + 8, 0.0f);
+      climb.slope = std::max(up > kLeast ? climb.slope : 0.0f, most);
+      climb.rising = up > kLeast && up < 1.5f * climb.slope + 1.0f;
+    } else {
+      if (climb.rising && up > 0) StoreF(base, speed + 8, 0.0f);
+#if defined(SKYLANDERS_DEVKIT)
+      if (up > kLeast) REXLOG_INFO("Leap flight: up {:.1f}, slope {:.1f}{}", up, climb.slope, climb.rising ? ", held" : "");
+#endif
       climb.rising = false;
+      climb.slope = 0;
     }
   }
   __imp__sub_82840558(ctx, base);
