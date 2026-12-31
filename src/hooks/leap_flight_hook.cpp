@@ -10,7 +10,8 @@
 // character's body its speed for each physics step (r3 = the character's physics object: +12 the entity, +164 the body, whose first
 // word leads to the speed at +160, +164, +168, as sub_82146918 reads and sub_82146E08 writes it; +484 its contact pairs). Safe: only
 // for a speed up that fits the steepest slope it touched on this climb (the last touch is often a rock's level edge).
-// A bounce pad, an updraught or an enemy's blow gives more than a flat floor could, so those stay as they are. The slope's share
+// A bounce pad, an updraught or an enemy's blow gives more than a flat floor could, so those stay as they are. A wall, a pad's rim or
+// another Skylander (steeper than 84 degrees) counts as no slope: beside one, a pad's throw would look like its doing. The slope's share
 // is reckoned with the speed along the ground after the step, which has lost some to the climb: at 30 FPS 13.8 up were seen
 // where 10.6 came out (at 240 at most 1.1 times), so half as much again still counts as the slope's.
 
@@ -65,7 +66,7 @@ bool Touches(uint8_t* base, uint32_t object, float x, float y, float& most) {
         const float sign = first ? 1.0f : -1.0f;
         const float up = sign * LoadF(base, pair + 56);
         const float along = -sign * (x * LoadF(base, pair + 48) + y * LoadF(base, pair + 52));
-        if (along > 0) most = std::max(most, up > 0.1f ? along / up : 1000.0f);
+        if (along > 0 && up > 0.1f) most = std::max(most, along / up);
       }
       pair = Load(base, pair + (first ? 460 : 464));
     }
