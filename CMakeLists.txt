@@ -72,7 +72,6 @@ set(SSARECOMP_SOURCES
     src/hooks/loop_sound_hook.cpp
     src/hooks/homing_time_hook.cpp
     src/hooks/low_sill_hook.cpp
-    src/hooks/step_share_hook.cpp
     src/hooks/leap_flight_hook.cpp
     src/hooks/blade_witch_hook.cpp
     src/hooks/sound_end_hook.cpp

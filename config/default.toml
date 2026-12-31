@@ -2273,18 +2273,3 @@ registers = ["f0", "r31"]
 address = 0x82805F64
 name = "SigninScreenOffHook"
 registers = ["r11", "r27"]
-
-# Shares per step, src/hooks/step_share_hook.cpp. 0x826ED2B4 is fmuls f13,f29,f0 in sub_826EC840 (the walking code): with the stick let go
-# the pull between two players too far apart (f29, +912) gets x 0.85 (f0) in each step; f24 = the step's seconds. 0x8274FD8C comes
-# right after sub_8274FB38 has loaded 0.1 (f23) and 0.9 (f21), its parts of the new and the old place of what follows the player;
-# f19 = the step's seconds. Found by reading the code for steps without seconds. Safe: the registers hold these constants for
-# nothing else, and at 30 FPS they stay as they are.
-[[midasm_hook]]
-address = 0x826ED2B4
-name = "TetherPullHook"
-registers = ["f0", "f24"]
-
-[[midasm_hook]]
-address = 0x8274FD8C
-name = "FollowPlayerHook"
-registers = ["f21", "f23", "f19"]
