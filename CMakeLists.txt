@@ -82,6 +82,7 @@ set(SSARECOMP_SOURCES
     src/hooks/round_stick_hook.cpp
     src/hooks/rumble_time_hook.cpp
     src/hooks/camera_decoy_hook.cpp
+    src/hooks/spider_silk_hook.cpp
     src/hooks/drill_rockets_hook.cpp
     src/hooks/drill_rocks_hook.cpp
     src/hooks/shark_heal_hook.cpp

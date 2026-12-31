@@ -533,6 +533,15 @@ address = 0x826706C4
 name = "HomingPullStepHook"
 registers = ["f1", "f26"]
 
+# SSARecomp #98, every teleporter dead after a level was left while a giant spider's silk pulled. 0x828CB378 is the destructor of
+# lux::SpyroSpiderPullSilk (table 0x820B1218), 0x828CB390 the instruction after mr r31,r3: r31 the component, all of it still
+# there. Found from what lux::SpyroTeleportTrigger's sub_829491E0 asks before it does anything: the byte 0x82BB4D29, which only
+# this class writes. src/hooks/spider_silk_hook.cpp takes it back when a pull was going. Safe: reads one word, writes one byte.
+[[midasm_hook]]
+address = 0x828CB390
+name = "SpiderSilkGoneHook"
+registers = ["r31"]
+
 # SSARecomp #85, a low rail that stops a character above 72 FPS (src/hooks/low_sill_hook.cpp, REX_HOOK_RAW, no entry here).
 # sub_82839378 files a new contact of the physics (r3 = the world, r6 = the contact, r7 and r8 = the two objects) and marks one at
 # a character's foot as a step (contact +60), but only on StaticGround, not on a StaticObj such as the rail of an opened door.
