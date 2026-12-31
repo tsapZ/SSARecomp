@@ -495,10 +495,21 @@ registers = ["f0"]
 # SSARecomp #94, the camera stays with Stealth Elf while her decoy is out (src/hooks/camera_decoy_hook.cpp). sub_827ED4A8 adds up
 # the places of the members of lux::PlayerCentroid, which the camera looks at. 0x827ED64C is right after rlwinm r9,r10,1,31,31,
 # the top bit of the word +96 of the member's entity (r11): set, the member is neither added nor counted. Found by reading the
-# members from memory while the decoy stood (two members, the middle between them). Safe: the hook only sets that answer for a
+# members from memory while the decoy stood (two members, the middle between them). The same question stands in the function's second
+# loop (0x827ED8E4, the one the hub takes) and in its sister sub_827ED170 (0x827ED220). Safe: the hook only sets that answer for a
 # member that is no player's and has the name of a player's Skylander, the way the game leaves a member out itself.
 [[midasm_hook]]
 address = 0x827ED64C
+name = "CameraMemberHook"
+registers = ["r9", "r11"]
+
+[[midasm_hook]]
+address = 0x827ED8E4
+name = "CameraMemberHook"
+registers = ["r9", "r11"]
+
+[[midasm_hook]]
+address = 0x827ED220
 name = "CameraMemberHook"
 registers = ["r9", "r11"]
 
